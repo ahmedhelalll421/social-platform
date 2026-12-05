@@ -28,7 +28,10 @@ WORKDIR /app/server
 COPY server/package.json server/package-lock.json ./
 COPY server/scripts/ ./scripts/
 COPY server/prisma/ ./prisma/
-RUN npm ci && rm -rf /root/.npm
+# Snapshot pushes to GitHub do not preserve file modes, so prisma.sh
+# arrives non-executable and the postinstall `scripts/prisma.sh
+# generate` fails with exit 126. Restore the bit explicitly.
+RUN chmod +x scripts/prisma.sh && npm ci && rm -rf /root/.npm
 
 # ---- Stage 3: runtime -----------------------------------------------------
 FROM node:24-bookworm-slim
@@ -50,6 +53,7 @@ COPY server/scripts/ ./scripts/
 COPY server/prisma/ ./prisma/
 COPY server/src/ ./src/
 COPY --from=client-build /app/client/dist /app/client/dist
+RUN chmod +x scripts/prisma.sh
 
 # Local-upload fallback dir (ephemeral on Render — real media goes to
 # Cloudinary when configured; see services/storage.js).
