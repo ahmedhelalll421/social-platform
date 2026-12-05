@@ -4,6 +4,26 @@ Prepared 5 Dec 2026. Everything in the repo is ready; deployment is a
 one-step Blueprint launch once the accounts below exist. **No account
 has been created and nothing has been deployed yet.**
 
+### Neon project linked and verified
+
+The owner created a Neon project and `neon init` linked this checkout
+to organization `org-bold-term-94344423`, project
+`small-credit-24370018` (name `social-platform`, region
+`aws-eu-central-1` Frankfurt, PostgreSQL 18), branch `production`,
+database `neondb`, role `neondb_owner`. Verified via the Neon API on
+5 Dec 2026 with the owner's API key held in secure storage.
+
+The **direct (unpooled)** connection string is stored locally as
+`DATABASE_URL` in `.env.local` (mode 600, gitignored, never commit or
+paste it into chat), with `sslmode=require&connection_limit=5`
+appended for Prisma. Connectivity was proven read-only
+(`SELECT 1` against `neondb` as `neondb_owner`). Migrations have not
+been run against Neon yet; Render boot runs `prisma migrate deploy`,
+which is why Render's `DATABASE_URL` must be this direct value, not a
+pooled one. Note that `neon env pull` writes the **pooled** string as
+`DATABASE_URL` and the direct one as `DATABASE_URL_UNPOOLED`; do not
+overwrite `.env.local` with the pooled value for the Render deploy.
+
 ## Why this shape (verified free-tier limits, Dec 2026)
 
 Render free alone cannot hold this app's state:

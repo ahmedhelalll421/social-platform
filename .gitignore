@@ -34,3 +34,8 @@ dump.rdb
 client/.vite/
 
 node_modules
+.neon
+
+# Neon agent skills installed by neon init (tooling, not app code)
+.agents/
+skills-lock.json
