@@ -323,13 +323,28 @@ describe('auth — validation, duplicates, lockout, refresh, verify, reset, 2FA'
     const code = codeMatch[1];
     const wrong = code === '000000' ? '111111' : '000000';
     const bad = await request(app)
-      .post('/api/auth/reset-password')
-      .send({ email: 'reset@test.local', code: wrong, password: 'NewPass123!' });
+      .post('/api/auth/verify-reset-code')
+      .send({ email: 'reset@test.local', code: wrong });
     expect(bad.status).toBe(400);
+    const verified = await request(app)
+      .post('/api/auth/verify-reset-code')
+      .send({ email: 'reset@test.local', code });
+    expect(verified.status).toBe(200);
+    expect(verified.body.resetToken).toBeTruthy();
     const ok = await request(app)
       .post('/api/auth/reset-password')
-      .send({ email: 'reset@test.local', code, password: 'NewPass123!' });
+      .send({ resetToken: verified.body.resetToken, password: 'NewPass123!' });
     expect(ok.status).toBe(200);
+    // Reset token is single-use.
+    const tokenReuse = await request(app)
+      .post('/api/auth/reset-password')
+      .send({ resetToken: verified.body.resetToken, password: 'Another123!' });
+    expect(tokenReuse.status).toBe(400);
+    // Garbage / expired tokens are rejected.
+    const garbage = await request(app)
+      .post('/api/auth/reset-password')
+      .send({ resetToken: 'not-a-token', password: 'Another123!' });
+    expect(garbage.status).toBe(400);
     expect((await login('reset@test.local', 'Reset123!')).status).toBe(401);
     const loggedIn = await login('reset@test.local', 'NewPass123!');
     expect(loggedIn.status).toBe(200);

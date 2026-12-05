@@ -281,6 +281,10 @@ export const api = {
   forgotPassword: (email: string) => request('/api/auth/forgot-password', { method: 'POST', body: { email } }),
   resetPassword: (email: string, code: string, password: string) =>
     request('/api/auth/reset-password', { method: 'POST', body: { email, code, password } }),
+  verifyResetCode: (email: string, code: string) =>
+    request<{ ok: boolean; resetToken: string }>('/api/auth/verify-reset-code', { method: 'POST', body: { email, code } }),
+  resetPasswordWithToken: (resetToken: string, password: string) =>
+    request('/api/auth/reset-password', { method: 'POST', body: { resetToken, password } }),
   setup2fa: () => request<{ secret?: string; qrUrl?: string; otpauth_url?: string }>('/api/auth/2fa/setup', { method: 'POST' }),
   verify2fa: (code: string) => request('/api/auth/2fa/verify', { method: 'POST', body: { code } }),
   disable2fa: () => request('/api/auth/2fa/disable', { method: 'POST' }),
