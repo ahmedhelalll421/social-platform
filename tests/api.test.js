@@ -212,6 +212,15 @@ describe('auth → posts → follow flow', () => {
     expect(res.status).toBe(200);
     expect(res.body.ok).toBe(true);
   });
+
+  it('CSP allows Cloudinary media and blob previews', async () => {
+    const res = await request(app).get('/api/health');
+    const csp = res.headers['content-security-policy'] || '';
+    expect(csp).toContain('img-src');
+    expect(csp).toContain('https://res.cloudinary.com');
+    expect(csp).toContain('blob:');
+    expect(csp).toContain('media-src');
+  });
 });
 
 // ================================================================ auth (extended)

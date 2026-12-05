@@ -14,7 +14,21 @@ const { serveClient, findClientDist } = require('./middleware/serveClient');
 function createApp() {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(helmet());
+  // Helmet's default CSP is img-src 'self' data: — that blocks every
+  // Cloudinary-hosted photo/video (avatars, covers, posts, stories) and
+  // blob: upload previews in the browser, even though the URLs load fine
+  // server-side. Allow the media CDN + blob previews explicitly.
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          imgSrc: ["'self'", 'data:', 'blob:', 'https://res.cloudinary.com'],
+          mediaSrc: ["'self'", 'blob:', 'https://res.cloudinary.com'],
+          connectSrc: ["'self'", 'wss:', 'https://res.cloudinary.com'],
+        },
+      },
+    })
+  );
   app.use(
     cors({
       // See utils/origins.js: tunnel subdomains rotate, so any
