@@ -25,6 +25,10 @@ RUN npm run build
 # `prisma generate`, which needs scripts/ + prisma/ present first.
 FROM node:24-bookworm-slim AS server-deps
 WORKDIR /app/server
+# openssl so Prisma detects libssl 3 and generates the right engine.
+RUN apt-get update -qq \
+  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssl \
+  && rm -rf /var/lib/apt/lists/*
 COPY server/package.json server/package-lock.json ./
 COPY server/scripts/ ./scripts/
 COPY server/prisma/ ./prisma/
@@ -41,9 +45,10 @@ ENV NODE_ENV=production
 # concurrency/size limited (see services/transcode.js).
 ENV NODE_OPTIONS=--max-old-space-size=320
 
-# ffmpeg for video transcoding/posters. Nothing else.
+# ffmpeg for video transcoding/posters, openssl for the Prisma query
+# engine. Nothing else.
 RUN apt-get update -qq \
-  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ffmpeg \
+  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ffmpeg openssl \
   && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app/server

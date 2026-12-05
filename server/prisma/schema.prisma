@@ -22,7 +22,11 @@
 // group_posts.is_announcement (mapped explicitly in their serializers).
 
 generator client {
-  provider = "prisma-client-js"
+  provider      = "prisma-client-js"
+  // Render's node:24-bookworm-slim has no OpenSSL for Prisma to detect,
+  // so generate defaulted to debian-openssl-1.1.x and the runtime
+  // (bookworm, OpenSSL 3) could not find its query engine. Pin both.
+  binaryTargets = ["native", "debian-openssl-3.0.x"]
 }
 
 datasource db {
