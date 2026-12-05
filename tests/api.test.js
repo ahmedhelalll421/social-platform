@@ -771,6 +771,60 @@ describe('stories — create/view/react, expiry, owner-only viewers, highlights'
     expect(get.body.viewCount).toBe(1);
   });
 
+  it('accepts emoji story reactions, notifies with the emoji, and tray seen-state flips after viewing', async () => {
+    const create = await request(app)
+      .post('/api/stories')
+      .set(auth(frankToken))
+      .send({ media_url: '/uploads/images/story2.png', media_kind: 'image' });
+    expect(create.status).toBe(201);
+    const sid = create.body.id;
+
+    // Bob follows frank so the story shows in his tray feed.
+    await request(app).post(`/api/users/${frank.id}/follow`).set(auth(bobToken));
+
+    // Unseen: ring state says the author has unseen stories.
+    const feedBefore = await request(app).get('/api/stories/feed').set(auth(bobToken));
+    const before = feedBefore.body.items.find((x) => x.id === sid);
+    expect(before).toBeTruthy();
+    expect(before.viewed).toBe(false);
+    expect(before.author_has_unseen).toBe(true);
+    expect(before.author_all_viewed).toBe(false);
+
+    // Emoji reaction from the story bar (🔥) is accepted…
+    const react = await request(app)
+      .post(`/api/stories/${sid}/react`)
+      .set(auth(bobToken))
+      .send({ type: '🔥' });
+    expect(react.status).toBe(200);
+    expect(react.body.type).toBe('🔥');
+    // …plain words / multi-emoji are not.
+    for (const bad of ['banana', '🔥🔥', '']) {
+      const res = await request(app)
+        .post(`/api/stories/${sid}/react`)
+        .set(auth(bobToken))
+        .send({ type: bad });
+      expect(res.status).toBe(400);
+    }
+    // Notification to the owner carries the emoji.
+    const notif = await db.notification.findFirst({
+      where: { user_id: frank.id, type: 'story_reaction', entity_id: sid },
+      orderBy: { id: 'desc' },
+    });
+    expect(notif).toBeTruthy();
+    expect(notif.body).toContain('🔥');
+
+    // After viewing every frank story, tray state flips to all-viewed.
+    const feedMid = await request(app).get('/api/stories/feed').set(auth(bobToken));
+    for (const s of feedMid.body.items.filter((x) => x.user_id === frank.id)) {
+      await request(app).post(`/api/stories/${s.id}/view`).set(auth(bobToken));
+    }
+    const feedAfter = await request(app).get('/api/stories/feed').set(auth(bobToken));
+    const after = feedAfter.body.items.find((x) => x.id === sid);
+    expect(after.viewed).toBe(true);
+    expect(after.author_has_unseen).toBe(false);
+    expect(after.author_all_viewed).toBe(true);
+  });
+
   it('viewers list is owner-only', async () => {
     const forbidden = await request(app)
       .get(`/api/stories/${storyId}/viewers`)

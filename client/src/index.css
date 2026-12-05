@@ -149,9 +149,14 @@ body::before {
   @apply bg-gradient-to-r from-brand-600 via-accent-500 to-accent-400 bg-clip-text text-transparent;
 }
 
-/* story ring — conic brand gradient */
+/* story ring — conic brand gradient (unseen) */
 @utility ring-story {
   background: conic-gradient(from 210deg, var(--color-brand-500), var(--color-accent-500), #ec4899, var(--color-brand-500));
+}
+
+/* story ring — muted gray once every story is seen (Instagram-style) */
+@utility ring-story-seen {
+  background: rgb(161 161 170 / 0.55);
 }
 
 @layer components {

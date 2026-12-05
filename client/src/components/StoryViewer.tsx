@@ -31,8 +31,9 @@ function expiresInLabel(expiresAt?: string | null, nowMs = Date.now()): string {
   return `Expires in ${d}d ${h % 24}h`
 }
 
-export default function StoryViewer({ stories, index, onClose, onNavigate }: {
+export default function StoryViewer({ stories, index, onClose, onNavigate, onViewed }: {
   stories: Story[]; index: number; onClose: () => void; onNavigate: (i: number) => void
+  onViewed?: (storyId: number) => void
 }) {
   const story = stories[index]
   const { user: me } = useAuth()
@@ -77,6 +78,9 @@ export default function StoryViewer({ stories, index, onClose, onNavigate }: {
     setViewers([])
     if (story) {
       setViewCount(story.view_count ?? story.viewCount ?? 0)
+      // Optimistic: tell the tray right away so the author's ring can turn
+      // gray as soon as their last unseen story is opened.
+      onViewed?.(story.id)
       api.viewStory(story.id)
         .then((r) => {
           const n = (r as { viewCount?: number } | null)?.viewCount
@@ -84,7 +88,10 @@ export default function StoryViewer({ stories, index, onClose, onNavigate }: {
         })
         .catch(() => {})
     }
-  }, [index, story])
+    // Keyed on story id (not the object): the tray flips `viewed` on the
+    // story object when onViewed fires, which must not restart progress.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [index, story?.id])
 
   // Progress timer — resumes from the saved progress, so pausing mid-story
   // never restarts the countdown.
@@ -118,13 +125,13 @@ export default function StoryViewer({ stories, index, onClose, onNavigate }: {
 
   const react = async (type: string) => {
     try { await api.reactStory(story.id, type); toast('Reaction sent', 'success') }
-    catch (e) { toast(e instanceof Error ? e.message : 'Reaction failed', 'error') }
+    catch { toast('Could not send your reaction. Please try again.', 'error') }
   }
   const sendReply = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!reply.trim()) return
     try { await api.replyStory(story.id, reply.trim()); setReply(''); toast('Reply sent', 'success') }
-    catch (err) { toast(err instanceof Error ? err.message : 'Reply failed', 'error') }
+    catch { toast('Could not send your reply. Please try again.', 'error') }
   }
 
   const openViewers = async () => {
@@ -136,8 +143,8 @@ export default function StoryViewer({ stories, index, onClose, onNavigate }: {
     try {
       const data = await api.storyViewers(story.id)
       setViewers(normalizePage(data).items as ViewerRow[])
-    } catch (e) {
-      toast(e instanceof Error ? e.message : 'Could not load viewers', 'error')
+    } catch {
+      toast('Could not load viewers. Please try again.', 'error')
     } finally {
       setViewersLoading(false)
     }

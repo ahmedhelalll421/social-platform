@@ -23,9 +23,32 @@ const router = express.Router();
 router.use(requireAuth);
 
 const REACTION_TYPES = ['like', 'love', 'haha', 'wow', 'sad', 'angry'];
+const REACTION_EMOJI = { like: '👍', love: '❤️', haha: '😂', wow: '😮', sad: '😢', angry: '😡' };
 const STORY_TTL_MS = 24 * 60 * 60 * 1000;
 
-async function storyJson(db, story, viewerId) {
+/**
+ * A valid story reaction: one of the 6 named quick reactions, or any single
+ * emoji (one grapheme cluster containing a pictographic character) — same
+ * rule as post reactions. The story reaction bar sends emoji (❤️ 🔥 👏 …),
+ * so validating only the named types rejected every tap.
+ */
+function isReactionType(value) {
+  if (typeof value !== 'string' || !value) return false;
+  if (REACTION_TYPES.includes(value)) return true;
+  let graphemes = [value];
+  try {
+    if (typeof Intl !== 'undefined' && Intl.Segmenter) {
+      graphemes = [...new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(value)].map((s) => s.segment);
+    } else {
+      graphemes = [...value];
+    }
+  } catch (_) {
+    graphemes = [...value];
+  }
+  return graphemes.length === 1 && /\p{Extended_Pictographic}/u.test(graphemes[0]);
+}
+
+async function storyJson(db, story, viewerId, extra = {}) {
   const viewedRow = viewerId
     ? await db.storyView.findUnique({
         where: { story_id_viewer_id: { story_id: story.id, viewer_id: viewerId } },
@@ -48,6 +71,7 @@ async function storyJson(db, story, viewerId) {
     // Snake-case alias: the client Story type reads view_count.
     view_count: viewCount,
     reactions: grouped.map((r) => ({ type: r.type, c: r._count._all })),
+    ...extra,
   };
 }
 
@@ -134,10 +158,31 @@ router.get('/feed', asyncHandler(async (req, res) => {
   for (const s of rows) {
     if (await canViewStory(db, s, req.user.id)) visible.push(s);
   }
+  // Per-author seen state for the Instagram-style tray ring: an author is
+  // "unseen" while ANY of their active visible stories is unviewed by me.
+  // Computed over the full visible set (not just this page) so the ring is
+  // right even when pagination cuts an author's stories.
+  const viewedRows = visible.length
+    ? await db.storyView.findMany({
+        where: { viewer_id: req.user.id, story_id: { in: visible.map((s) => s.id) } },
+        select: { story_id: true },
+      })
+    : [];
+  const viewedIds = new Set(viewedRows.map((v) => v.story_id));
+  const authorHasUnseen = new Map();
+  for (const s of visible) {
+    if (s.user_id === req.user.id) continue; // own ring is never "unseen"
+    if (!viewedIds.has(s.id)) authorHasUnseen.set(s.user_id, true);
+    else if (!authorHasUnseen.has(s.user_id)) authorHasUnseen.set(s.user_id, false);
+  }
   const total = visible.length;
   const items = [];
   for (const s of visible.slice(offset, offset + limit)) {
-    items.push(await storyJson(db, s, req.user.id));
+    const hasUnseen = authorHasUnseen.get(s.user_id) === true;
+    items.push(await storyJson(db, s, req.user.id, {
+      author_has_unseen: hasUnseen,
+      author_all_viewed: !hasUnseen,
+    }));
   }
   return paginated(res, items, total, page, limit);
 }));
@@ -185,26 +230,36 @@ router.post('/:id/view', asyncHandler(async (req, res) => {
   return res.json({ viewed: true, storyId: id, viewCount });
 }));
 
-// POST /stories/:id/react — {type}
+// POST /stories/:id/react — {type}: a named reaction or any single emoji.
 router.post('/:id/react', asyncHandler(async (req, res) => {
   const db = getDb();
   const id = parseId(req.params.id);
   const type = req.body && req.body.type;
   if (!id) return fail(res, 400, 'validation_error', 'Invalid story id');
-  if (!REACTION_TYPES.includes(type)) {
-    return fail(res, 400, 'validation_error', `type must be one of ${REACTION_TYPES.join(', ')}`);
+  if (!isReactionType(type)) {
+    return fail(res, 400, 'validation_error', 'Invalid reaction');
   }
   const story = await loadStory(db, id);
   if (!story || !(await canViewStory(db, story, req.user.id))) {
     return fail(res, 404, 'not_found', 'Story not found');
   }
+  const existing = await db.storyReaction.findUnique({
+    where: { story_id_user_id_type: { story_id: id, user_id: req.user.id, type } },
+    select: { id: true },
+  });
   await db.storyReaction.upsert({
     where: { story_id_user_id_type: { story_id: id, user_id: req.user.id, type } },
     create: { story_id: id, user_id: req.user.id, type },
     update: {},
   });
-  if (story.user_id !== req.user.id) {
-    await createNotification({ recipientId: story.user_id, actorId: req.user.id, type: 'story_reaction', entityType: 'story', entityId: id });
+  // Notify only on a NEW reaction (re-tapping the same emoji is a no-op),
+  // and include the emoji in the body like post reactions do.
+  if (!existing && story.user_id !== req.user.id) {
+    await createNotification({
+      recipientId: story.user_id, actorId: req.user.id, type: 'story_reaction',
+      entityType: 'story', entityId: id,
+      body: `reacted ${REACTION_EMOJI[type] || type} to your story`,
+    });
   }
   return res.json({ reacted: true, storyId: id, type });
 }));

@@ -14,30 +14,58 @@ function StoryTray() {
   const [groups, setGroups] = useState<{ user: Story['author']; stories: Story[] }[]>([])
   const [viewer, setViewer] = useState<{ group: number; index: number } | null>(null)
   const { toast } = useToast()
+  const { user: me } = useAuth()
   const navigate = useNavigate()
 
   useEffect(() => {
     api.storiesFeed().then((data) => {
-      if (Array.isArray(data)) {
-        const byUser = new Map<number, { user: Story['author']; stories: Story[] }>()
-        for (const s of data) {
-          const entry = byUser.get(s.user_id) ?? { user: s.author, stories: [] }
-          entry.stories.push(s)
-          byUser.set(s.user_id, entry)
-        }
-        setGroups([...byUser.values()])
+      // Server returns a page object {items, …}; older shapes (bare array /
+      // grouped object) are still tolerated.
+      let stories: Story[] = []
+      if (Array.isArray(data)) stories = data
+      else if (data && typeof data === 'object' && Array.isArray((data as { items?: unknown }).items)) {
+        stories = (data as { items: Story[] }).items
       } else if (data && typeof data === 'object') {
-        // grouped object keyed by username
-        const list: { user: Story['author']; stories: Story[] }[] = []
         for (const val of Object.values(data as Record<string, unknown>)) {
-          if (Array.isArray(val) && val.length > 0) {
-            const first = val[0] as Story
-            list.push({ user: first.author, stories: val as Story[] })
-          }
+          if (Array.isArray(val)) stories.push(...(val as Story[]))
         }
-        setGroups(list)
       }
-    }).catch((e) => toast(e instanceof Error ? e.message : 'Could not load stories', 'error'))
+      const byUser = new Map<number, { user: Story['author']; stories: Story[] }>()
+      for (const s of stories) {
+        const entry = byUser.get(s.user_id) ?? { user: s.author, stories: [] }
+        entry.stories.push(s)
+        byUser.set(s.user_id, entry)
+      }
+      // Instagram order at load: own story first, then unseen, then seen.
+      // (Order is fixed at load so rings don't jump around while viewing.)
+      const rank = (g: { user: Story['author']; stories: Story[] }) => {
+        if (me && g.stories[0]?.user_id === me.id) return 0
+        return g.stories.some((s) => s.author_has_unseen || !s.viewed) ? 1 : 2
+      }
+      setGroups([...byUser.values()].sort((a, b) => rank(a) - rank(b)))
+    }).catch(() => toast('Could not load stories', 'error'))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // Optimistic seen state: as the viewer opens each story, mark it viewed
+  // locally so the author's ring turns gray the moment their last unseen
+  // story is watched — no refresh needed.
+  const markViewed = useCallback((storyId: number) => {
+    setGroups((prev) => {
+      const group = prev.find((g) => g.stories.some((s) => s.id === storyId))
+      if (!group || group.stories.find((s) => s.id === storyId)?.viewed) return prev
+      return prev.map((g) => {
+        if (g !== group) return g
+        const stories = g.stories.map((s) => (s.id === storyId ? { ...s, viewed: true } : s))
+        const allViewed = stories.every((s) => s.viewed)
+        return {
+          ...g,
+          stories: allViewed
+            ? stories.map((s) => ({ ...s, author_has_unseen: false, author_all_viewed: true }))
+            : stories,
+        }
+      })
+    })
   }, [])
 
   const flat = groups.flatMap((g, gi) => g.stories.map((s, si) => ({ s, gi, si })))
@@ -52,14 +80,20 @@ function StoryTray() {
           </span>
           <span className="w-full truncate text-center text-[11px] font-medium text-ink-2 transition-colors group-hover:text-ink dark:text-zinc-400 dark:group-hover:text-zinc-100">Your story</span>
         </button>
-        {groups.map((g, gi) => (
+        {groups.map((g, gi) => {
+          const isOwn = !!me && g.stories[0]?.user_id === me.id
+          // Gradient ring while anything is unseen; muted gray once fully
+          // seen (own story is always muted — the + button covers adding).
+          const hasUnseen = !isOwn && g.stories.some((s) => s.author_has_unseen || !s.viewed)
+          return (
           <button key={gi} onClick={() => setViewer({ group: gi, index: 0 })} className="group flex w-[64px] shrink-0 flex-col items-center gap-1.5">
-            <span className="ring-story rounded-full p-[2.5px] shadow-sm transition-transform duration-200 group-hover:scale-105 group-active:scale-95">
+            <span className={`${hasUnseen ? 'ring-story' : 'ring-story-seen'} rounded-full p-[2.5px] shadow-sm transition-transform duration-200 group-hover:scale-105 group-active:scale-95`}>
               <Avatar user={g.user} size={52} className="border-[3px] border-surface dark:border-zinc-950" />
             </span>
-            <span className="w-full truncate text-center text-[11px] font-medium text-ink-2 transition-colors group-hover:text-ink dark:text-zinc-300 dark:group-hover:text-white">{displayName(g.user)}</span>
+            <span className={`w-full truncate text-center text-[11px] font-medium transition-colors group-hover:text-ink dark:group-hover:text-white ${hasUnseen ? 'text-ink-2 dark:text-zinc-300' : 'text-ink-3 dark:text-zinc-500'}`}>{isOwn ? 'Your story' : displayName(g.user)}</span>
           </button>
-        ))}
+          )
+        })}
         {groups.length === 0 && <p className="self-center pr-2 text-sm leading-snug muted">No stories yet — be the first to post one.</p>}
       </div>
       {viewer && openIndex >= 0 && (
@@ -67,6 +101,7 @@ function StoryTray() {
           <StoryViewer
             stories={flat.map((f) => f.s)}
             index={openIndex}
+            onViewed={markViewed}
             onClose={() => setViewer(null)}
             onNavigate={(i) => {
               const f = flat[i]

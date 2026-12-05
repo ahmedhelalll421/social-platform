@@ -136,6 +136,9 @@ export interface Story {
   close_friends_only?: number
   is_highlight?: number
   viewed?: boolean
+  /** Tray ring state: true while any of the author's active stories is unseen by me. */
+  author_has_unseen?: boolean
+  author_all_viewed?: boolean
   view_count?: number
   viewCount?: number
   created_at: string
