@@ -282,7 +282,7 @@ export default function ComposerForm({
       {quotePost && (
         <div className="mt-3 rounded-2xl border border-line/90 bg-zinc-900/[0.015] p-3.5 dark:border-zinc-800 dark:bg-white/[0.02]">
           <div className="flex items-center gap-2.5">
-            <Avatar user={quotePost.author} size={28} />
+            <Avatar user={quotePost.author} size={28} link />
             <span className="min-w-0 truncate text-sm"><strong className="tracking-tight text-ink dark:text-zinc-50">{displayName(quotePost.author)}</strong> <span className="muted">@{quotePost.author?.username}</span></span>
           </div>
           {quotePost.caption && <p className="mt-2 text-sm leading-relaxed whitespace-pre-wrap break-words text-ink/90 dark:text-zinc-200">{quotePost.caption}</p>}

@@ -34,21 +34,24 @@ export default function NotificationItem({ n, onRead }: { n: AppNotification; on
     : n.entity_type === 'conversation' && n.entity_id ? `/messages?c=${n.entity_id}`
     : n.actor ? `/profile/${n.actor.username}` : '/notifications'
   return (
-    <Link to={target} onClick={() => !n.is_read && onRead?.(n.id)}
-      className={`group flex items-start gap-3 rounded-2xl px-3 py-3 transition-colors hover:bg-surface-2 dark:hover:bg-zinc-800/70 ${n.is_read ? '' : 'bg-brand-50/80 hover:bg-brand-50 dark:bg-brand-500/10 dark:hover:bg-brand-500/15'}`}>
-      <div className="relative shrink-0">
-        <Avatar user={n.actor} size={42} />
-        <span className={`absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full text-white shadow-sm ring-2 ring-surface dark:ring-zinc-900 ${['like', 'reaction', 'story_reaction'].includes(n.type) ? 'bg-gradient-to-b from-rose-500 to-rose-600' : 'bg-gradient-to-b from-brand-500 to-brand-600'}`}><TypeIcon size={11} /></span>
+    // Stretched-link pattern: the whole row opens the notification target,
+    // while the actor's avatar (relative + z-10) links to their profile —
+    // no nested anchors.
+    <div className={`group relative flex items-start gap-3 rounded-2xl px-3 py-3 transition-colors hover:bg-surface-2 dark:hover:bg-zinc-800/70 ${n.is_read ? '' : 'bg-brand-50/80 hover:bg-brand-50 dark:bg-brand-500/10 dark:hover:bg-brand-500/15'}`}>
+      <Link to={target} onClick={() => !n.is_read && onRead?.(n.id)} aria-label={`${displayName(n.actor)} ${cleanBody(n)}`} className="absolute inset-0 rounded-2xl" />
+      <div className="relative z-10 shrink-0">
+        <Avatar user={n.actor} size={42} link onClick={() => !n.is_read && onRead?.(n.id)} />
+        <span className={`pointer-events-none absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full text-white shadow-sm ring-2 ring-surface dark:ring-zinc-900 ${['like', 'reaction', 'story_reaction'].includes(n.type) ? 'bg-gradient-to-b from-rose-500 to-rose-600' : 'bg-gradient-to-b from-brand-500 to-brand-600'}`}><TypeIcon size={11} /></span>
       </div>
-      <div className="min-w-0 flex-1">
+      <div className="pointer-events-none min-w-0 flex-1">
         <p className="text-sm leading-snug">
           <span className="font-semibold">{displayName(n.actor)}</span>{' '}
           <span className="text-ink-2 dark:text-zinc-300">{cleanBody(n)}</span>
         </p>
         <p className="mt-1 text-xs tabular-nums faint">{timeAgo(n.created_at)}</p>
       </div>
-      {!n.is_read && <span className="mt-2 h-2.5 w-2.5 shrink-0 rounded-full bg-gradient-to-b from-brand-500 to-brand-600 shadow-brand" />}
-    </Link>
+      {!n.is_read && <span className="pointer-events-none mt-2 h-2.5 w-2.5 shrink-0 rounded-full bg-gradient-to-b from-brand-500 to-brand-600 shadow-brand" />}
+    </div>
   )
 }
 

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { api, mediaUrl, displayName } from '../lib/api'
 import type { Story, User } from '../lib/types'
 import { useToast } from '../context/ToastContext'
@@ -205,7 +206,7 @@ export default function StoryViewer({ stories, index, onClose, onNavigate }: {
         <div className="absolute inset-x-0 top-7 z-20 flex items-center justify-between gap-2 px-4">
           <div className="flex min-w-0 items-center gap-2.5 text-white">
             <span className="ring-story shrink-0 rounded-full p-[2px]">
-              <Avatar user={story.author} size={32} className="border-2 border-black" />
+              <Avatar user={story.author} size={32} className="border-2 border-black" link />
             </span>
             <span className="truncate text-[15px] font-bold tracking-tight drop-shadow">{displayName(story.author)}</span>
             <span className="shrink-0 text-xs font-medium tabular-nums text-white/75 drop-shadow">{timeAgo(story.created_at)}</span>
@@ -281,9 +282,9 @@ export default function StoryViewer({ stories, index, onClose, onNavigate }: {
                 )}
                 {viewers.map((v) => (
                   <div key={v.view_id ?? v.id} className="flex items-center gap-3 rounded-2xl px-2 py-2.5 transition-colors hover:bg-zinc-900/[0.03] dark:hover:bg-white/[0.04]">
-                    <Avatar user={v} size={36} />
+                    <Avatar user={v} size={36} link />
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-semibold tracking-tight">{displayName(v)}</p>
+                      <Link to={`/profile/${v.username}`} className="block truncate text-sm font-semibold tracking-tight hover:underline hover:underline-offset-2">{displayName(v)}</Link>
                       <p className="mt-0.5 truncate text-[13px] muted">@{v.username}</p>
                     </div>
                     {v.viewed_at && <span className="shrink-0 text-xs tabular-nums faint">{timeAgo(v.viewed_at)}</span>}

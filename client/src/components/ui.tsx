@@ -8,16 +8,30 @@ export function VerifiedBadge({ size = 16 }: { size?: number }) {
   return <IconVerified size={size} className="shrink-0 text-brand-500" />
 }
 
-export function Avatar({ user, size = 40, className = '' }: { user?: User | null; size?: number; className?: string }) {
+export function Avatar({ user, size = 40, className = '', link = false, onClick }: {
+  user?: User | null; size?: number; className?: string
+  /** Render as a link to the user's profile (same target as clicking their name). */
+  link?: boolean
+  /** Extra handler run after navigation is triggered (e.g. close a modal). */
+  onClick?: () => void
+}) {
   const src = avatarUrl(user)
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
   const initials = (displayName(user).slice(0, 2) || '??').toUpperCase()
-  return src && failedSrc !== src ? (
+  const inner = src && failedSrc !== src ? (
     <img src={src} alt={displayName(user)} width={size} height={size} loading="lazy" decoding="async" onError={() => setFailedSrc(src)}
       className={`rounded-full object-cover shrink-0 bg-surface-2 ring-1 ring-black/[0.06] dark:bg-zinc-800 dark:ring-white/10 ${className}`} style={{ width: size, height: size }} />
   ) : (
     <div className={`rounded-full bg-gradient-to-br from-brand-500 via-brand-600 to-accent-500 text-white flex items-center justify-center font-bold shrink-0 shadow-[inset_0_1px_0_rgb(255_255_255/0.25)] ring-1 ring-black/[0.06] dark:ring-white/10 ${className}`}
       style={{ width: size, height: size, fontSize: size * 0.36 }}>{initials}</div>
+  )
+  if (!link || !user?.username) return inner
+  return (
+    <Link to={`/profile/${user.username}`} aria-label={`View ${displayName(user)}'s profile`} title={displayName(user)}
+      onClick={(e) => { e.stopPropagation(); onClick?.() }}
+      className="shrink-0 cursor-pointer rounded-full transition-transform duration-150 hover:scale-[1.04] active:scale-95">
+      {inner}
+    </Link>
   )
 }
 

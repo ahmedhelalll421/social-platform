@@ -547,7 +547,7 @@ function FollowListModal({ userId, kind, onClose }: { userId: number; kind: 'fol
           {users.map((u) => (
             <li key={u.id} className="flex items-center justify-between gap-3 rounded-2xl px-2 py-2 transition-colors hover:bg-surface-2/70 dark:hover:bg-zinc-800/60">
               <div className="flex min-w-0 items-center gap-3">
-                <Avatar user={u} size={40} />
+                <Avatar user={u} size={40} link onClick={onClose} />
                 <Link to={`/profile/${u.username}`} onClick={onClose} className="truncate text-sm font-semibold hover:underline hover:underline-offset-2">{displayName(u)}</Link>
               </div>
               <Link to={`/profile/${u.username}`} onClick={onClose} className="btn-secondary shrink-0 !px-3.5 !py-1.5 !text-xs">View</Link>

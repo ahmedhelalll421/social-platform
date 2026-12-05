@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { api, ApiError, displayName, mediaUrl, UploadTimeoutError } from '../lib/api'
 import type { Conversation, Message } from '../lib/types'
 import { useAuth } from '../context/AuthContext'
@@ -158,9 +159,13 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
   return (
     <div className="flex h-full flex-col">
       <div className="glass flex items-center gap-3 border-b border-line px-4 py-3 dark:border-zinc-800">
-        <Avatar user={other} size={40} />
+        <Avatar user={other} size={40} link />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-[15px] font-semibold tracking-tight">{conversation.title || displayName(other)}</p>
+          {other?.username && conversation.type !== 'group' ? (
+            <Link to={`/profile/${other.username}`} className="block truncate text-[15px] font-semibold tracking-tight hover:underline hover:underline-offset-2">{conversation.title || displayName(other)}</Link>
+          ) : (
+            <p className="truncate text-[15px] font-semibold tracking-tight">{conversation.title || displayName(other)}</p>
+          )}
           <p className={`text-xs ${typingUsers.length > 0 ? 'font-medium text-brand-600 dark:text-brand-400' : 'muted'}`}>
             {typingUsers.length > 0 ? 'typing…' : conversation.type === 'group' ? `${conversation.members?.length ?? 0} members` : 'Direct message'}
           </p>
@@ -186,7 +191,7 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
           const mine = m.sender_id === user?.id
           return (
             <div key={m.id} className={`group flex ${mine ? 'justify-end' : 'justify-start'}`}>
-              {!mine && <Avatar user={m.sender} size={28} className="mr-2 mt-1" />}
+              {!mine && <Avatar user={m.sender} size={28} className="mr-2 mt-1" link />}
               <div className={`max-w-[70%]`}>
                 {m.deleted_at ? (
                   <p className={`rounded-2xl border border-dashed border-line px-3.5 py-2.5 text-sm italic faint dark:border-zinc-700 ${mine ? 'rounded-br-md' : 'rounded-bl-md'}`}>Message deleted</p>

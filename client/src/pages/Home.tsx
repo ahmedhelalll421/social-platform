@@ -84,7 +84,7 @@ function ComposerTrigger({ onOpen }: { onOpen: () => void }) {
   const { user } = useAuth()
   return (
     <div className="flex items-center gap-3 border-b border-line/80 px-4 py-3.5 dark:border-zinc-800/80">
-      <Avatar user={user} size={40} />
+      <Avatar user={user} size={40} link />
       <button onClick={onOpen}
         className="min-w-0 flex-1 truncate rounded-full bg-surface-2/80 px-4 py-2.5 text-left text-[15px] text-ink-3 ring-1 ring-inset ring-zinc-900/[0.04] transition-all duration-150 hover:bg-surface-2 hover:text-ink-2 active:scale-[0.99] dark:bg-white/[0.07] dark:text-zinc-400 dark:ring-white/[0.06] dark:hover:bg-white/10 dark:hover:text-zinc-200">
         What&apos;s happening?!

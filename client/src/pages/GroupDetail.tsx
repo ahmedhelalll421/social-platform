@@ -264,7 +264,7 @@ export default function GroupDetail() {
             <h2 className="text-lg font-bold tracking-tight">Admins</h2>
             <div className="mt-2 space-y-1">
               <div className="flex items-center gap-3 rounded-2xl px-2 py-2 transition-colors hover:bg-surface-2/70 dark:hover:bg-zinc-800/60">
-                <Avatar user={group.owner} size={40} />
+                <Avatar user={group.owner} size={40} link />
                 <div>
                   <Link to={`/profile/${group.owner?.username}`} className="text-sm font-semibold hover:underline hover:underline-offset-2">{displayName(group.owner)}</Link>
                   <p className="mt-1"><span className="inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700 ring-1 ring-inset ring-amber-100 dark:bg-amber-950/50 dark:text-amber-300 dark:ring-amber-900/60">Group owner</span></p>
@@ -272,7 +272,7 @@ export default function GroupDetail() {
               </div>
               {admins.map((m) => (
                 <div key={m.id} className="flex items-center gap-3 rounded-2xl px-2 py-2 transition-colors hover:bg-surface-2/70 dark:hover:bg-zinc-800/60">
-                  <Avatar user={m.user} size={40} />
+                  <Avatar user={m.user} size={40} link />
                   <div>
                     <Link to={`/profile/${m.user?.username}`} className="text-sm font-semibold hover:underline hover:underline-offset-2">{displayName(m.user)}</Link>
                     <p className="mt-1"><span className="inline-flex items-center rounded-full bg-brand-50 px-2 py-0.5 text-[11px] font-semibold text-brand-700 ring-1 ring-inset ring-brand-100 dark:bg-brand-500/10 dark:text-brand-300 dark:ring-brand-500/20">Admin</span></p>
@@ -314,7 +314,7 @@ export default function GroupDetail() {
                 {pending.map((m) => (
                   <div key={m.id} className="card flex flex-wrap items-center justify-between gap-3 p-3 transition-colors hover:border-brand-200 dark:hover:border-zinc-700">
                     <div className="flex min-w-0 items-center gap-3">
-                      <Avatar user={m.user} size={40} />
+                      <Avatar user={m.user} size={40} link />
                       <div>
                         <Link to={`/profile/${m.user?.username}`} className="text-sm font-semibold hover:underline hover:underline-offset-2">{displayName(m.user)}</Link>
                         <p className="mt-0.5 text-xs font-medium faint">Requested to join</p>
@@ -333,7 +333,7 @@ export default function GroupDetail() {
             {members.length === 0 ? <EmptyState title="No members yet" /> : members.map((m) => (
               <div key={m.id} className="card flex flex-wrap items-center justify-between gap-3 p-3 transition-colors hover:border-brand-200 dark:hover:border-zinc-700">
                 <div className="flex min-w-0 items-center gap-3">
-                  <Avatar user={m.user} size={40} />
+                  <Avatar user={m.user} size={40} link />
                   <div>
                     <Link to={`/profile/${m.user?.username}`} className="text-sm font-semibold hover:underline hover:underline-offset-2">{displayName(m.user)}</Link>
                     <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">

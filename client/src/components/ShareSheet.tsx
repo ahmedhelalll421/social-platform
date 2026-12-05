@@ -214,7 +214,7 @@ export default function ShareSheet({
             className="w-full resize-none rounded-2xl border border-line bg-surface-2/50 px-3.5 py-3 text-[15px] leading-relaxed text-ink outline-none transition-all duration-150 placeholder:text-zinc-400 hover:border-zinc-300 focus:border-brand-500 focus:bg-surface focus:ring-4 focus:ring-brand-500/15 dark:border-zinc-700 dark:bg-zinc-800/50 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:hover:border-zinc-600 dark:focus:bg-zinc-900" />
           <div className="mt-3 rounded-2xl border border-line/90 bg-zinc-900/[0.015] p-3.5 dark:border-zinc-800 dark:bg-white/[0.02]">
             <div className="flex items-center gap-2.5">
-              <Avatar user={post.author} size={28} />
+              <Avatar user={post.author} size={28} link />
               <span className="min-w-0 truncate text-sm"><strong className="tracking-tight text-ink dark:text-zinc-50">{displayName(post.author)}</strong> <span className="muted">@{post.author?.username}</span></span>
             </div>
             {post.caption && <p className="mt-2 text-sm leading-relaxed whitespace-pre-wrap break-words text-ink/90 dark:text-zinc-200">{post.caption}</p>}
