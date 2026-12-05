@@ -13,6 +13,7 @@ import Home from './pages/Home'
 import Login from './pages/Login'
 import Register from './pages/Register'
 import ForgotPassword from './pages/ForgotPassword'
+import VerifyEmail from './pages/VerifyEmail'
 // Route-level code splitting: the tunnel is ~3 KB/s, so the first load must
 // stay small. Home + auth stay in the main bundle; every other page loads
 // on demand instead of inflating the initial JS.
@@ -55,6 +56,8 @@ function Shell() {
           <Route path="/login" element={<PublicOnly><Login /></PublicOnly>} />
           <Route path="/register" element={<PublicOnly><Register /></PublicOnly>} />
           <Route path="/forgot-password" element={<PublicOnly><ForgotPassword /></PublicOnly>} />
+          <Route path="/reset-password" element={<Navigate to="/forgot-password" replace />} />
+          <Route path="/verify-email" element={<VerifyEmail />} />
           <Route path="/" element={<Protected><Home /></Protected>} />
           <Route path="/reels" element={<Protected><Reels /></Protected>} />
           <Route path="/explore" element={<Protected><Explore /></Protected>} />

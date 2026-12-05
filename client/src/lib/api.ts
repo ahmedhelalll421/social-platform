@@ -279,8 +279,8 @@ export const api = {
   verifyEmail: (token: string) => request('/api/auth/verify-email', { method: 'POST', body: { token } }),
   resendVerification: () => request('/api/auth/resend-verification', { method: 'POST' }),
   forgotPassword: (email: string) => request('/api/auth/forgot-password', { method: 'POST', body: { email } }),
-  resetPassword: (token: string, password: string) =>
-    request('/api/auth/reset-password', { method: 'POST', body: { token, password } }),
+  resetPassword: (email: string, code: string, password: string) =>
+    request('/api/auth/reset-password', { method: 'POST', body: { email, code, password } }),
   setup2fa: () => request<{ secret?: string; qrUrl?: string; otpauth_url?: string }>('/api/auth/2fa/setup', { method: 'POST' }),
   verify2fa: (code: string) => request('/api/auth/2fa/verify', { method: 'POST', body: { code } }),
   disable2fa: () => request('/api/auth/2fa/disable', { method: 'POST' }),

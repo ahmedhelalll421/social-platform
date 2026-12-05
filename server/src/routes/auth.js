@@ -314,18 +314,21 @@ router.post(
         where: { email: req.body.email.toLowerCase() },
       });
       if (user) {
-        const token = randomToken();
+        const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+        await prisma.passwordReset.updateMany({
+          where: { user_id: user.id, used: false },
+          data: { used: true },
+        });
         await prisma.passwordReset.create({
           data: {
             user_id: user.id,
-            token_hash: hashToken(token),
-            expires_at: new Date(expiresIn(60)),
+            token_hash: hashToken(`${user.id}:${code}`),
+            expires_at: new Date(expiresIn(15)),
           },
         });
-        await sendPasswordResetEmail(user, token);
+        await sendPasswordResetEmail(user, code);
       }
-      // Always respond the same way so account existence is not leaked.
-      res.json({ ok: true, message: 'If an account exists for that email, a reset link was sent.' });
+      res.json({ ok: true, message: 'If an account exists for that email, a reset code was sent.' });
     } catch (err) {
       next(err);
     }
@@ -335,14 +338,42 @@ router.post(
 router.post(
   '/reset-password',
   authLimiter,
-  validateBody(z.object({ token: z.string().min(1), password: passwordSchema })),
+  validateBody(
+    z.object({
+      email: z.string().email().optional(),
+      code: z.string().regex(/^\d{6}$/).optional(),
+      token: z.string().min(1).optional(),
+      password: passwordSchema,
+    }).refine((b) => (b.email && b.code) || b.token, { message: 'Provide email + code' })
+  ),
   async (req, res, next) => {
     try {
-      const row = await prisma.passwordReset.findFirst({
-        where: { token_hash: hashToken(req.body.token), used: false },
-      });
-      if (!row || isExpired(row.expires_at)) {
-        throw badRequest('Invalid or expired reset token');
+      let row = null;
+      if (req.body.email && req.body.code) {
+        const user = await prisma.user.findUnique({
+          where: { email: req.body.email.toLowerCase() },
+        });
+        if (user) {
+          const candidate = await prisma.passwordReset.findFirst({
+            where: { user_id: user.id, used: false },
+            orderBy: { created_at: 'desc' },
+          });
+          if (candidate && !isExpired(candidate.expires_at)) {
+            if (candidate.token_hash !== hashToken(`${user.id}:${req.body.code}`)) {
+              await prisma.$executeRaw`UPDATE "password_resets" SET "attempts" = "attempts" + 1, "used" = ("attempts" + 1 >= 5) WHERE "id" = ${candidate.id}`;
+              throw badRequest('Invalid or expired reset code');
+            }
+            row = candidate;
+          }
+        }
+        if (!row) throw badRequest('Invalid or expired reset code');
+      } else {
+        row = await prisma.passwordReset.findFirst({
+          where: { token_hash: hashToken(req.body.token), used: false },
+        });
+        if (!row || isExpired(row.expires_at)) {
+          throw badRequest('Invalid or expired reset token');
+        }
       }
       const password_hash = await bcrypt.hash(req.body.password, 12);
       await prisma.$transaction([

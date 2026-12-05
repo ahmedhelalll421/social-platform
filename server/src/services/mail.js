@@ -85,12 +85,11 @@ async function sendVerificationEmail(user, token) {
   });
 }
 
-async function sendPasswordResetEmail(user, token) {
-  const url = `${appBaseUrl()}/reset-password?token=${token}`;
+async function sendPasswordResetEmail(user, code) {
   return sendMail({
     to: user.email,
-    subject: 'Reset your password',
-    text: `Hi ${user.display_name || user.username},\n\nReset your password by opening this link (valid 1h):\n${url}\n\nIf you did not request this, ignore this email.`,
+    subject: 'Your password reset code / كود إعادة تعيين كلمة المرور',
+    text: `Hi ${user.display_name || user.username},\n\nYour password reset code is:\n\n${code}\n\nEnter this code in the app to set a new password. It is valid for 15 minutes.\n\nكود إعادة تعيين كلمة المرور هو: ${code}\nأدخل الكود في التطبيق لتعيين كلمة مرور جديدة. الكود صالح لمدة 15 دقيقة.\n\nIf you did not request this, ignore this email.`,
   });
 }
 

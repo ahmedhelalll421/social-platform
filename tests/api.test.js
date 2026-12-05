@@ -313,32 +313,32 @@ describe('auth — validation, duplicates, lockout, refresh, verify, reset, 2FA'
     expect(reuse.status).toBe(400);
   });
 
-  it('forgot/reset flow changes the password and revokes sessions', async () => {
+  it('forgot/reset code flow changes the password and revokes sessions', async () => {
     const u = await register('resetme', 'reset@test.local', 'Reset123!');
     const { seen } = await withMailCapture(() =>
       request(app).post('/api/auth/forgot-password').send({ email: 'reset@test.local' })
     );
-    const resetToken = tokenFromLogs(seen, 'reset-password');
-    expect(resetToken).toBeTruthy();
+    const codeMatch = seen.join('\n').match(/reset code is:\s*(\d{6})/);
+    expect(codeMatch).toBeTruthy();
+    const code = codeMatch[1];
+    const wrong = code === '000000' ? '111111' : '000000';
     const bad = await request(app)
       .post('/api/auth/reset-password')
-      .send({ token: '0'.repeat(64), password: 'NewPass123!' });
+      .send({ email: 'reset@test.local', code: wrong, password: 'NewPass123!' });
     expect(bad.status).toBe(400);
     const ok = await request(app)
       .post('/api/auth/reset-password')
-      .send({ token: resetToken, password: 'NewPass123!' });
+      .send({ email: 'reset@test.local', code, password: 'NewPass123!' });
     expect(ok.status).toBe(200);
-    // Old password no longer works, new one does.
     expect((await login('reset@test.local', 'Reset123!')).status).toBe(401);
     const loggedIn = await login('reset@test.local', 'NewPass123!');
     expect(loggedIn.status).toBe(200);
-    // Old refresh token was revoked by the reset.
     const stale = await request(app).post('/api/auth/refresh').set('Cookie', u.cookie);
     expect(stale.status).toBe(401);
-    // Token is single-use.
+    // Code is single-use.
     const reuse = await request(app)
       .post('/api/auth/reset-password')
-      .send({ token: resetToken, password: 'Another123!' });
+      .send({ email: 'reset@test.local', code, password: 'Another123!' });
     expect(reuse.status).toBe(400);
   });
 
