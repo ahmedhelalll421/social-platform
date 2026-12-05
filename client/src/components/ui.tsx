@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { avatarUrl, displayName } from '../lib/api'
 import type { Page, User } from '../lib/types'
@@ -10,9 +10,10 @@ export function VerifiedBadge({ size = 16 }: { size?: number }) {
 
 export function Avatar({ user, size = 40, className = '' }: { user?: User | null; size?: number; className?: string }) {
   const src = avatarUrl(user)
+  const [failedSrc, setFailedSrc] = useState<string | null>(null)
   const initials = (displayName(user).slice(0, 2) || '??').toUpperCase()
-  return src ? (
-    <img src={src} alt={displayName(user)} width={size} height={size} loading="lazy" decoding="async"
+  return src && failedSrc !== src ? (
+    <img src={src} alt={displayName(user)} width={size} height={size} loading="lazy" decoding="async" onError={() => setFailedSrc(src)}
       className={`rounded-full object-cover shrink-0 bg-surface-2 ring-1 ring-black/[0.06] dark:bg-zinc-800 dark:ring-white/10 ${className}`} style={{ width: size, height: size }} />
   ) : (
     <div className={`rounded-full bg-gradient-to-br from-brand-500 via-brand-600 to-accent-500 text-white flex items-center justify-center font-bold shrink-0 shadow-[inset_0_1px_0_rgb(255_255_255/0.25)] ring-1 ring-black/[0.06] dark:ring-white/10 ${className}`}

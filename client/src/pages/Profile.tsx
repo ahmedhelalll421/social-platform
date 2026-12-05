@@ -218,13 +218,13 @@ export default function Profile() {
           ) : posts.map((p) => <PostCard key={p.id} post={p} onDeleted={(id) => setPosts((prev) => prev.filter((x) => x.id !== id))} onReposted={(np) => setPosts((prev) => [np, ...prev])} />)}
       </div>
 
-      {editing && <EditProfileModal profile={profile} onClose={() => setEditing(false)} onSaved={async (u) => { setProfile(u); setEditing(false); await refreshUser() }} />}
+      {editing && <EditProfileModal profile={profile} onClose={() => setEditing(false)} onPhotoSaved={(patch) => setProfile((prev) => (prev ? { ...prev, ...patch } : prev))} onSaved={async (u) => { setProfile(u); setEditing(false); await refreshUser() }} />}
       {followersOpen && <FollowListModal userId={profile.id} kind={followersOpen} onClose={() => setFollowersOpen(null)} />}
     </div>
   )
 }
 
-function EditProfileModal({ profile, onClose, onSaved }: { profile: User; onClose: () => void; onSaved: (u: User) => void }) {
+function EditProfileModal({ profile, onClose, onSaved, onPhotoSaved }: { profile: User; onClose: () => void; onSaved: (u: User) => void; onPhotoSaved: (patch: Partial<User>) => void }) {
   const [displayName, setDisplayName] = useState(profile.display_name || '')
   const [username, setUsername] = useState(profile.username)
   const [usernameState, setUsernameState] = useState<'idle' | 'checking' | 'ok' | 'taken' | 'invalid'>('idle')
@@ -240,10 +240,12 @@ function EditProfileModal({ profile, onClose, onSaved }: { profile: User; onClos
   const [isPrivate, setIsPrivate] = useState(!!profile.is_private)
   const [allowMessages, setAllowMessages] = useState('everyone')
   const [commentPrivacy, setCommentPrivacy] = useState('everyone')
-  const [avatarFile, setAvatarFile] = useState<File | null>(null)
   const [avatarPreview, setAvatarPreview] = useState<string | undefined>(undefined)
-  const [coverFile, setCoverFile] = useState<File | null>(null)
   const [coverPreview, setCoverPreview] = useState<string | undefined>(undefined)
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(profile.avatar_url || null)
+  const [coverUrl, setCoverUrl] = useState<string | null>(profile.cover_url || null)
+  const [photoBusy, setPhotoBusy] = useState<'avatar' | 'cover' | null>(null)
+  const { refreshUser } = useAuth()
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const { toast } = useToast()
@@ -281,17 +283,51 @@ function EditProfileModal({ profile, onClose, onSaved }: { profile: User; onClos
   const pickFile = async (kind: 'avatar' | 'cover', file: File | undefined) => {
     if (!file) return
     if (!file.type.startsWith('image/')) { toast('Please choose an image file', 'error'); return }
-    // Compress in the browser first: a raw phone photo is 3–8 MB and takes
-    // 15–40 minutes over the ~3 KB/s tunnel, so the change never landed.
-    // Avatar 512px / cover 1200px JPEG ≈ 60–150 KB uploads in under a minute.
+    // Compress in the browser first: a raw phone photo is 3–8 MB.
+    // Avatar 512px / cover 1200px JPEG ≈ 60–150 KB.
     setUploadStatus('Compressing photo…')
     const compressed = await compressImage(file, kind === 'avatar'
       ? { maxDim: 512, quality: 0.82 }
       : { maxDim: 1200, quality: 0.82 })
-    setUploadStatus('')
     const url = URL.createObjectURL(compressed)
-    if (kind === 'avatar') { setAvatarFile(compressed); setAvatarPreview(url) }
-    else { setCoverFile(compressed); setCoverPreview(url) }
+    if (kind === 'avatar') setAvatarPreview(url)
+    else setCoverPreview(url)
+    // Upload immediately on pick (like Facebook) — no need to press Save,
+    // and the profile behind the modal updates as soon as it lands.
+    setPhotoBusy(kind)
+    setUploadStatus(`Uploading ${kind}… (${fmtBytes(compressed.size)})`)
+    const onPct = (pct: number) => setUploadStatus(`Uploading ${kind}… ${pct}%`)
+    try {
+      const res = kind === 'avatar'
+        ? await api.uploadAvatar(compressed, onPct)
+        : await api.uploadCover(compressed, onPct)
+      const landed = (kind === 'avatar' ? res.avatar_url : res.cover_url) || null
+      if (kind === 'avatar') { setAvatarUrl(landed); onPhotoSaved({ avatar_url: landed }) }
+      else { setCoverUrl(landed); onPhotoSaved({ cover_url: landed }) }
+      await refreshUser()
+      toast(kind === 'avatar' ? 'Profile photo updated' : 'Cover photo updated', 'success')
+    } catch (err) {
+      // Lost reply? Verify against the fresh profile before failing.
+      const lost =
+        err instanceof UploadTimeoutError || err instanceof TypeError ||
+        (err instanceof ApiError && [502, 503, 504].includes(err.status))
+      const me = lost ? await api.me().catch(() => null) : null
+      const landedUrl = kind === 'avatar' ? me?.avatar_url : me?.cover_url
+      const previous = kind === 'avatar' ? avatarUrl : coverUrl
+      if (landedUrl && landedUrl !== previous) {
+        if (kind === 'avatar') { setAvatarUrl(landedUrl); onPhotoSaved({ avatar_url: landedUrl }) }
+        else { setCoverUrl(landedUrl); onPhotoSaved({ cover_url: landedUrl }) }
+        await refreshUser()
+        toast(kind === 'avatar' ? 'Profile photo updated' : 'Cover photo updated', 'success')
+      } else {
+        if (kind === 'avatar') setAvatarPreview(undefined)
+        else setCoverPreview(undefined)
+        toast(err instanceof Error ? err.message : 'Upload failed — please try again', 'error')
+      }
+    } finally {
+      setPhotoBusy(null)
+      setUploadStatus('')
+    }
   }
 
   const save = async (e: React.FormEvent) => {
@@ -310,30 +346,6 @@ function EditProfileModal({ profile, onClose, onSaved }: { profile: User; onClos
     if (Object.keys(errs).length) return
     setBusy(true)
     try {
-      // Uploads use XHR with progress (top bar + inline status), stall
-      // timeouts and one retry. If the reply is lost after the photo
-      // landed, verify against the fresh profile instead of failing the
-      // whole save — and never sit on a loading screen forever.
-      const uploadPhoto = async (kind: 'avatar' | 'cover', file: File) => {
-        setUploadStatus(`Uploading ${kind}… (${fmtBytes(file.size)})`)
-        const onPct = (pct: number) => setUploadStatus(`Uploading ${kind}… ${pct}%`)
-        try {
-          if (kind === 'avatar') await api.uploadAvatar(file, onPct)
-          else await api.uploadCover(file, onPct)
-        } catch (err) {
-          const lost =
-            err instanceof UploadTimeoutError || err instanceof TypeError ||
-            (err instanceof ApiError && [502, 503, 504].includes(err.status))
-          if (!lost) throw err
-          const me = await api.me().catch(() => null)
-          const landed = kind === 'avatar'
-            ? !!me?.avatar_url && me.avatar_url !== profile.avatar_url
-            : !!me?.cover_url && me.cover_url !== profile.cover_url
-          if (!landed) throw err
-        }
-      }
-      if (avatarFile) await uploadPhoto('avatar', avatarFile)
-      if (coverFile) await uploadPhoto('cover', coverFile)
       setUploadStatus('Saving…')
       const updated = await api.updateMe({
         username: username !== profile.username ? username : undefined,
@@ -375,25 +387,25 @@ function EditProfileModal({ profile, onClose, onSaved }: { profile: User; onClos
           <h3 className="mb-3 flex items-center gap-2 text-sm font-bold tracking-tight"><span className="h-4 w-1 rounded-full bg-gradient-to-b from-brand-500 to-accent-500" />Photos</h3>
           <div>
           <div className="relative h-32 overflow-hidden rounded-2xl bg-gradient-to-br from-brand-500 via-brand-600 to-accent-500 ring-1 ring-black/[0.06] dark:ring-white/10 sm:h-40">
-            {(coverPreview || profile.cover_url) && (
-              <img src={coverPreview ?? mediaUrl(profile.cover_url)} alt="" className="h-full w-full object-cover" />
+            {(coverPreview || coverUrl) && (
+              <img src={coverPreview ?? mediaUrl(coverUrl)} alt="" className="h-full w-full object-cover" />
             )}
             <span className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/30 to-transparent" />
             <label className="absolute right-3 top-3 cursor-pointer rounded-full bg-black/55 px-3 py-1.5 text-xs font-semibold text-white ring-1 ring-inset ring-white/25 backdrop-blur-md transition-all hover:bg-black/70 active:scale-95">
               <span className="inline-flex items-center gap-1.5"><IconImage size={14} /> Change cover</span>
-              <input type="file" accept="image/*" className="hidden" onChange={(e) => pickFile('cover', e.target.files?.[0])} />
+              <input type="file" accept="image/*" className="hidden" disabled={photoBusy !== null} onChange={(e) => { pickFile('cover', e.target.files?.[0]); e.target.value = '' }} />
             </label>
           </div>
           <div className="-mt-9 ml-4 flex items-end gap-3">
             <div className="relative">
-              <Avatar user={{ ...profile, avatar_url: avatarPreview ? undefined : profile.avatar_url }} size={80} className="border-4 border-surface bg-surface shadow-lift dark:border-zinc-900" />
+              <Avatar user={{ ...profile, avatar_url: avatarPreview ? undefined : avatarUrl }} size={80} className="border-4 border-surface bg-surface shadow-lift dark:border-zinc-900" />
               {avatarPreview && <img src={avatarPreview} alt="" className="absolute inset-0 h-[80px] w-[80px] rounded-full border-4 border-surface object-cover shadow-lift dark:border-zinc-900" />}
               <label className="absolute bottom-0 right-0 cursor-pointer rounded-full bg-gradient-to-b from-brand-500 to-brand-600 p-2.5 text-white shadow-brand ring-2 ring-surface transition-transform hover:scale-105 active:scale-95 dark:ring-zinc-900" title="Change avatar">
                 <IconImage size={14} />
-                <input type="file" accept="image/*" className="hidden" onChange={(e) => pickFile('avatar', e.target.files?.[0])} />
+                <input type="file" accept="image/*" className="hidden" disabled={photoBusy !== null} onChange={(e) => { pickFile('avatar', e.target.files?.[0]); e.target.value = '' }} />
               </label>
             </div>
-            <p className="pb-1 text-xs leading-relaxed muted">Photos are uploaded when you save — compressed in your browser first, so a big phone photo uploads in seconds instead of timing out.</p>
+            <p className="pb-1 text-xs leading-relaxed muted">Photos upload as soon as you pick them — compressed in your browser first, so a big phone photo uploads in seconds.</p>
           </div>
           </div>
         </section>

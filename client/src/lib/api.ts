@@ -94,7 +94,22 @@ export async function uploadWithProgress<T>(
   onProgress?: (pct: number) => void,
   opts: UploadOptions = {},
 ): Promise<T> {
-  const bar = opts.silent ? null : startUpload(opts.label || 'Uploading…')
+  // Thumbnail/name for the Facebook-style upload card: first file in the form.
+  let meta: { fileName?: string; fileKind?: 'image' | 'video' | 'file'; thumbUrl?: string } = {}
+  if (!opts.silent) {
+    for (const value of formData.values()) {
+      if (value instanceof File) {
+        const kind = value.type.startsWith('image/') ? 'image' : value.type.startsWith('video/') ? 'video' : 'file'
+        meta = {
+          fileName: value.name,
+          fileKind: kind,
+          thumbUrl: kind === 'file' ? undefined : URL.createObjectURL(value),
+        }
+        break
+      }
+    }
+  }
+  const bar = opts.silent ? null : startUpload(opts.label || 'Uploading…', meta)
   const report = (pct: number) => {
     bar?.set(pct)
     onProgress?.(pct)
@@ -123,7 +138,7 @@ export async function uploadWithProgress<T>(
         arm(UPLOAD_STALL_MS)
         if (ev.lengthComputable) report(Math.round((ev.loaded / ev.total) * 100))
       }
-      xhr.upload.onload = () => arm(UPLOAD_RESPONSE_MS)
+      xhr.upload.onload = () => { arm(UPLOAD_RESPONSE_MS); bar?.processing() }
       xhr.onload = () => { disarm(); resolve({ status: xhr.status, text: xhr.responseText }) }
       xhr.onerror = () => { disarm(); reject(new TypeError('Network error during upload')) }
       xhr.ontimeout = () => { disarm(); reject(new UploadTimeoutError()) }
@@ -145,23 +160,34 @@ export async function uploadWithProgress<T>(
     }
     return res.text ? (JSON.parse(res.text) as T) : (undefined as T)
   }
-  try {
-    return await attempt()
-  } catch (e) {
-    // Tunnel stall OR a transient "no tunnel" 502 flap — one retry after a
-    // short pause, where re-uploading is harmless (see UploadOptions.retry).
-    const transient =
-      e instanceof TypeError || e instanceof UploadTimeoutError ||
-      (e instanceof ApiError && [502, 503, 504].includes(e.status))
-    if (transient && opts.retry !== false) {
-      report(0)
-      await new Promise((r) => setTimeout(r, 800))
-      return await attempt()
+  const run = async (autoRetried = false): Promise<T> => {
+    try {
+      const result = await attempt()
+      bar?.done()
+      return result
+    } catch (e) {
+      // Tunnel stall OR a transient "no tunnel" 502 flap — one retry after a
+      // short pause, where re-uploading is harmless (see UploadOptions.retry).
+      const transient =
+        e instanceof TypeError || e instanceof UploadTimeoutError ||
+        (e instanceof ApiError && [502, 503, 504].includes(e.status))
+      if (transient && opts.retry !== false && !autoRetried) {
+        bar?.restart()
+        report(0)
+        await new Promise((r) => setTimeout(r, 800))
+        return run(true)
+      }
+      // Error card with a manual Retry (re-runs the same upload; the
+      // caller's promise already rejected, so callers that verify/recover
+      // a lost reply keep working exactly as before).
+      bar?.fail(e instanceof Error ? e.message : 'Upload failed', () => {
+        bar.restart()
+        run().catch(() => { /* card shows the new error */ })
+      })
+      throw e
     }
-    throw e
-  } finally {
-    bar?.done()
   }
+  return run()
 }
 
 export interface RequestOptions {
@@ -196,6 +222,7 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
     try {
       return await fetch(`${API_BASE}${path}`, {
         method: opts.method || 'GET',
+        cache: !opts.method || opts.method === 'GET' ? 'no-store' : undefined,
         headers,
         credentials: 'include',
         body: opts.formData ? opts.formData : opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
