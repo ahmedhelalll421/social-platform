@@ -1,0 +1,773 @@
+// Social Platform — Prisma schema (PostgreSQL).
+//
+// This schema is the single source of truth for the database. It mirrors
+// the tables in API_CONTRACT.md exactly: same table names, same column
+// names, same unique constraints and indexes. CHECK constraints from the
+// contract (role/visibility/status enums, likes "one target" rule, follows
+// self-follow ban) are not expressible in the Prisma DSL, so they live as
+// ALTER TABLE ... ADD CONSTRAINT statements appended to the initial
+// migration SQL (prisma/migrations/*_init/migration.sql).
+//
+// FIELD NAMING: scalar fields use the exact snake_case DB column names
+// (user_id, created_at, is_draft, ...) instead of Prisma's usual camelCase.
+// This is deliberate: the REST API's wire format is snake_case (the client
+// and the test suite read post.user_id, message.conversation_id, etc.), so
+// spreading a Prisma row into a response keeps the exact same JSON the
+// SQLite build produced. Relation fields are camelCase as usual.
+//
+// Timestamps are DateTime (TIMESTAMPTZ in Postgres); JSON serialisation
+// turns them into ISO strings, as the contract requires. Boolean flags are
+// real Postgres BOOLEANs. Two response fields keep their legacy integer
+// 0/1 JSON shape because the API tests pin it: stories.is_highlight and
+// group_posts.is_announcement (mapped explicitly in their serializers).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id             Int      @id @default(autoincrement())
+  username       String   @unique
+  email          String   @unique
+  password_hash  String
+  display_name   String?
+  bio            String?
+  avatar_url     String?
+  cover_url      String?
+  website        String?
+  location       String?
+  work           String?
+  education      String?
+  hometown       String?
+  relationship   String?
+  is_private     Boolean  @default(false)
+  is_verified    Boolean  @default(false)
+  is_active      Boolean  @default(true)
+  is_banned      Boolean  @default(false)
+  role           String   @default("user")
+  email_verified Boolean  @default(false)
+  totp_secret    String?
+  totp_enabled   Boolean  @default(false)
+  last_seen_at   DateTime?
+  deleted_at     DateTime?
+  created_at     DateTime @default(now())
+  updated_at     DateTime @updatedAt
+
+  email_verifications      EmailVerification[]
+  password_resets          PasswordReset[]
+  sessions                 Session[]
+  audit_logs               AuditLog[]
+  settings                 UserSetting?
+  blocks_made              Block[]           @relation("Blocker")
+  blocks_received          Block[]           @relation("Blocked")
+  mutes_made               Mute[]            @relation("Muter")
+  mutes_received           Mute[]            @relation("Muted")
+  restrictions_made        Restriction[]     @relation("Restrictor")
+  restrictions_received    Restriction[]     @relation("Restricted")
+  following                Follow[]          @relation("Follower")
+  followers                Follow[]          @relation("Following")
+  follow_requests_sent     FollowRequest[]   @relation("Requester")
+  follow_requests_received FollowRequest[]   @relation("Target")
+  posts                    Post[]
+  media                    Media[]
+  mentions_made            Mention[]         @relation("Mentioner")
+  mentions_received        Mention[]         @relation("Mentioned")
+  likes                    Like[]
+  reactions                Reaction[]
+  comments                 Comment[]
+  saved_posts              SavedPost[]
+  shares                   Share[]
+  hidden_posts             HiddenPost[]
+  post_views               PostView[]
+  stories                  Story[]
+  story_views              StoryView[]
+  story_reactions          StoryReaction[]
+  story_replies            StoryReply[]
+  groups_owned             Group[]           @relation("GroupOwner")
+  group_memberships        GroupMember[]
+  group_events_created     GroupEvent[]      @relation("GroupEventCreator")
+  conversations_created    Conversation[]    @relation("ConversationCreator")
+  conversation_memberships ConversationMember[]
+  messages_sent            Message[]         @relation("MessageSender")
+  message_reactions        MessageReaction[]
+  message_reads            MessageRead[]
+  notifications_received   Notification[]    @relation("NotificationRecipient")
+  notifications_sent       Notification[]    @relation("NotificationActor")
+  reports_made             Report[]
+  push_subscriptions       PushSubscription[]
+  calls_initiated          Call[]            @relation("CallInitiator")
+  call_participations      CallParticipant[]
+
+  @@map("users")
+}
+
+model EmailVerification {
+  id         Int      @id @default(autoincrement())
+  user_id    Int
+  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  token_hash String
+  expires_at DateTime
+  used       Boolean  @default(false)
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@map("email_verifications")
+}
+
+model PasswordReset {
+  id         Int      @id @default(autoincrement())
+  user_id    Int
+  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  token_hash String
+  expires_at DateTime
+  used       Boolean  @default(false)
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@map("password_resets")
+}
+
+model Session {
+  id                 Int      @id @default(autoincrement())
+  user_id            Int
+  user               User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  refresh_token_hash String   @unique
+  device_info        String?
+  ip                 String?
+  expires_at         DateTime
+  revoked            Boolean  @default(false)
+  created_at         DateTime @default(now())
+  updated_at         DateTime @updatedAt
+
+  @@map("sessions")
+}
+
+model LoginAttempt {
+  id           Int      @id @default(autoincrement())
+  email        String?
+  ip           String?
+  success      Boolean  @default(false)
+  attempted_at DateTime @default(now())
+  created_at   DateTime @default(now())
+  updated_at   DateTime @updatedAt
+
+  @@index([email])
+  @@index([ip])
+  @@map("login_attempts")
+}
+
+model AuditLog {
+  id         Int      @id @default(autoincrement())
+  user_id    Int?
+  user       User?    @relation(fields: [user_id], references: [id], onDelete: SetNull)
+  action     String
+  details    String?
+  ip         String?
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@map("audit_logs")
+}
+
+model UserSetting {
+  user_id            Int     @id
+  user               User    @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  allow_messages_from String @default("everyone")
+  comment_privacy    String  @default("everyone")
+  mention_privacy    String  @default("everyone")
+  tag_privacy        String  @default("everyone")
+  story_privacy      String  @default("everyone")
+  notify_follow      Boolean @default(true)
+  notify_like        Boolean @default(true)
+  notify_comment     Boolean @default(true)
+  notify_mention     Boolean @default(true)
+  notify_message     Boolean @default(true)
+  notify_group       Boolean @default(true)
+  created_at         DateTime @default(now())
+  updated_at         DateTime @updatedAt
+
+  @@map("user_settings")
+}
+
+model Block {
+  id         Int      @id @default(autoincrement())
+  blocker_id Int
+  blocker    User     @relation("Blocker", fields: [blocker_id], references: [id], onDelete: Cascade)
+  blocked_id Int
+  blocked    User     @relation("Blocked", fields: [blocked_id], references: [id], onDelete: Cascade)
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@unique([blocker_id, blocked_id])
+  @@map("blocks")
+}
+
+model Mute {
+  id         Int      @id @default(autoincrement())
+  muter_id   Int
+  muter      User     @relation("Muter", fields: [muter_id], references: [id], onDelete: Cascade)
+  muted_id   Int
+  muted      User     @relation("Muted", fields: [muted_id], references: [id], onDelete: Cascade)
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@unique([muter_id, muted_id])
+  @@map("mutes")
+}
+
+model Restriction {
+  id            Int      @id @default(autoincrement())
+  restrictor_id Int
+  restrictor    User     @relation("Restrictor", fields: [restrictor_id], references: [id], onDelete: Cascade)
+  restricted_id Int
+  restricted    User     @relation("Restricted", fields: [restricted_id], references: [id], onDelete: Cascade)
+  created_at    DateTime @default(now())
+  updated_at    DateTime @updatedAt
+
+  @@unique([restrictor_id, restricted_id])
+  @@map("restrictions")
+}
+
+model Follow {
+  id           Int      @id @default(autoincrement())
+  follower_id  Int
+  follower     User     @relation("Follower", fields: [follower_id], references: [id], onDelete: Cascade)
+  following_id Int
+  following    User     @relation("Following", fields: [following_id], references: [id], onDelete: Cascade)
+  created_at   DateTime @default(now())
+  updated_at   DateTime @updatedAt
+
+  @@unique([follower_id, following_id])
+  @@index([follower_id])
+  @@index([following_id])
+  @@map("follows")
+}
+
+model FollowRequest {
+  id           Int      @id @default(autoincrement())
+  requester_id Int
+  requester    User     @relation("Requester", fields: [requester_id], references: [id], onDelete: Cascade)
+  target_id    Int
+  target       User     @relation("Target", fields: [target_id], references: [id], onDelete: Cascade)
+  status       String   @default("pending")
+  created_at   DateTime @default(now())
+  updated_at   DateTime @updatedAt
+
+  @@unique([requester_id, target_id])
+  @@map("follow_requests")
+}
+
+model Post {
+  id         Int      @id @default(autoincrement())
+  user_id    Int
+  author     User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  caption    String?
+  media_type String?
+  visibility String   @default("public")
+  is_draft   Boolean  @default(false)
+  location   String?
+  repost_of_id Int?
+  repost_of Post?    @relation("Reposts", fields: [repost_of_id], references: [id], onDelete: SetNull)
+  reposted_by Post[] @relation("Reposts")
+  group_id Int?
+  group    Group?   @relation(fields: [group_id], references: [id], onDelete: Cascade)
+  is_pinned      Boolean @default(false)
+  is_announcement Boolean @default(false)
+  view_count Int      @default(0)
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  media      Media[]
+  hashtags   PostHashtag[]
+  mentions   Mention[]
+  likes      Like[]
+  reactions  Reaction[]
+  comments   Comment[]
+  saved_by   SavedPost[]
+  shares     Share[]
+  hidden_by  HiddenPost[]
+  views      PostView[]
+
+  @@index([user_id, created_at])
+  @@index([repost_of_id])
+  @@index([group_id, created_at])
+  @@map("posts")
+}
+
+model Media {
+  id            Int      @id @default(autoincrement())
+  post_id       Int?
+  post          Post?    @relation(fields: [post_id], references: [id], onDelete: Cascade)
+  user_id       Int
+  user          User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  kind          String
+  url           String
+  mime          String?
+  size          Int?
+  width         Int?
+  height        Int?
+  duration      Float?
+  thumbnail_url String?
+  status        String   @default("ready")
+  renditions    String?
+  error         String?
+  created_at    DateTime @default(now())
+  updated_at    DateTime @updatedAt
+
+  @@map("media")
+}
+
+model PostHashtag {
+  id         Int      @id @default(autoincrement())
+  post_id    Int
+  post       Post     @relation(fields: [post_id], references: [id], onDelete: Cascade)
+  hashtag    String
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@index([hashtag])
+  @@map("post_hashtags")
+}
+
+model Mention {
+  id                Int      @id @default(autoincrement())
+  post_id           Int?
+  post              Post?    @relation(fields: [post_id], references: [id], onDelete: Cascade)
+  comment_id        Int?
+  comment           Comment? @relation(fields: [comment_id], references: [id], onDelete: Cascade)
+  mentioned_user_id Int
+  mentioned         User     @relation("Mentioned", fields: [mentioned_user_id], references: [id], onDelete: Cascade)
+  mentioner_id      Int
+  mentioner         User     @relation("Mentioner", fields: [mentioner_id], references: [id], onDelete: Cascade)
+  created_at        DateTime @default(now())
+  updated_at        DateTime @updatedAt
+
+  @@map("mentions")
+}
+
+model Like {
+  id         Int      @id @default(autoincrement())
+  user_id    Int
+  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  post_id    Int?
+  post       Post?    @relation(fields: [post_id], references: [id], onDelete: Cascade)
+  comment_id Int?
+  comment    Comment? @relation(fields: [comment_id], references: [id], onDelete: Cascade)
+  story_id   Int?
+  story      Story?   @relation(fields: [story_id], references: [id], onDelete: Cascade)
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@unique([user_id, post_id])
+  @@unique([user_id, comment_id])
+  @@unique([user_id, story_id])
+  @@index([post_id])
+  @@map("likes")
+}
+
+model Reaction {
+  id         Int      @id @default(autoincrement())
+  user_id    Int
+  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  post_id    Int?
+  post       Post?    @relation(fields: [post_id], references: [id], onDelete: Cascade)
+  comment_id Int?
+  comment    Comment? @relation(fields: [comment_id], references: [id], onDelete: Cascade)
+  message_id Int?
+  message    Message? @relation(fields: [message_id], references: [id], onDelete: Cascade)
+  type       String
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  // One reaction per user per target: changing a reaction replaces it
+  // (the old key included `type`, which let one user hold love AND haha
+  // on the same post at once — the count grew as if a second person
+  // reacted). NULL target ids never collide in Postgres unique indexes.
+  @@unique([user_id, post_id])
+  @@unique([user_id, comment_id])
+  @@unique([user_id, message_id])
+  @@map("reactions")
+}
+
+model Comment {
+  id         Int      @id @default(autoincrement())
+  post_id    Int
+  post       Post     @relation(fields: [post_id], references: [id], onDelete: Cascade)
+  user_id    Int
+  author     User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  parent_id  Int?
+  parent     Comment? @relation("CommentReplies", fields: [parent_id], references: [id], onDelete: Cascade)
+  replies    Comment[] @relation("CommentReplies")
+  body       String
+  like_count Int      @default(0)
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  mentions   Mention[]
+  likes      Like[]
+  reactions  Reaction[]
+
+  @@index([post_id])
+  @@map("comments")
+}
+
+model SavedPost {
+  id         Int      @id @default(autoincrement())
+  user_id    Int
+  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  post_id    Int
+  post       Post     @relation(fields: [post_id], references: [id], onDelete: Cascade)
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@unique([user_id, post_id])
+  @@map("saved_posts")
+}
+
+model Share {
+  id         Int      @id @default(autoincrement())
+  user_id    Int
+  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  post_id    Int
+  post       Post     @relation(fields: [post_id], references: [id], onDelete: Cascade)
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@map("shares")
+}
+
+model HiddenPost {
+  id         Int      @id @default(autoincrement())
+  user_id    Int
+  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  post_id    Int
+  post       Post     @relation(fields: [post_id], references: [id], onDelete: Cascade)
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@unique([user_id, post_id])
+  @@map("hidden_posts")
+}
+
+model PostView {
+  id            Int      @id @default(autoincrement())
+  user_id       Int?
+  user          User?    @relation(fields: [user_id], references: [id], onDelete: SetNull)
+  post_id       Int
+  post          Post     @relation(fields: [post_id], references: [id], onDelete: Cascade)
+  watch_seconds Float    @default(0)
+  completed     Boolean  @default(false)
+  replay        Boolean  @default(false)
+  created_at    DateTime @default(now())
+  updated_at    DateTime @updatedAt
+
+  @@index([post_id])
+  @@map("post_views")
+}
+
+model Story {
+  id                 Int      @id @default(autoincrement())
+  user_id            Int
+  author             User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  media_url          String
+  media_kind         String
+  caption            String?
+  expires_at         DateTime
+  close_friends_only Boolean  @default(false)
+  is_highlight       Boolean  @default(false)
+  transcoded_url     String?
+  thumbnail_url      String?
+  duration           Float?
+  transcode_status   String   @default("ready")
+  created_at         DateTime @default(now())
+  updated_at         DateTime @updatedAt
+
+  views      StoryView[]
+  reactions  StoryReaction[]
+  replies    StoryReply[]
+  likes      Like[]
+
+  @@index([user_id, expires_at])
+  @@map("stories")
+}
+
+model StoryView {
+  id         Int      @id @default(autoincrement())
+  story_id   Int
+  story      Story    @relation(fields: [story_id], references: [id], onDelete: Cascade)
+  viewer_id  Int
+  viewer     User     @relation(fields: [viewer_id], references: [id], onDelete: Cascade)
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@unique([story_id, viewer_id])
+  @@map("story_views")
+}
+
+model StoryReaction {
+  id         Int      @id @default(autoincrement())
+  story_id   Int
+  story      Story    @relation(fields: [story_id], references: [id], onDelete: Cascade)
+  user_id    Int
+  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  type       String
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@unique([story_id, user_id, type])
+  @@map("story_reactions")
+}
+
+model StoryReply {
+  id         Int      @id @default(autoincrement())
+  story_id   Int
+  story      Story    @relation(fields: [story_id], references: [id], onDelete: Cascade)
+  user_id    Int
+  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  body       String
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@map("story_replies")
+}
+
+model Group {
+  id          Int      @id @default(autoincrement())
+  owner_id    Int
+  owner       User     @relation("GroupOwner", fields: [owner_id], references: [id], onDelete: Cascade)
+  name        String
+  description String?
+  privacy     String   @default("public")
+  cover_url   String?
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+
+  members GroupMember[]
+  posts   Post[]
+  events  GroupEvent[]
+  rules   GroupRule[]
+
+  @@index([privacy])
+  @@map("groups")
+}
+
+model GroupMember {
+  id         Int      @id @default(autoincrement())
+  group_id   Int
+  group      Group    @relation(fields: [group_id], references: [id], onDelete: Cascade)
+  user_id    Int
+  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  role       String   @default("member")
+  status     String   @default("active")
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@unique([group_id, user_id])
+  @@map("group_members")
+}
+
+model GroupEvent {
+  id          Int      @id @default(autoincrement())
+  group_id    Int
+  group       Group    @relation(fields: [group_id], references: [id], onDelete: Cascade)
+  creator_id  Int
+  creator     User     @relation("GroupEventCreator", fields: [creator_id], references: [id], onDelete: Cascade)
+  title       String
+  description String?
+  starts_at   DateTime?
+  location    String?
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+
+  @@map("group_events")
+}
+
+model GroupRule {
+  id         Int      @id @default(autoincrement())
+  group_id   Int
+  group      Group    @relation(fields: [group_id], references: [id], onDelete: Cascade)
+  title      String
+  body       String?
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@map("group_rules")
+}
+
+model Conversation {
+  id         Int      @id @default(autoincrement())
+  type       String
+  title      String?
+  created_by Int
+  creator    User     @relation("ConversationCreator", fields: [created_by], references: [id], onDelete: Cascade)
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  members  ConversationMember[]
+  messages Message[]
+  calls    Call[]
+
+  @@map("conversations")
+}
+
+model ConversationMember {
+  id              Int      @id @default(autoincrement())
+  conversation_id Int
+  conversation    Conversation @relation(fields: [conversation_id], references: [id], onDelete: Cascade)
+  user_id         Int
+  user            User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  role            String   @default("member")
+  muted           Boolean  @default(false)
+  archived        Boolean  @default(false)
+  pinned          Boolean  @default(false)
+  last_read_at    DateTime?
+  created_at      DateTime @default(now())
+  updated_at      DateTime @updatedAt
+
+  @@unique([conversation_id, user_id])
+  @@map("conversation_members")
+}
+
+model Message {
+  id               Int      @id @default(autoincrement())
+  conversation_id  Int
+  conversation     Conversation @relation(fields: [conversation_id], references: [id], onDelete: Cascade)
+  sender_id        Int
+  sender           User     @relation("MessageSender", fields: [sender_id], references: [id], onDelete: Cascade)
+  body             String?
+  media_url        String?
+  media_kind       String?
+  reply_to_id      Int?
+  reply_to         Message? @relation("MessageReplies", fields: [reply_to_id], references: [id], onDelete: SetNull)
+  replies          Message[] @relation("MessageReplies")
+  edited_at        DateTime?
+  deleted_at       DateTime?
+  transcoded_url   String?
+  thumbnail_url    String?
+  transcode_status String   @default("ready")
+  created_at       DateTime @default(now())
+  updated_at       DateTime @updatedAt
+
+  reactions        Reaction[]
+  message_reactions MessageReaction[]
+  reads            MessageRead[]
+
+  @@index([conversation_id, created_at])
+  @@map("messages")
+}
+
+model MessageReaction {
+  id         Int      @id @default(autoincrement())
+  message_id Int
+  message    Message  @relation(fields: [message_id], references: [id], onDelete: Cascade)
+  user_id    Int
+  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  type       String
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@unique([message_id, user_id, type])
+  @@map("message_reactions")
+}
+
+model MessageRead {
+  id         Int      @id @default(autoincrement())
+  message_id Int
+  message    Message  @relation(fields: [message_id], references: [id], onDelete: Cascade)
+  user_id    Int
+  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  read_at    DateTime @default(now())
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@unique([message_id, user_id])
+  @@map("message_reads")
+}
+
+model Notification {
+  id          Int      @id @default(autoincrement())
+  user_id     Int
+  recipient   User     @relation("NotificationRecipient", fields: [user_id], references: [id], onDelete: Cascade)
+  actor_id    Int?
+  actor       User?    @relation("NotificationActor", fields: [actor_id], references: [id], onDelete: SetNull)
+  type        String
+  entity_type String?
+  entity_id   Int?
+  body        String?
+  is_read     Boolean  @default(false)
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+
+  @@index([user_id, is_read])
+  @@map("notifications")
+}
+
+model Report {
+  id          Int      @id @default(autoincrement())
+  reporter_id Int
+  reporter    User     @relation(fields: [reporter_id], references: [id], onDelete: Cascade)
+  target_type String
+  target_id   Int
+  reason      String
+  status      String   @default("open")
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+
+  @@map("reports")
+}
+
+model PushSubscription {
+  id         Int      @id @default(autoincrement())
+  user_id    Int
+  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  endpoint   String   @unique
+  p256dh     String
+  auth       String
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@index([user_id])
+  @@map("push_subscriptions")
+}
+
+model Call {
+  id              Int      @id @default(autoincrement())
+  conversation_id Int?
+  conversation    Conversation? @relation(fields: [conversation_id], references: [id], onDelete: SetNull)
+  initiator_id    Int
+  initiator       User     @relation("CallInitiator", fields: [initiator_id], references: [id], onDelete: Cascade)
+  kind            String
+  status          String   @default("ringing")
+  started_at      DateTime @default(now())
+  ended_at        DateTime?
+  created_at      DateTime @default(now())
+  updated_at      DateTime @updatedAt
+
+  participants CallParticipant[]
+
+  @@index([conversation_id])
+  @@index([initiator_id])
+  @@map("calls")
+}
+
+model CallParticipant {
+  id         Int      @id @default(autoincrement())
+  call_id    Int
+  call       Call     @relation(fields: [call_id], references: [id], onDelete: Cascade)
+  user_id    Int
+  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  joined_at  DateTime?
+  left_at    DateTime?
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@unique([call_id, user_id])
+  @@index([call_id])
+  @@index([user_id])
+  @@map("call_participants")
+}

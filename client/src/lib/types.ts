@@ -1,0 +1,291 @@
+export interface User {
+  id: number
+  username: string
+  email?: string
+  display_name?: string | null
+  bio?: string | null
+  avatar_url?: string | null
+  cover_url?: string | null
+  website?: string | null
+  location?: string | null
+  work?: string | null
+  education?: string | null
+  hometown?: string | null
+  relationship?: string | null
+  is_private?: boolean | number
+  is_verified?: number
+  is_active?: number
+  is_banned?: number
+  role?: string
+  followers_count?: number
+  following_count?: number
+  posts_count?: number
+  counts?: { followers: number; following: number; posts: number }
+  is_following?: boolean
+  follow_requested?: boolean
+  created_at?: string
+  last_seen_at?: string | null
+}
+
+export interface MediaItem {
+  id: number
+  kind: 'image' | 'video' | 'audio' | 'file'
+  url: string
+  mime?: string
+  size?: number
+  width?: number
+  height?: number
+  duration?: number
+  thumbnail_url?: string | null
+  /** ffmpeg pipeline: 'ready' | 'processing' | 'failed' (videos only). */
+  status?: string
+  /** { original, '720p', thumb } URLs once transcoded. */
+  renditions?: { original?: string; '720p'?: string; thumb?: string } | null
+}
+
+export interface CallHistoryItem {
+  id: number
+  conversationId: number | null
+  initiatorId: number
+  kind: 'voice' | 'video'
+  status: 'ringing' | 'active' | 'ended' | 'rejected' | 'missed'
+  startedAt: string
+  endedAt?: string | null
+  createdAt: string
+  participants: { userId: number; username: string; displayName?: string | null; avatarUrl?: string | null; joinedAt?: string | null; leftAt?: string | null }[]
+}
+
+export interface MediaStatus {
+  id: number
+  postId?: number | null
+  kind: string
+  url: string
+  status: string
+  renditions?: { original?: string; '720p'?: string; thumb?: string } | null
+  thumbnailUrl?: string | null
+  duration?: number | null
+  width?: number | null
+  height?: number | null
+  error?: string | null
+}
+
+export interface Post {
+  id: number
+  user_id: number
+  author?: User
+  caption?: string | null
+  media_type: 'text' | 'image' | 'video' | 'mixed'
+  visibility: string
+  location?: string | null
+  repost_of_id?: number | null
+  /** The original post, when this post is a repost (one level deep). */
+  reposted?: Post | null
+  /** Whether the viewer has reposted this post. */
+  my_repost?: boolean
+  view_count?: number
+  like_count?: number
+  comment_count?: number
+  share_count?: number
+  /** Group posts are real posts: group_id set, plus pin/announcement flags. */
+  group_id?: number | null
+  is_pinned?: boolean
+  is_announcement?: boolean
+  is_liked?: boolean
+  is_saved?: boolean
+  /** Server's legacy names for the same flags (serializePost returns these). */
+  liked?: boolean
+  saved?: boolean
+  my_reaction?: string | null
+  reactions?: Record<string, number>
+  media?: MediaItem[]
+  created_at: string
+  updated_at?: string
+}
+
+export interface Comment {
+  id: number
+  post_id: number
+  user_id: number
+  author?: User
+  parent_id?: number | null
+  body: string
+  like_count?: number
+  is_liked?: boolean
+  /** Server's name for the same flag (serializeComment returns this). */
+  liked?: boolean
+  replies?: Comment[]
+  created_at: string
+}
+
+export interface Page<T> {
+  items: T[]
+  page: number
+  limit: number
+  total: number
+  hasMore: boolean
+}
+
+export interface Story {
+  id: number
+  user_id: number
+  author?: User
+  media_url: string
+  media_kind: 'image' | 'video'
+  caption?: string | null
+  expires_at: string
+  close_friends_only?: number
+  is_highlight?: number
+  viewed?: boolean
+  view_count?: number
+  viewCount?: number
+  created_at: string
+}
+
+export interface Group {
+  id: number
+  owner_id: number
+  owner?: User
+  name: string
+  description?: string | null
+  privacy: 'public' | 'private' | 'hidden'
+  cover_url?: string | null
+  member_count?: number
+  post_count?: number
+  membership?: { role: string; status: string } | null
+  created_at: string
+}
+
+export interface GroupMember {
+  id: number
+  group_id: number
+  user_id: number
+  user?: User
+  role: 'member' | 'moderator' | 'admin'
+  status: 'active' | 'pending' | 'banned'
+  created_at?: string
+}
+
+export interface GroupEvent {
+  id: number
+  group_id: number
+  creator_id: number
+  title: string
+  description?: string | null
+  starts_at: string
+  location?: string | null
+  created_at?: string
+}
+
+export interface GroupRule {
+  id: number
+  group_id: number
+  title: string
+  body?: string | null
+}
+
+export interface Conversation {
+  id: number
+  type: 'direct' | 'group'
+  title?: string | null
+  created_by?: number
+  members?: User[]
+  other_user?: User
+  last_message?: Message | null
+  unread_count?: number
+  muted?: number
+  archived?: number
+  pinned?: number
+  created_at?: string
+  updated_at?: string
+}
+
+export interface Message {
+  id: number
+  conversation_id: number
+  sender_id: number
+  sender?: User
+  body?: string | null
+  media_url?: string | null
+  media_kind?: string | null
+  reply_to_id?: number | null
+  reactions?: { type: string; count: number; mine?: boolean }[]
+  edited_at?: string | null
+  deleted_at?: string | null
+  created_at: string
+}
+
+export interface AppNotification {
+  id: number
+  user_id: number
+  actor_id?: number | null
+  actor?: User
+  type: string
+  entity_type?: string | null
+  entity_id?: number | null
+  body?: string | null
+  is_read?: number
+  created_at: string
+}
+
+export interface Report {
+  id: number
+  reporter_id: number
+  reporter?: User
+  target_type: string
+  target_id: number
+  reason: string
+  status: 'open' | 'reviewed' | 'actioned' | 'dismissed'
+  created_at: string
+}
+
+export interface AuditLog {
+  id: number
+  user_id?: number | null
+  action: string
+  details?: string | null
+  ip?: string | null
+  created_at: string
+}
+
+export interface AdminStats {
+  total_users?: number
+  total_posts?: number
+  total_groups?: number
+  total_reports?: number
+  active_users?: number
+  [key: string]: unknown
+}
+
+export interface SessionInfo {
+  id: number
+  device_info?: string | null
+  ip?: string | null
+  expires_at: string
+  created_at: string
+}
+
+export interface LoginAttempt {
+  id: number
+  email: string
+  ip?: string | null
+  success: number
+  attempted_at: string
+}
+
+export interface UserSettings {
+  allow_messages_from?: string
+  comment_privacy?: string
+  mention_privacy?: string
+  tag_privacy?: string
+  story_privacy?: string
+  notify_follow?: number
+  notify_like?: number
+  notify_comment?: number
+  notify_mention?: number
+  notify_message?: number
+  notify_group?: number
+}
+
+export interface ApiErrorShape {
+  error?: { code?: string; message?: string }
+}

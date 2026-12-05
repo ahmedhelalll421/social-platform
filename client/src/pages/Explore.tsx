@@ -1,0 +1,80 @@
+import { useEffect, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import { api, mediaUrl } from '../lib/api'
+import type { Post } from '../lib/types'
+import { EmptyState, ErrorState, Spinner, normalizePage } from '../components/ui'
+import { IconComment, IconFilm, IconHeart, IconTrending } from '../components/icons'
+import { useToast } from '../context/ToastContext'
+
+export default function Explore() {
+  const [posts, setPosts] = useState<Post[]>([])
+  const [trending, setTrending] = useState<{ tag: string; count: number }[]>([])
+  const [query, setQuery] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const { toast } = useToast()
+  const navigate = useNavigate()
+
+  const load = async () => {
+    setLoading(true)
+    try {
+      const [explore, trend] = await Promise.all([api.explore(1), api.trending().catch(() => null)])
+      setPosts(normalizePage<Post>(explore).items)
+      if (trend?.hashtags) setTrending(trend.hashtags)
+      setError('')
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not load explore') }
+    finally { setLoading(false) }
+  }
+  useEffect(() => { load() }, [])
+
+  const search = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (query.trim()) navigate(`/search?q=${encodeURIComponent(query.trim())}`)
+  }
+
+  return (
+    <div className="mx-auto max-w-5xl animate-fade-in px-3 py-4 sm:px-4 sm:py-6">
+      <form onSubmit={search} className="mb-4">
+        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search people, posts, groups, hashtags…"
+          className="w-full rounded-full border border-line bg-surface px-5 py-3 text-[15px] shadow-card outline-none transition-all placeholder:text-zinc-400 hover:border-zinc-300 focus:border-brand-500 focus:ring-4 focus:ring-brand-500/15 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:hover:border-zinc-700" />
+      </form>
+
+      {trending.length > 0 && (
+        <section className="card mb-6 p-4 sm:p-5">
+          <h2 className="section-title flex items-center gap-2.5"><span className="flex h-8 w-8 items-center justify-center rounded-xl bg-brand-50 text-brand-600 ring-1 ring-inset ring-brand-100 dark:bg-brand-500/10 dark:text-brand-300 dark:ring-brand-500/20"><IconTrending size={17} /></span> Trending hashtags</h2>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {trending.map((t) => (
+              <Link key={t.tag} to={`/search?q=%23${encodeURIComponent(t.tag)}&type=hashtags`}
+                className="chip">
+                #{t.tag} <span className="text-xs tabular-nums opacity-70">{t.count} posts</span>
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {loading ? <Spinner label="Loading explore…" />
+        : error ? <ErrorState message={error} onRetry={load} />
+        : posts.length === 0 ? <EmptyState title="Nothing to explore yet" body="Posts from the community will show up here." />
+        : (
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">
+            {posts.map((p) => {
+              const img = p.media?.find((m) => m.kind === 'image')
+              const vid = p.media?.find((m) => m.kind === 'video')
+              const src = img ? mediaUrl(img.url) : vid ? mediaUrl(vid.thumbnail_url) : undefined
+              return (
+                <Link key={p.id} to={`/post/${p.id}`} className="group press relative aspect-square overflow-hidden rounded-2xl bg-surface-2 shadow-card ring-1 ring-black/[0.04] dark:bg-zinc-800 dark:ring-white/[0.06]">
+                  {src ? <img src={src} alt={p.caption ?? ''} loading="lazy" className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-105" />
+                    : <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-brand-50 to-accent-500/10 p-4 dark:from-brand-500/10 dark:to-accent-500/5"><span className="line-clamp-4 text-sm font-medium leading-relaxed text-ink-2 dark:text-zinc-300">{p.caption}</span></div>}
+                  {vid && <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-1 text-[11px] font-semibold text-white ring-1 ring-inset ring-white/20 backdrop-blur-md"><IconFilm size={12} /> Video</span>}
+                  <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/25 to-transparent px-3 pb-2.5 pt-8 text-xs font-semibold tabular-nums text-white opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100">
+                    <span className="inline-flex items-center gap-1"><IconHeart size={13} /> {p.like_count || 0}</span><span className="mx-1.5 opacity-60">·</span><span className="inline-flex items-center gap-1"><IconComment size={13} /> {p.comment_count || 0}</span>
+                  </span>
+                </Link>
+              )
+            })}
+          </div>
+        )}
+    </div>
+  )
+}

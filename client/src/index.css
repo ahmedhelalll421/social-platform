@@ -1,0 +1,264 @@
+@import "@fontsource-variable/inter";
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  /* Brand — one refined indigo, used for every primary action / link / active state */
+  --color-brand-50: #eef2ff;
+  --color-brand-100: #e0e7ff;
+  --color-brand-200: #c7d2fe;
+  --color-brand-300: #a5b4fc;
+  --color-brand-400: #818cf8;
+  --color-brand-500: #6366f1;
+  --color-brand-600: #4f46e5;
+  --color-brand-700: #4338ca;
+  --color-brand-800: #3730a3;
+  --color-brand-900: #312e81;
+  --color-brand-950: #1e1b4b;
+
+  /* Accent — violet, only for gradients / story rings, never as a second primary */
+  --color-accent-300: #c4b5fd;
+  --color-accent-400: #a78bfa;
+  --color-accent-500: #8b5cf6;
+  --color-accent-600: #7c3aed;
+
+  /* Surfaces — a hair cooler/richer than plain zinc so white cards lift off it */
+  --color-canvas: #f4f5f8;
+  --color-surface: #ffffff;
+  --color-surface-2: #eef0f4;
+  --color-line: #e3e6ed;
+  --color-ink: #101014;
+  --color-ink-2: #4e4e58;
+  --color-ink-3: #83838e;
+
+  --font-sans: "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  --radius-card: 1.25rem;
+  --radius-panel: 1rem;
+
+  /* Layered, soft shadows — depth without heaviness */
+  --shadow-card: 0 1px 2px rgb(16 24 40 / 0.04), 0 4px 16px -6px rgb(16 24 40 / 0.06);
+  --shadow-pop: 0 16px 40px -12px rgb(16 24 40 / 0.22), 0 4px 14px -4px rgb(16 24 40 / 0.1);
+  --shadow-lift: 0 10px 28px -10px rgb(16 24 40 / 0.18), 0 2px 6px -2px rgb(16 24 40 / 0.08);
+  --shadow-brand: 0 6px 16px -6px rgb(79 70 229 / 0.45), 0 2px 4px -1px rgb(79 70 229 / 0.25);
+  --shadow-inset-top: inset 0 1px 0 rgb(255 255 255 / 0.18);
+
+  --animate-fade-in: fade-in 0.2s ease-out;
+  --animate-slide-up: slide-up 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-pop-in: pop-in 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-heart-pop: heart-pop 0.8s ease-out forwards;
+  --animate-story-progress: story-progress 1s linear forwards;
+  --animate-shimmer: shimmer 1.6s linear infinite;
+  --animate-toast-in: toast-in 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-typing: typing 1.2s ease-in-out infinite;
+
+  @keyframes fade-in { from { opacity: 0 } to { opacity: 1 } }
+  @keyframes slide-up { from { opacity: 0; transform: translateY(14px) scale(0.99) } to { opacity: 1; transform: translateY(0) scale(1) } }
+  @keyframes pop-in { from { opacity: 0; transform: scale(0.96) translateY(4px) } to { opacity: 1; transform: scale(1) translateY(0) } }
+  @keyframes heart-pop { 0% { transform: scale(0); opacity: 0 } 40% { transform: scale(1.25); opacity: 1 } 100% { transform: scale(1); opacity: 0 } }
+  @keyframes story-progress { from { width: 0% } to { width: 100% } }
+  @keyframes shimmer { from { background-position: 200% 0 } to { background-position: -200% 0 } }
+  @keyframes toast-in { from { opacity: 0; transform: translateY(10px) scale(0.97) } to { opacity: 1; transform: translateY(0) scale(1) } }
+  @keyframes typing { 0%, 60%, 100% { transform: translateY(0); opacity: 0.4 } 30% { transform: translateY(-3px); opacity: 1 } }
+}
+
+html, body, #root { height: 100%; }
+
+html { scroll-behavior: smooth; }
+
+body {
+  @apply bg-canvas text-ink antialiased dark:bg-zinc-950 dark:text-zinc-100;
+  font-family: var(--font-sans);
+  font-feature-settings: "cv11", "ss01";
+  text-rendering: optimizeLegibility;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Subtle ambient wash so the canvas never feels flat (light mode) */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(720px 420px at 85% -10%, rgb(99 102 241 / 0.07), transparent 60%),
+    radial-gradient(640px 420px at -10% 0%, rgb(139 92 246 / 0.05), transparent 60%);
+}
+.dark body::before {
+  background:
+    radial-gradient(720px 420px at 85% -10%, rgb(99 102 241 / 0.12), transparent 60%),
+    radial-gradient(640px 420px at -10% 0%, rgb(139 92 246 / 0.09), transparent 60%);
+}
+
+::selection { @apply bg-brand-200/70 text-brand-950; }
+.dark ::selection { @apply bg-brand-500/40 text-white; }
+
+/* thin, quiet scrollbars that wake up on hover */
+*::-webkit-scrollbar { width: 6px; height: 6px; }
+*::-webkit-scrollbar-thumb { @apply rounded-full bg-zinc-300/80 dark:bg-zinc-700/80; }
+*::-webkit-scrollbar-thumb:hover { @apply bg-zinc-400 dark:bg-zinc-600; }
+*::-webkit-scrollbar-track { background: transparent; }
+* { scrollbar-width: thin; scrollbar-color: rgb(161 161 170 / 0.6) transparent; }
+
+/* hide scrollbars on horizontal strips (stories, chips) */
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { scrollbar-width: none; }
+
+/* consistent, visible keyboard focus everywhere */
+:focus-visible {
+  outline: 2px solid var(--color-brand-500);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ---------- shared component classes ---------- */
+@utility btn {
+  @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-full px-4 py-2 text-sm font-semibold
+    transition-all duration-150 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50 disabled:pointer-events-none
+    focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 select-none whitespace-nowrap;
+}
+
+/* gentle lift on hover for cards / rows that act as links */
+@utility hover-lift {
+  @apply transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lift;
+}
+
+/* press feedback for tappable rows/icons */
+@utility press {
+  @apply transition-transform duration-100 active:scale-[0.97];
+}
+
+/* frosted glass for sticky bars / overlays */
+@utility glass {
+  @apply bg-surface/85 backdrop-blur-xl backdrop-saturate-150 dark:bg-zinc-950/80;
+}
+
+/* gradient brand text (logo wordmark accents, big numbers) */
+@utility text-gradient {
+  @apply bg-gradient-to-r from-brand-600 via-accent-500 to-accent-400 bg-clip-text text-transparent;
+}
+
+/* story ring — conic brand gradient */
+@utility ring-story {
+  background: conic-gradient(from 210deg, var(--color-brand-500), var(--color-accent-500), #ec4899, var(--color-brand-500));
+}
+
+@layer components {
+  .card {
+    @apply rounded-card border border-line/90 bg-surface shadow-card dark:border-zinc-800/90 dark:bg-zinc-900;
+  }
+  .card-flat {
+    @apply rounded-card border border-line/90 bg-surface dark:border-zinc-800/90 dark:bg-zinc-900;
+  }
+  .card-hover {
+    @apply rounded-card border border-line/90 bg-surface shadow-card transition-all duration-200
+      hover:-translate-y-0.5 hover:border-brand-200 hover:shadow-lift
+      dark:border-zinc-800/90 dark:bg-zinc-900 dark:hover:border-zinc-700;
+  }
+  .btn-primary {
+    @apply btn bg-gradient-to-b from-brand-500 to-brand-600 text-white shadow-brand shadow-inset-top
+      hover:from-brand-600 hover:to-brand-700 active:from-brand-700 active:to-brand-800;
+  }
+  .btn-secondary {
+    @apply btn bg-zinc-900/[0.06] text-ink ring-1 ring-inset ring-zinc-900/[0.04]
+      hover:bg-zinc-900/10 dark:bg-white/10 dark:text-zinc-100 dark:ring-white/10 dark:hover:bg-white/15;
+  }
+  .btn-ghost {
+    @apply btn bg-transparent text-ink-2 hover:bg-zinc-900/5 hover:text-ink
+      dark:text-zinc-300 dark:hover:bg-white/10 dark:hover:text-zinc-100;
+  }
+  .btn-danger {
+    @apply btn bg-gradient-to-b from-rose-500 to-rose-600 text-white shadow-sm hover:from-rose-600 hover:to-rose-700;
+  }
+  .btn-danger-soft {
+    @apply btn bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-100 hover:bg-rose-100
+      dark:bg-rose-950/50 dark:text-rose-300 dark:ring-rose-900/60 dark:hover:bg-rose-950;
+  }
+  .input {
+    @apply w-full rounded-xl border border-zinc-200 bg-surface-2/60 px-3.5 py-2.5 text-[15px] text-ink
+      shadow-[inset_0_1px_2px_rgb(16_24_40/0.04)] placeholder:text-zinc-400 outline-none transition-all duration-150
+      hover:border-zinc-300 hover:bg-surface-2
+      focus:border-brand-500 focus:bg-surface focus:ring-4 focus:ring-brand-500/15
+      dark:border-zinc-800 dark:bg-zinc-800/50 dark:text-zinc-100 dark:placeholder:text-zinc-500
+      dark:hover:border-zinc-700 dark:focus:bg-zinc-900;
+  }
+  .label {
+    @apply block text-sm font-semibold text-ink dark:text-zinc-200;
+  }
+  .icon-btn {
+    @apply inline-flex cursor-pointer items-center justify-center rounded-full p-2 text-ink-2 transition-all duration-150
+      hover:bg-zinc-900/5 hover:text-ink active:scale-90
+      dark:text-zinc-300 dark:hover:bg-white/10 dark:hover:text-zinc-100;
+  }
+  .menu {
+    @apply absolute z-50 min-w-44 origin-top overflow-hidden rounded-2xl border border-line/80 bg-surface/95 py-1.5 shadow-pop
+      backdrop-blur-xl animate-pop-in dark:border-zinc-700/80 dark:bg-zinc-900/95;
+  }
+  .menu-item {
+    @apply flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2 text-left text-sm font-medium text-ink
+      transition-colors hover:bg-brand-50 hover:text-brand-700
+      dark:text-zinc-200 dark:hover:bg-brand-500/10 dark:hover:text-brand-300;
+  }
+  .chip {
+    @apply inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-brand-50 px-3 py-1.5 text-sm font-medium
+      text-brand-700 ring-1 ring-inset ring-brand-100 transition-all duration-150
+      hover:bg-brand-100 hover:ring-brand-200 active:scale-[0.97]
+      dark:bg-brand-500/10 dark:text-brand-300 dark:ring-brand-500/20 dark:hover:bg-brand-500/20;
+  }
+  .section-title {
+    @apply text-base font-bold tracking-tight text-ink dark:text-zinc-100;
+  }
+  .page-title {
+    @apply text-xl font-bold tracking-tight text-ink sm:text-2xl dark:text-zinc-100;
+  }
+  .muted { @apply text-ink-2 dark:text-zinc-400; }
+  .faint { @apply text-ink-3 dark:text-zinc-500; }
+  .link {
+    @apply font-semibold text-brand-600 transition-colors hover:text-brand-700 hover:underline hover:underline-offset-2
+      dark:text-brand-400 dark:hover:text-brand-300;
+  }
+  /* segmented-control tabs */
+  .tab-btn {
+    @apply flex-1 cursor-pointer rounded-full px-3 py-2 text-sm font-semibold text-ink-2 transition-all duration-150
+      hover:bg-zinc-900/5 hover:text-ink active:scale-[0.98]
+      dark:text-zinc-400 dark:hover:bg-white/10 dark:hover:text-zinc-100;
+  }
+  .tab-btn-active {
+    @apply bg-gradient-to-b from-brand-500 to-brand-600 text-white shadow-brand
+      hover:bg-brand-600 hover:text-white dark:text-white;
+  }
+  /* unread / count badge */
+  .badge-count {
+    @apply flex h-5 min-w-5 items-center justify-center rounded-full bg-gradient-to-b from-rose-500 to-rose-600
+      px-1.5 text-[11px] font-bold text-white shadow-sm ring-2 ring-surface dark:ring-zinc-950;
+  }
+  /* loading skeleton block with shimmer */
+  .skeleton {
+    @apply rounded-lg bg-zinc-200/80 dark:bg-zinc-800;
+    background-image: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / 0.55) 50%, transparent 70%);
+    background-size: 200% 100%;
+    animation: shimmer 1.6s linear infinite;
+  }
+  .dark .skeleton {
+    background-image: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / 0.08) 50%, transparent 70%);
+  }
+  /* hairline divider that fades at the edges */
+  .divider-fade {
+    height: 1px;
+    background: linear-gradient(to right, transparent, var(--color-line), transparent);
+  }
+  .dark .divider-fade {
+    background: linear-gradient(to right, transparent, rgb(39 39 42), transparent);
+  }
+}

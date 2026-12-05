@@ -1,0 +1,270 @@
+import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { api } from '../lib/api'
+import { disablePush, enablePush, getPushStatus, type PushStatus } from '../lib/push'
+import type { LoginAttempt, SessionInfo, UserSettings } from '../lib/types'
+import { useAuth } from '../context/AuthContext'
+import { useToast } from '../context/ToastContext'
+import { EmptyState, Modal, Spinner, normalizePage, timeAgo } from '../components/ui'
+
+const PRIVACY_OPTIONS = [
+  { value: 'everyone', label: 'Everyone' },
+  { value: 'followers', label: 'Followers only' },
+  { value: 'none', label: 'Nobody' },
+]
+
+export default function Settings() {
+  const [settings, setSettings] = useState<UserSettings | null>(null)
+  const [sessions, setSessions] = useState<SessionInfo[]>([])
+  const [history, setHistory] = useState<LoginAttempt[]>([])
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [confirm, setConfirm] = useState<'deactivate' | 'delete' | null>(null)
+  const [pushStatus, setPushStatus] = useState<PushStatus | null>(null)
+  const [pushBusy, setPushBusy] = useState(false)
+  const [twoFa, setTwoFa] = useState<{ secret?: string; qrUrl?: string } | null>(null)
+  const [twoFaCode, setTwoFaCode] = useState('')
+  const { user, logout } = useAuth()
+  const { toast } = useToast()
+  const navigate = useNavigate()
+
+  const load = async () => {
+    setLoading(true)
+    try {
+      const [s, sess, hist] = await Promise.all([
+        api.settings(),
+        api.sessions().then((d) => normalizePage<SessionInfo>(d).items).catch(() => []),
+        api.loginHistory().then((d) => normalizePage<LoginAttempt>(d).items).catch(() => []),
+      ])
+      setSettings(s); setSessions(sess); setHistory(hist)
+    } catch (e) { toast(e instanceof Error ? e.message : 'Could not load settings', 'error') }
+    finally { setLoading(false) }
+  }
+  useEffect(() => { load() }, [])
+  useEffect(() => { getPushStatus().then(setPushStatus).catch(() => {}) }, [])
+
+  const togglePush = async () => {
+    if (!pushStatus?.supported) return
+    setPushBusy(true)
+    try {
+      if (pushStatus.subscribed) {
+        const r = await disablePush()
+        if (!r.ok) toast(r.error || 'Could not turn off push notifications', 'error')
+        else toast('Push notifications turned off', 'success')
+      } else {
+        const r = await enablePush()
+        if (!r.ok) toast(r.error || 'Could not turn on push notifications', 'error')
+        else toast('Push notifications enabled', 'success')
+      }
+      setPushStatus(await getPushStatus())
+    } finally { setPushBusy(false) }
+  }
+
+  const update = async (patch: Partial<UserSettings>) => {
+    if (!settings) return
+    const next = { ...settings, ...patch }
+    setSettings(next)
+    setSaving(true)
+    try { await api.updateSettings(patch) }
+    catch (e) { toast(e instanceof Error ? e.message : 'Could not save settings', 'error'); load() }
+    finally { setSaving(false) }
+  }
+
+  const downloadData = async () => {
+    try {
+      const data = await api.exportData()
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `social-data-${user?.username ?? 'export'}.json`
+      a.click()
+      URL.revokeObjectURL(url)
+      toast('Your data download has started', 'success')
+    } catch (e) { toast(e instanceof Error ? e.message : 'Export failed', 'error') }
+  }
+
+  const revokeSession = async (id: number) => {
+    try { await api.deleteSession(id); setSessions((ss) => ss.filter((s) => s.id !== id)); toast('Session signed out', 'success') }
+    catch (e) { toast(e instanceof Error ? e.message : 'Could not sign out session', 'error') }
+  }
+
+  if (loading) return <div className="mx-auto max-w-2xl px-4 py-6"><Spinner label="Loading settings…" /></div>
+
+  const notifyRow = (key: keyof UserSettings, label: string) => (
+    <label className="flex cursor-pointer items-center justify-between gap-3 py-3 text-sm">
+      <span className="font-medium">{label}</span>
+      <input type="checkbox" checked={!!settings?.[key]} onChange={(e) => update({ [key]: e.target.checked ? 1 : 0 })} className="relative h-6 w-11 shrink-0 cursor-pointer appearance-none rounded-full bg-zinc-300 transition-colors duration-200 checked:bg-brand-600 dark:bg-zinc-700 dark:checked:bg-brand-500 after:absolute after:left-0.5 after:top-0.5 after:h-5 after:w-5 after:rounded-full after:bg-white after:shadow after:transition-transform after:duration-200 checked:after:translate-x-5" />
+    </label>
+  )
+
+  return (
+    <div className="mx-auto max-w-2xl space-y-4 px-3 py-4 animate-fade-in sm:px-4 sm:py-5">
+      <h1 className="page-title">Settings {saving && <span className="ml-1 align-middle text-xs font-medium tabular-nums faint">Saving…</span>}</h1>
+
+      <section className="card p-5 sm:p-6">
+        <h2 className="section-title">Privacy</h2>
+        <div className="mt-2 divide-y divide-line/70 dark:divide-zinc-800">
+          {([
+            ['allow_messages_from', 'Who can message you'],
+            ['comment_privacy', 'Who can comment'],
+            ['mention_privacy', 'Who can mention you'],
+            ['tag_privacy', 'Who can tag you'],
+            ['story_privacy', 'Who can see your stories'],
+          ] as [keyof UserSettings, string][]).map(([key, label]) => (
+            <label key={key} className="flex items-center justify-between gap-3 py-3 text-sm">
+              <span className="font-medium">{label}</span>
+              <select value={settings?.[key] as string || 'everyone'} onChange={(e) => update({ [key]: e.target.value })}
+                className="shrink-0 cursor-pointer rounded-full border border-line bg-surface-2/70 px-3 py-1.5 text-sm font-medium text-ink outline-none transition-all hover:border-zinc-300 focus:border-brand-500 focus:ring-4 focus:ring-brand-500/15 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:border-zinc-600">
+                {PRIVACY_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </select>
+            </label>
+          ))}
+        </div>
+      </section>
+
+      <section className="card p-5 sm:p-6">
+        <h2 className="section-title">Notifications</h2>
+        <div className="mt-2 divide-y divide-line/70 dark:divide-zinc-800">
+          {notifyRow('notify_follow', 'New followers')}
+          {notifyRow('notify_like', 'Likes')}
+          {notifyRow('notify_comment', 'Comments')}
+          {notifyRow('notify_mention', 'Mentions')}
+          {notifyRow('notify_message', 'Messages')}
+          {notifyRow('notify_group', 'Group activity')}
+        </div>
+      </section>
+
+      <section className="card p-5 sm:p-6">
+        <h2 className="section-title">Push notifications</h2>
+        <p className="mt-1 text-sm muted">
+          Get notified in your browser even when this tab is closed. Uses Web Push (VAPID).
+        </p>
+        {pushStatus === null ? (
+          <p className="mt-3 text-sm muted">Checking browser support…</p>
+        ) : !pushStatus.supported ? (
+          <p className="mt-3 text-sm text-amber-600 dark:text-amber-400">{pushStatus.reason || 'Push notifications are not supported in this browser.'}</p>
+        ) : (
+          <div className="mt-3 flex items-center justify-between gap-3">
+            <span className="text-sm">
+              {pushStatus.subscribed ? 'Enabled — this browser will receive push notifications.' : 'Off — enable to receive notifications in this browser.'}
+              {pushStatus.permission === 'denied' && ' (Browser permission is denied — re-enable it in site settings.)'}
+            </span>
+            <button onClick={togglePush} disabled={pushBusy}
+              className={`shrink-0 ${pushStatus.subscribed ? 'btn-secondary' : 'btn-primary'}`}>
+              {pushBusy ? 'Working…' : pushStatus.subscribed ? 'Disable' : 'Enable notifications'}
+            </button>
+          </div>
+        )}
+      </section>
+
+      <section className="card p-5 sm:p-6">
+        <h2 className="section-title">Two-factor authentication</h2>
+        <p className="mt-1 text-sm muted">Add an extra layer of security with an authenticator app.</p>
+        {twoFa ? (
+          <form onSubmit={async (e) => {
+            e.preventDefault()
+            try {
+              await api.verify2fa(twoFaCode)
+              toast('Two-factor authentication enabled', 'success')
+              setTwoFa(null)
+            } catch (err) { toast(err instanceof Error ? err.message : 'Invalid code', 'error') }
+          }} className="mt-3 space-y-3">
+            {twoFa.qrUrl && <img src={twoFa.qrUrl} alt="Scan with your authenticator app" className="h-40 w-40 rounded-2xl bg-white p-2 shadow-card ring-1 ring-line dark:ring-zinc-700" />}
+            {twoFa.secret && <p className="break-all rounded-xl bg-surface-2 px-3 py-2 font-mono text-xs muted dark:bg-zinc-800">Secret: {twoFa.secret}</p>}
+            <input value={twoFaCode} onChange={(e) => setTwoFaCode(e.target.value)} placeholder="6-digit code" inputMode="numeric"
+              className="w-full input" />
+            <button className="btn-primary">Verify & enable</button>
+          </form>
+        ) : (
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button onClick={async () => {
+              try { setTwoFa(await api.setup2fa()) }
+              catch (e) { toast(e instanceof Error ? e.message : '2FA setup failed', 'error') }
+            }} className="btn-primary">Set up 2FA</button>
+            <button onClick={async () => {
+              try { await api.disable2fa(); toast('2FA disabled', 'success') }
+              catch (e) { toast(e instanceof Error ? e.message : 'Could not disable 2FA', 'error') }
+            }} className="btn-secondary">Disable 2FA</button>
+          </div>
+        )}
+      </section>
+
+      <section className="card p-5 sm:p-6">
+        <h2 className="section-title">Active sessions</h2>
+        {sessions.length === 0 ? <div className="mt-2"><EmptyState title="No other sessions" /></div> : (
+          <ul className="mt-2 divide-y divide-line/70 dark:divide-zinc-800">
+            {sessions.map((s) => (
+              <li key={s.id} className="flex items-center justify-between gap-3 py-3 text-sm">
+                <span>
+                  <span className="block truncate font-medium">{s.device_info || 'Unknown device'}</span>
+                  <span className="text-xs tabular-nums faint">{s.ip || ''} · expires {timeAgo(s.expires_at)}</span>
+                </span>
+                <button onClick={() => revokeSession(s.id)} className="btn-secondary shrink-0 !px-3 !py-1.5 !text-xs">Sign out</button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <button onClick={async () => { await logout(); navigate('/login') }} className="btn-danger mt-3">Log out</button>
+        <button onClick={async () => {
+          try { await api.logoutAll(); toast('Signed out everywhere', 'success'); await logout(); navigate('/login') }
+          catch (e) { toast(e instanceof Error ? e.message : 'Could not sign out everywhere', 'error') }
+        }} className="btn-secondary ml-2 mt-3">Sign out of all sessions</button>
+      </section>
+
+      <section className="card p-5 sm:p-6">
+        <h2 className="section-title">Login history</h2>
+        {history.length === 0 ? <p className="mt-2 text-sm muted">No login attempts recorded.</p> : (
+          <ul className="mt-2 divide-y divide-line/70 dark:divide-zinc-800">
+            {history.slice(0, 10).map((h) => (
+              <li key={h.id} className="flex items-center justify-between gap-3 py-3 text-sm">
+                <span className="min-w-0 truncate">{h.email} · {h.ip || 'unknown IP'}</span>
+                <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums ring-1 ring-inset ${h.success ? 'bg-emerald-50 text-emerald-700 ring-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-900/60' : 'bg-rose-50 text-rose-700 ring-rose-100 dark:bg-rose-950/50 dark:text-rose-300 dark:ring-rose-900/60'}`}>{h.success ? 'Success' : 'Failed'} · {timeAgo(h.attempted_at)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="card p-5 sm:p-6">
+        <h2 className="section-title">Your data</h2>
+        <p className="mt-1 text-sm muted">Download a copy of everything we store about you.</p>
+        <button onClick={downloadData} className="btn-primary mt-3">Download my data (JSON)</button>
+        <button onClick={() => api.resendVerification().then(() => toast('Verification email sent', 'success')).catch((e) => toast(e.message, 'error'))}
+          className="btn-secondary ml-2 mt-3">Resend verification email</button>
+      </section>
+
+      <section className="rounded-card border border-rose-200/80 bg-rose-50/70 p-5 shadow-card dark:border-rose-900/60 dark:bg-rose-950/20 sm:p-6">
+        <h2 className="section-title text-rose-700 dark:text-rose-300">Danger zone</h2>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button onClick={() => setConfirm('deactivate')} className="rounded-full bg-gradient-to-b from-amber-500 to-amber-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition-all hover:from-amber-600 hover:to-amber-700 active:scale-[0.97]">Deactivate account</button>
+          <button onClick={() => setConfirm('delete')} className="btn-danger">Delete account</button>
+        </div>
+      </section>
+
+      {confirm && (
+        <Modal title={confirm === 'delete' ? 'Delete your account?' : 'Deactivate your account?'} onClose={() => setConfirm(null)}>
+          <p className="text-sm leading-relaxed muted">
+            {confirm === 'delete'
+              ? 'This permanently deletes your account, posts, messages and data. This cannot be undone.'
+              : 'Deactivating hides your profile and posts until you sign in again.'}
+          </p>
+          <div className="mt-4 flex gap-2">
+            <button onClick={() => setConfirm(null)} className="btn-secondary flex-1 !py-2.5">Cancel</button>
+            <button onClick={async () => {
+              try {
+                if (confirm === 'delete') await api.deleteAccount()
+                else await api.deactivate()
+                toast(confirm === 'delete' ? 'Account deleted' : 'Account deactivated', 'success')
+                await logout()
+                navigate('/login')
+              } catch (e) { toast(e instanceof Error ? e.message : 'Action failed', 'error') }
+            }} className="btn-danger flex-1 !py-2.5">
+              {confirm === 'delete' ? 'Delete forever' : 'Deactivate'}
+            </button>
+          </div>
+        </Modal>
+      )}
+    </div>
+  )
+}

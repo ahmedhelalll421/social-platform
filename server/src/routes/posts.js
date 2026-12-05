@@ -1,0 +1,888 @@
+const express = require('express');
+const prisma = require('../db/prisma');
+const { z, validateBody, validateQuery, paginationSchema } = require('../middleware/validate');
+const { requireAuth, optionalAuth } = require('../middleware/auth');
+const { upload, checkImageMagic, enforceKindLimits, persistUploads, publicUrlFor, kindOf } = require('../middleware/upload');
+const { writeAudit } = require('../middleware/audit');
+const { authorSummary, isBlockedBetween, follows } = require('../utils/users');
+const { notify } = require('../utils/notify');
+const { parsePagination, pageResponse } = require('../utils/pagination');
+const { badRequest, notFound, forbidden, conflict } = require('../middleware/errorHandler');
+
+const router = express.Router();
+
+const REACTION_TYPES = ['like', 'love', 'haha', 'wow', 'sad', 'angry'];
+
+/**
+ * A valid reaction type: one of the 6 named quick reactions, or any single
+ * emoji (one grapheme cluster containing a pictographic character). Rejects
+ * plain words, multi-emoji strings and empty values.
+ */
+function isReactionType(value) {
+  if (typeof value !== 'string' || !value) return false;
+  if (REACTION_TYPES.includes(value)) return true;
+  let graphemes = [value];
+  try {
+    if (typeof Intl !== 'undefined' && Intl.Segmenter) {
+      graphemes = [...new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(value)].map((s) => s.segment);
+    } else {
+      graphemes = [...value];
+    }
+  } catch (_) {
+    graphemes = [...value];
+  }
+  return graphemes.length === 1 && /\p{Extended_Pictographic}/u.test(graphemes[0]);
+}
+
+/** Post row with live counts (like_count / comment_count / share_count). */
+async function getPost(id) {
+  const post = await prisma.post.findUnique({
+    where: { id },
+    include: { _count: { select: { likes: true, comments: true, shares: true } } },
+  });
+  if (!post) return null;
+  const { _count, ...rest } = post;
+  return {
+    ...rest,
+    like_count: _count.likes,
+    comment_count: _count.comments,
+    share_count: _count.shares,
+  };
+}
+
+async function getMedia(postId) {
+  return prisma.media.findMany({
+    where: { post_id: postId },
+    select: { id: true, kind: true, url: true, mime: true, size: true, width: true, height: true, duration: true, thumbnail_url: true },
+  });
+}
+
+async function getReactions(postId) {
+  const rows = await prisma.reaction.groupBy({
+    by: ['type'],
+    where: { post_id: postId },
+    _count: { _all: true },
+  });
+  return rows.reduce((acc, r) => ({ ...acc, [r.type]: r._count._all }), {});
+}
+
+async function serializePost(row, viewerId, depth = 0) {
+  if (!row) return null;
+  const author = await prisma.user.findUnique({
+    where: { id: row.user_id },
+    select: { id: true, username: true, display_name: true, avatar_url: true, is_verified: true },
+  });
+  const [media, reactions] = await Promise.all([getMedia(row.id), getReactions(row.id)]);
+  const out = {
+    ...row,
+    is_draft: !!row.is_draft,
+    author: authorSummary(author),
+    media,
+    reactions,
+    liked: false,
+    saved: false,
+    my_reaction: null,
+    reposted: null,
+    my_repost: false,
+  };
+  // Repost: nest the original post (one level — reposts always target the
+  // original, never another repost) when the viewer may see it.
+  if (row.repost_of_id && depth === 0) {
+    const origRow = await getPost(row.repost_of_id);
+    out.reposted = origRow && (await canView(origRow, viewerId)) ? await serializePost(origRow, viewerId, 1) : null;
+  }
+  if (viewerId) {
+    const [liked, saved, r, mine] = await Promise.all([
+      prisma.like.findUnique({
+        where: { user_id_post_id: { user_id: viewerId, post_id: row.id } },
+        select: { id: true },
+      }),
+      prisma.savedPost.findUnique({
+        where: { user_id_post_id: { user_id: viewerId, post_id: row.id } },
+        select: { id: true },
+      }),
+      prisma.reaction.findFirst({
+        where: { user_id: viewerId, post_id: row.id },
+        select: { type: true },
+      }),
+      prisma.post.findFirst({
+        where: { user_id: viewerId, repost_of_id: row.id },
+        select: { id: true },
+      }),
+    ]);
+    out.liked = !!liked;
+    out.saved = !!saved;
+    out.my_reaction = r ? r.type : null;
+    out.my_repost = !!mine;
+  }
+  return out;
+}
+
+/** Visibility: can `viewerId` see this post? */
+async function canView(post, viewerId) {
+  if (!post) return false;
+  if (post.is_draft) return viewerId === post.user_id;
+  if (viewerId === post.user_id) return true;
+  // Group posts are governed by the GROUP's privacy, not the post's own
+  // visibility field (group posts are always stored visibility 'public'):
+  // public groups are open to everyone, private/hidden groups to members.
+  if (post.group_id) {
+    const group = await prisma.group.findUnique({
+      where: { id: post.group_id },
+      select: { privacy: true, owner_id: true },
+    });
+    if (!group) return false;
+    if (group.privacy === 'public') return true;
+    if (!viewerId) return false;
+    if (group.owner_id === viewerId) return true;
+    const m = await prisma.groupMember.findUnique({
+      where: { group_id_user_id: { group_id: post.group_id, user_id: viewerId } },
+      select: { status: true },
+    });
+    return !!m && m.status === 'active';
+  }
+  if (post.visibility === 'private') return false;
+  // Private accounts: followers only, whatever the post visibility.
+  const author = await prisma.user.findUnique({
+    where: { id: post.user_id },
+    select: { is_private: true },
+  });
+  if (author && author.is_private) {
+    if (!viewerId) return false;
+    if (!(await follows(viewerId, post.user_id))) return false;
+  }
+  if (post.visibility === 'public') return true;
+  if (!viewerId) return false;
+  if (post.visibility === 'followers') return follows(viewerId, post.user_id);
+  return false; // private
+}
+
+async function requirePostVisible(req, post) {
+  if (!post) throw notFound('Post not found');
+  if (req.userId && req.userId !== post.user_id && (await isBlockedBetween(req.userId, post.user_id))) {
+    throw notFound('Post not found');
+  }
+  if (!(await canView(post, req.userId))) throw forbidden('You cannot view this post');
+}
+
+/** Prisma where-clause restricting a post list to what `viewerId` may see. */
+function visibilityWhere(viewerId) {
+  // Public posts count only when the author is not private, or the viewer
+  // follows the (private) author — private accounts are followers-only.
+  const publicClause = viewerId
+    ? {
+        visibility: 'public',
+        author: {
+          OR: [
+            { is_private: false },
+            { followers: { some: { follower_id: viewerId } } },
+          ],
+        },
+      }
+    : { visibility: 'public', author: { is_private: false } };
+  const or = [publicClause];
+  if (viewerId) {
+    or.push({ user_id: viewerId });
+    or.push({
+      visibility: 'followers',
+      author: { followers: { some: { follower_id: viewerId } } },
+    });
+  }
+  const where = { is_draft: false, group_id: null, OR: or };
+  if (viewerId) {
+    // Either direction of a block hides the author's posts.
+    where.author = {
+      blocks_made: { none: { blocked_id: viewerId } },
+      blocks_received: { none: { blocker_id: viewerId } },
+    };
+    where.hidden_by = { none: { user_id: viewerId } };
+  }
+  return where;
+}
+
+function extractHashtags(caption) {
+  return [...new Set([...(caption || '').matchAll(/#(\w+)/g)].map((m) => m[1].toLowerCase()))];
+}
+
+function extractMentionUsernames(caption) {
+  return [...new Set([...(caption || '').matchAll(/@([a-zA-Z0-9_]{3,30})/g)].map((m) => m[1]))];
+}
+
+// ---------------------------------------------------------------- create
+/**
+ * Shared post creation (feed posts AND group posts): creates the post row,
+ * media rows (+ video transcode), hashtags and mentions. Group posts pass
+ * group_id (and optionally is_announcement); feed posts leave them null.
+ * Returns the created post id.
+ */
+async function createPostRecord({ userId, username, caption, visibility, location, is_draft, group_id, is_announcement, files }) {
+  const kinds = (files || []).map((f) => kindOf(f.mimetype));
+  let media_type = 'text';
+  if (kinds.length) {
+    const hasImage = kinds.includes('image');
+    const hasVideo = kinds.includes('video');
+    media_type = hasImage && hasVideo ? 'mixed' : hasVideo ? 'video' : hasImage ? 'image' : 'mixed';
+    if (kinds.includes('audio') || kinds.includes('file')) media_type = 'mixed';
+  }
+  const post = await prisma.post.create({
+    data: {
+      user_id: userId,
+      caption,
+      media_type,
+      visibility,
+      is_draft: !!is_draft,
+      location: location || null,
+      group_id: group_id || null,
+      is_announcement: !!is_announcement,
+    },
+  });
+  const postId = post.id;
+
+  // Video uploads return immediately with status 'processing'; ffmpeg
+  // transcodes in the background (see services/transcode.js). The
+  // original file is never lost — a failed transcode keeps it and marks
+  // the row status 'failed'. Transcodes go through the Redis job queue
+  // (services/jobs.js) when REDIS_URL is set; without Redis the queue
+  // falls back to the same direct fire-and-forget call.
+  const { enqueueTranscodeMedia } = require('../services/jobs');
+  for (const file of files || []) {
+    const kind = kindOf(file.mimetype);
+    const media = await prisma.media.create({
+      data: {
+        post_id: postId,
+        user_id: userId,
+        kind,
+        url: publicUrlFor(file),
+        mime: file.mimetype,
+        size: file.size,
+      },
+    });
+    if (kind === 'video') {
+      await prisma.media.update({ where: { id: media.id }, data: { status: 'processing' } });
+      enqueueTranscodeMedia(media.id);
+    }
+  }
+  for (const tag of extractHashtags(caption)) {
+    await prisma.postHashtag.create({ data: { post_id: postId, hashtag: tag } });
+  }
+
+  for (const name of extractMentionUsernames(caption)) {
+    const mentioned = await prisma.user.findUnique({
+      where: { username: name },
+      select: { id: true },
+    });
+    if (mentioned && mentioned.id !== userId) {
+      await prisma.mention.create({
+        data: { post_id: postId, mentioned_user_id: mentioned.id, mentioner_id: userId },
+      });
+      await notify({ userId: mentioned.id, actorId: userId, type: 'mention', entityType: 'post', entityId: postId, body: 'mentioned you in a post' });
+    }
+  }
+  return postId;
+}
+
+router.post(
+  '/',
+  requireAuth,
+  upload.array('media', 10),
+  enforceKindLimits,
+  checkImageMagic,
+  persistUploads,
+  validateBody(
+    z.object({
+      caption: z.string().max(5000).optional().default(''),
+      visibility: z.enum(['public', 'followers', 'private']).default('public'),
+      location: z.string().max(200).optional(),
+      is_draft: z.coerce.boolean().optional().default(false),
+    })
+  ),
+  async (req, res, next) => {
+    try {
+      const { caption, visibility, location, is_draft } = req.body;
+      const postId = await createPostRecord({
+        userId: req.userId,
+        username: req.user.username,
+        caption,
+        visibility,
+        location,
+        is_draft,
+        files: req.files || [],
+      });
+      writeAudit(req.userId, 'posts.create', { postId }, req.ip);
+      // A new post can change trending results — drop cached trending pages.
+      require('../services/cache').invalidateTrending();
+      res.status(201).json(await serializePost(await getPost(postId), req.userId));
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// ---------------------------------------------------------------- feed
+router.get('/feed', optionalAuth, validateQuery(paginationSchema), async (req, res, next) => {
+  try {
+    const pg = parsePagination(req.query);
+    const viewerId = req.userId || null;
+    const where = visibilityWhere(viewerId);
+    const [total, rows] = await Promise.all([
+      prisma.post.count({ where }),
+      prisma.post.findMany({
+        where,
+        include: { _count: { select: { likes: true, comments: true, shares: true } } },
+        orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+        take: pg.limit,
+        skip: pg.offset,
+      }),
+    ]);
+    const items = await Promise.all(
+      rows.map((p) => {
+        const { _count, ...rest } = p;
+        return serializePost(
+          { ...rest, like_count: _count.likes, comment_count: _count.comments, share_count: _count.shares },
+          viewerId
+        );
+      })
+    );
+    res.json(pageResponse(items, total, pg));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ---------------------------------------------------------------- get / patch / delete
+router.get('/:id', optionalAuth, async (req, res, next) => {
+  try {
+    const post = await getPost(parseInt(req.params.id, 10));
+    await requirePostVisible(req, post);
+    res.json(await serializePost(post, req.userId || null));
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch(
+  '/:id',
+  requireAuth,
+  validateBody(
+    z.object({
+      caption: z.string().max(5000).optional(),
+      visibility: z.enum(['public', 'followers', 'private']).optional(),
+      location: z.string().max(200).nullable().optional(),
+      is_draft: z.boolean().optional(),
+    })
+  ),
+  async (req, res, next) => {
+    try {
+      const post = await getPost(parseInt(req.params.id, 10));
+      if (!post) throw notFound('Post not found');
+      if (post.user_id !== req.userId) throw forbidden('Only the author can edit this post');
+      const data = {};
+      for (const [k, v] of Object.entries(req.body)) data[k] = v;
+      if (!Object.keys(data).length) throw badRequest('Nothing to update');
+      await prisma.post.update({ where: { id: post.id }, data });
+      if (req.body.caption !== undefined) {
+        await prisma.postHashtag.deleteMany({ where: { post_id: post.id } });
+        for (const tag of extractHashtags(req.body.caption)) {
+          await prisma.postHashtag.create({ data: { post_id: post.id, hashtag: tag } });
+        }
+      }
+      res.json(await serializePost(await getPost(post.id), req.userId));
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.delete('/:id', requireAuth, async (req, res, next) => {
+  try {
+    const post = await getPost(parseInt(req.params.id, 10));
+    if (!post) throw notFound('Post not found');
+    const isMod = ['moderator', 'admin', 'super_admin'].includes(req.user.role);
+    // Group admins/moderators may remove posts in their own group (the
+    // group admin tool), even when they didn't write the post.
+    let allowed = post.user_id === req.userId || isMod;
+    if (!allowed && post.group_id) {
+      const g = await prisma.group.findUnique({ where: { id: post.group_id }, select: { owner_id: true } });
+      if (g) {
+        if (g.owner_id === req.userId) allowed = true;
+        else {
+          const m = await prisma.groupMember.findUnique({
+            where: { group_id_user_id: { group_id: post.group_id, user_id: req.userId } },
+            select: { role: true, status: true },
+          });
+          allowed = !!m && m.status === 'active' && (m.role === 'admin' || m.role === 'moderator');
+        }
+      }
+    }
+    if (!allowed) throw forbidden('Only the author can delete this post');
+    await prisma.post.delete({ where: { id: post.id } });
+    writeAudit(req.userId, 'posts.delete', { postId: post.id }, req.ip);
+    require('../services/cache').invalidateTrending();
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ---------------------------------------------------------------- like / unlike
+router.post('/:id/like', requireAuth, async (req, res, next) => {
+  try {
+    const post = await getPost(parseInt(req.params.id, 10));
+    await requirePostVisible(req, post);
+    const existingLike = await prisma.like.findUnique({
+      where: { user_id_post_id: { user_id: req.userId, post_id: post.id } },
+      select: { id: true },
+    });
+    await prisma.like.upsert({
+      where: { user_id_post_id: { user_id: req.userId, post_id: post.id } },
+      update: {},
+      create: { user_id: req.userId, post_id: post.id },
+    });
+    // Only a NEW like notifies — re-liking must not spam the owner.
+    if (!existingLike) {
+      await notify({ userId: post.user_id, actorId: req.userId, type: 'like', entityType: 'post', entityId: post.id, body: 'liked your post' });
+    }
+    res.json({ liked: true, like_count: await prisma.like.count({ where: { post_id: post.id } }) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/:id/like', requireAuth, async (req, res, next) => {
+  try {
+    const post = await getPost(parseInt(req.params.id, 10));
+    if (!post) throw notFound('Post not found');
+    await prisma.like.deleteMany({ where: { user_id: req.userId, post_id: post.id } });
+    res.json({ liked: false, like_count: await prisma.like.count({ where: { post_id: post.id } }) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ---------------------------------------------------------------- react
+// One reaction per user per post: changing it REPLACES the old one (atomic
+// upsert on the @@unique([user_id, post_id]) key — no race can leave two
+// rows behind, so the total count never grows as if a second person
+// reacted). Accepts the 6 named types or any single emoji.
+router.post(
+  '/:id/react',
+  requireAuth,
+  async (req, res, next) => {
+    try {
+      const post = await getPost(parseInt(req.params.id, 10));
+      await requirePostVisible(req, post);
+      const type = req.body && req.body.type;
+      if (!isReactionType(type)) {
+        throw badRequest('type must be a reaction name or a single emoji');
+      }
+      const existing = await prisma.reaction.findUnique({
+        where: { user_id_post_id: { user_id: req.userId, post_id: post.id } },
+        select: { type: true },
+      });
+      await prisma.reaction.upsert({
+        where: { user_id_post_id: { user_id: req.userId, post_id: post.id } },
+        update: { type },
+        create: { user_id: req.userId, post_id: post.id, type },
+      });
+      // Notify the post owner on a new or changed reaction (not when the
+      // same reaction is re-sent, and never for your own post — notify()
+      // suppresses self-notifications).
+      if (!existing || existing.type !== type) {
+        const REACTION_EMOJI = { like: '👍', love: '❤️', haha: '😂', wow: '😮', sad: '😢', angry: '😡' };
+        await notify({
+          userId: post.user_id, actorId: req.userId, type: 'reaction',
+          entityType: 'post', entityId: post.id,
+          body: `reacted ${REACTION_EMOJI[type] || type} to your post`,
+        });
+      }
+      res.json({ my_reaction: type, reactions: await getReactions(post.id) });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// Remove my reaction (toggle off).
+router.delete('/:id/react', requireAuth, async (req, res, next) => {
+  try {
+    const post = await getPost(parseInt(req.params.id, 10));
+    await requirePostVisible(req, post);
+    await prisma.reaction.deleteMany({ where: { user_id: req.userId, post_id: post.id } });
+    res.json({ my_reaction: null, reactions: await getReactions(post.id) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ---------------------------------------------------------------- comments
+async function serializeComment(row, viewerId) {
+  const author = await prisma.user.findUnique({
+    where: { id: row.user_id },
+    select: { id: true, username: true, display_name: true, avatar_url: true, is_verified: true },
+  });
+  const liked = viewerId
+    ? !!(await prisma.like.findUnique({
+        where: { user_id_comment_id: { user_id: viewerId, comment_id: row.id } },
+        select: { id: true },
+      }))
+    : false;
+  return { ...row, author: authorSummary(author), liked };
+}
+
+router.get('/:id/comments', optionalAuth, validateQuery(paginationSchema), async (req, res, next) => {
+  try {
+    const post = await getPost(parseInt(req.params.id, 10));
+    await requirePostVisible(req, post);
+    const pg = parsePagination(req.query);
+    const where = { post_id: post.id };
+    const [total, rows] = await Promise.all([
+      prisma.comment.count({ where }),
+      prisma.comment.findMany({
+        where,
+        orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
+        take: pg.limit,
+        skip: pg.offset,
+      }),
+    ]);
+    const items = await Promise.all(rows.map((c) => serializeComment(c, req.userId || null)));
+    res.json(pageResponse(items, total, pg));
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post(
+  '/:id/comments',
+  requireAuth,
+  validateBody(z.object({ body: z.string().min(1).max(2000), parent_id: z.number().int().positive().optional() })),
+  async (req, res, next) => {
+    try {
+      const post = await getPost(parseInt(req.params.id, 10));
+      await requirePostVisible(req, post);
+      let parent = null;
+      if (req.body.parent_id) {
+        parent = await prisma.comment.findFirst({
+          where: { id: req.body.parent_id, post_id: post.id },
+          select: { id: true, user_id: true },
+        });
+        if (!parent) throw badRequest('Parent comment not found on this post');
+      }
+      const comment = await prisma.comment.create({
+        data: {
+          post_id: post.id,
+          user_id: req.userId,
+          parent_id: req.body.parent_id || null,
+          body: req.body.body,
+        },
+      });
+      const notified = new Set();
+      await notify({ userId: post.user_id, actorId: req.userId, type: 'comment', entityType: 'post', entityId: post.id, body: 'commented on your post' });
+      notified.add(post.user_id);
+      // Reply → notify the parent comment's author (unless they already
+      // got the post-owner notification above).
+      if (parent && parent.user_id !== req.userId && !notified.has(parent.user_id)) {
+        await notify({ userId: parent.user_id, actorId: req.userId, type: 'comment', entityType: 'post', entityId: post.id, body: 'replied to your comment' });
+        notified.add(parent.user_id);
+      }
+      // @mentions in comments notify like mentions in posts.
+      for (const name of extractMentionUsernames(req.body.body)) {
+        const mentioned = await prisma.user.findUnique({
+          where: { username: name },
+          select: { id: true },
+        });
+        if (mentioned && mentioned.id !== req.userId && !notified.has(mentioned.id)) {
+          await prisma.mention.create({
+            data: { post_id: post.id, mentioned_user_id: mentioned.id, mentioner_id: req.userId },
+          }).catch(() => {});
+          await notify({ userId: mentioned.id, actorId: req.userId, type: 'mention', entityType: 'post', entityId: post.id, body: 'mentioned you in a comment' });
+          notified.add(mentioned.id);
+        }
+      }
+      res.status(201).json(await serializeComment(comment, req.userId));
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// Comment-level routes live on their own router so they serve BOTH the
+// contract path /api/comments/:id (via routes/comments.js, auto-mounted by
+// app.js) and the legacy /api/posts/comments/:id path (mounted below).
+// Previously they were only on the posts router, so the client's
+// /api/comments/:id calls 404'd.
+const commentsRouter = express.Router();
+
+commentsRouter.patch(
+  '/:id',
+  requireAuth,
+  validateBody(z.object({ body: z.string().min(1).max(2000) })),
+  async (req, res, next) => {
+    try {
+      const comment = await prisma.comment.findUnique({ where: { id: parseInt(req.params.id, 10) } });
+      if (!comment) throw notFound('Comment not found');
+      if (comment.user_id !== req.userId) throw forbidden('Only the author can edit this comment');
+      const updated = await prisma.comment.update({
+        where: { id: comment.id },
+        data: { body: req.body.body },
+      });
+      res.json(await serializeComment(updated, req.userId));
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+commentsRouter.delete('/:id', requireAuth, async (req, res, next) => {
+  try {
+    const comment = await prisma.comment.findUnique({ where: { id: parseInt(req.params.id, 10) } });
+    if (!comment) throw notFound('Comment not found');
+    const post = await prisma.post.findUnique({ where: { id: comment.post_id } });
+    const isMod = ['moderator', 'admin', 'super_admin'].includes(req.user.role);
+    if (comment.user_id !== req.userId && post.user_id !== req.userId && !isMod) {
+      throw forbidden('Not allowed to delete this comment');
+    }
+    await prisma.comment.delete({ where: { id: comment.id } });
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+commentsRouter.post('/:id/like', requireAuth, async (req, res, next) => {
+  try {
+    const comment = await prisma.comment.findUnique({ where: { id: parseInt(req.params.id, 10) } });
+    if (!comment) throw notFound('Comment not found');
+    const existing = await prisma.like.findUnique({
+      where: { user_id_comment_id: { user_id: req.userId, comment_id: comment.id } },
+      select: { id: true },
+    });
+    // Toggle, race-safe: deleteMany (never throws P2025 if a double-tap
+    // already removed the row) and an authoritative recount — a rapid
+    // double-tap used to surface a bare "Record not found" toast.
+    const setCount = async () => {
+      const likeCount = await prisma.like.count({ where: { comment_id: comment.id } });
+      await prisma.comment.updateMany({ where: { id: comment.id }, data: { like_count: likeCount } });
+      return likeCount;
+    };
+    if (existing) {
+      await prisma.like.deleteMany({ where: { id: existing.id } });
+      return res.json({ liked: false, like_count: await setCount() });
+    }
+    try {
+      await prisma.like.create({ data: { user_id: req.userId, comment_id: comment.id } });
+    } catch (e) {
+      // Lost a create race with another tap: the like already exists.
+      if (e && e.code === 'P2002') return res.json({ liked: true, like_count: await setCount() });
+      throw e;
+    }
+    await notify({ userId: comment.user_id, actorId: req.userId, type: 'like', entityType: 'post', entityId: comment.post_id, body: 'liked your comment' });
+    res.json({ liked: true, like_count: await setCount() });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Legacy alias: /api/posts/comments/:id keeps working.
+router.use('/comments', commentsRouter);
+
+// ---------------------------------------------------------------- share / save / hide / report / view
+router.post('/:id/share', requireAuth, async (req, res, next) => {
+  try {
+    const post = await getPost(parseInt(req.params.id, 10));
+    await requirePostVisible(req, post);
+    await prisma.share.create({ data: { user_id: req.userId, post_id: post.id } });
+    await notify({ userId: post.user_id, actorId: req.userId, type: 'share', entityType: 'post', entityId: post.id, body: 'shared your post' });
+    res.json({ shared: true, share_count: await prisma.share.count({ where: { post_id: post.id } }) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ---------------------------------------------------------------- repost / unrepost
+// A repost is a real post in the feed (repost_of_id -> original) so it shows
+// up in the timeline; an optional caption makes it a quote repost.
+router.post(
+  '/:id/repost',
+  requireAuth,
+  validateBody(z.object({ caption: z.string().max(5000).optional().default('') })),
+  async (req, res, next) => {
+    try {
+      const orig = await getPost(parseInt(req.params.id, 10));
+      await requirePostVisible(req, orig);
+      // Reposting puts the post on the public feed: a post from a
+      // private/hidden group must never leak out that way. Public-group
+      // posts may be reposted (the nested original stays group-gated).
+      if (orig.group_id) {
+        const g = await prisma.group.findUnique({ where: { id: orig.group_id }, select: { privacy: true } });
+        if (g && g.privacy !== 'public') throw forbidden('Posts from private groups cannot be reposted');
+      }
+      // Reposting a repost reposts the original — nesting depth stays 1.
+      const targetId = orig.repost_of_id || orig.id;
+      const existing = await prisma.post.findFirst({
+        where: { user_id: req.userId, repost_of_id: targetId },
+        select: { id: true },
+      });
+      if (existing) throw conflict('You already reposted this post', 'ALREADY_REPOSTED');
+      const target = targetId === orig.id ? orig : await getPost(targetId);
+      const repost = await prisma.post.create({
+        data: {
+          user_id: req.userId,
+          caption: req.body.caption || null,
+          media_type: 'text',
+          visibility: 'public',
+          repost_of_id: targetId,
+        },
+      });
+      await prisma.share.create({ data: { user_id: req.userId, post_id: targetId } });
+      await notify({ userId: target.user_id, actorId: req.userId, type: 'share', entityType: 'post', entityId: targetId, body: 'reposted your post' });
+      res.status(201).json(await serializePost(await getPost(repost.id), req.userId));
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.delete('/:id/repost', requireAuth, async (req, res, next) => {
+  try {
+    const targetId = parseInt(req.params.id, 10);
+    const mine = await prisma.post.findFirst({ where: { user_id: req.userId, repost_of_id: targetId } });
+    if (!mine) throw notFound('Repost not found');
+    // Remove anything attached to the repost post first, then the post itself.
+    await prisma.$transaction([
+      prisma.like.deleteMany({ where: { post_id: mine.id } }),
+      prisma.reaction.deleteMany({ where: { post_id: mine.id } }),
+      prisma.comment.deleteMany({ where: { post_id: mine.id } }),
+      prisma.savedPost.deleteMany({ where: { post_id: mine.id } }),
+      prisma.hiddenPost.deleteMany({ where: { post_id: mine.id } }),
+      prisma.postView.deleteMany({ where: { post_id: mine.id } }),
+      prisma.share.deleteMany({ where: { post_id: mine.id } }),
+      prisma.mention.deleteMany({ where: { post_id: mine.id } }),
+      prisma.postHashtag.deleteMany({ where: { post_id: mine.id } }),
+      prisma.media.deleteMany({ where: { post_id: mine.id } }),
+      prisma.post.delete({ where: { id: mine.id } }),
+    ]);
+    await prisma.share.deleteMany({ where: { user_id: req.userId, post_id: targetId } });
+    res.json({ reposted: false, share_count: await prisma.share.count({ where: { post_id: targetId } }) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/:id/save', requireAuth, async (req, res, next) => {
+  try {
+    const post = await getPost(parseInt(req.params.id, 10));
+    await requirePostVisible(req, post);
+    await prisma.savedPost.upsert({
+      where: { user_id_post_id: { user_id: req.userId, post_id: post.id } },
+      update: {},
+      create: { user_id: req.userId, post_id: post.id },
+    });
+    res.json({ saved: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/:id/save', requireAuth, async (req, res, next) => {
+  try {
+    const post = await getPost(parseInt(req.params.id, 10));
+    if (!post) throw notFound('Post not found');
+    await prisma.savedPost.deleteMany({ where: { user_id: req.userId, post_id: post.id } });
+    res.json({ saved: false });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/:id/hide', requireAuth, async (req, res, next) => {
+  try {
+    const post = await getPost(parseInt(req.params.id, 10));
+    if (!post) throw notFound('Post not found');
+    await prisma.hiddenPost.upsert({
+      where: { user_id_post_id: { user_id: req.userId, post_id: post.id } },
+      update: {},
+      create: { user_id: req.userId, post_id: post.id },
+    });
+    res.json({ hidden: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post(
+  '/:id/report',
+  requireAuth,
+  validateBody(z.object({ reason: z.string().min(1).max(1000) })),
+  async (req, res, next) => {
+    try {
+      const post = await getPost(parseInt(req.params.id, 10));
+      if (!post) throw notFound('Post not found');
+      const report = await prisma.report.create({
+        data: { reporter_id: req.userId, target_type: 'post', target_id: post.id, reason: req.body.reason },
+      });
+      res.status(201).json({ id: report.id, status: 'open' });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.post(
+  '/:id/view',
+  optionalAuth,
+  validateBody(
+    z.object({
+      watch_seconds: z.number().min(0).default(0),
+      completed: z.boolean().default(false),
+      replay: z.boolean().default(false),
+    })
+  ),
+  async (req, res, next) => {
+    try {
+      const post = await getPost(parseInt(req.params.id, 10));
+      if (!post) throw notFound('Post not found');
+      if (!(await canView(post, req.userId || null))) throw forbidden('You cannot view this post');
+      // View rows are always recorded (watch analytics), but the public
+      // view counter increments only the FIRST time this user views the
+      // post — re-renders, re-opens and replays must not inflate it.
+      // Anonymous viewers cannot be deduped, so each of their calls counts.
+      const prior = req.userId
+        ? await prisma.postView.findFirst({
+            where: { user_id: req.userId, post_id: post.id },
+            select: { id: true },
+          })
+        : null;
+      await prisma.postView.create({
+        data: {
+          user_id: req.userId || null,
+          post_id: post.id,
+          watch_seconds: req.body.watch_seconds,
+          completed: req.body.completed,
+          replay: req.body.replay,
+        },
+      });
+      let viewCount = post.view_count;
+      if (!prior) {
+        const updated = await prisma.post.update({
+          where: { id: post.id },
+          data: { view_count: { increment: 1 } },
+          select: { view_count: true },
+        });
+        viewCount = updated.view_count;
+      }
+      res.json({ ok: true, view_count: viewCount, counted: !prior });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+module.exports = router;
+module.exports.commentsRouter = commentsRouter;
+// Shared with the groups router: group posts ARE posts now (group_id set),
+// so the groups routes serialize/create through these helpers instead of
+// duplicating the whole engagement stack.
+module.exports.serializePost = serializePost;
+module.exports.createPostRecord = createPostRecord;
+module.exports.canView = canView;
+module.exports.getPost = getPost;

@@ -1,0 +1,45 @@
+{
+  "dependencies": {
+    "@prisma/client": "^6.0.0",
+    "bcryptjs": "^2.4.3",
+    "bullmq": "^6.7.10",
+    "cookie-parser": "^1.4.6",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.4.1",
+    "helmet": "^7.2.0",
+    "ioredis": "^6.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "multer": "^1.4.5-lts.1",
+    "nodemailer": "^6.9.16",
+    "rate-limit-redis": "^4.3.1",
+    "socket.io": "^4.8.1",
+    "speakeasy": "^2.0.0",
+    "uuid": "^10.0.0",
+    "web-push": "^4.0.0",
+    "zod": "^3.23.8"
+  },
+  "description": "Backend API for the social platform (see ../API_CONTRACT.md)",
+  "devDependencies": {
+    "prisma": "^6.0.0",
+    "socket.io-client": "^4.8.4",
+    "supertest": "^7.0.0",
+    "vitest": "^2.1.8"
+  },
+  "main": "src/index.js",
+  "name": "social-platform-server",
+  "private": true,
+  "scripts": {
+    "dev": "node --watch src/index.js",
+    "migrate": "node src/db/migrate.js",
+    "postinstall": "scripts/prisma.sh generate",
+    "prisma": "scripts/prisma.sh",
+    "seed": "node src/db/seed.js",
+    "start": "node src/index.js",
+    "test": "vitest run --root ..",
+    "push:keys": "node src/services/pushKeys.js",
+    "transcode": "node src/services/transcode.js"
+  },
+  "version": "1.0.0"
+}

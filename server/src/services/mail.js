@@ -1,0 +1,97 @@
+/**
+ * Mail service — real SMTP via nodemailer when configured, dev-only
+ * console stub otherwise.
+ *
+ * Env: SMTP_HOST, SMTP_PORT (default 587), SMTP_SECURE ('true' forces TLS,
+ * otherwise TLS is used automatically on port 465), SMTP_USER, SMTP_PASS,
+ * SMTP_FROM (defaults to SMTP_USER).
+ *
+ * Behaviour:
+ *   - SMTP configured: mail is really sent. A transport failure is logged
+ *     and returned as {sent:false, error} — it is NOT thrown, because the
+ *     caller (auth routes) has already created the DB row (user / reset
+ *     token) by then; throwing would 500 a registration that actually
+ *     succeeded. The user can re-request the email via resend-verification
+ *     / forgot-password.
+ *   - SMTP NOT configured and NODE_ENV != production: DEV-ONLY stub — the
+ *     verification/reset URL is logged to the console so the flow can be
+ *     completed without an SMTP server. Clearly labelled [mail:stub].
+ *   - SMTP NOT configured and NODE_ENV == production: ERROR logged and
+ *     {sent:false, error:'smtp-not-configured'} returned. Production must
+ *     never silently pretend mail was sent.
+ * The raw token is only ever sent to the user's own email address (or the
+ * server console in stub mode); only its SHA-256 hash is stored in the DB.
+ */
+let transporter = null;
+
+function isMailConfigured() {
+  return !!(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
+}
+
+function getTransporter() {
+  if (transporter) return transporter;
+  if (!isMailConfigured()) return null;
+  // eslint-disable-next-line global-require
+  const nodemailer = require('nodemailer');
+  const port = parseInt(process.env.SMTP_PORT || '587', 10);
+  const secure = process.env.SMTP_SECURE === 'true' || port === 465;
+  transporter = nodemailer.createTransport({
+    host: process.env.SMTP_HOST,
+    port,
+    secure,
+    auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
+  });
+  return transporter;
+}
+
+/** Verify the SMTP connection (used by smoke tests / diagnostics). Resolves true when the server accepts the connection. */
+async function verifySmtpConnection() {
+  const tx = getTransporter();
+  if (!tx) throw new Error('SMTP is not configured (set SMTP_HOST/SMTP_USER/SMTP_PASS)');
+  await tx.verify();
+  return true;
+}
+
+async function sendMail({ to, subject, text }) {
+  const tx = getTransporter();
+  if (!tx) {
+    if (process.env.NODE_ENV === 'production') {
+      console.error(`[mail] ERROR: SMTP is not configured in production — email to ${to} (${subject}) was NOT sent. Set SMTP_HOST/SMTP_USER/SMTP_PASS.`);
+      return { stub: false, sent: false, error: 'smtp-not-configured' };
+    }
+    console.log(`[mail:stub] DEV-ONLY stub — no SMTP configured, email NOT sent.\nTo: ${to}\nSubject: ${subject}\n${text}`);
+    return { stub: true, sent: false };
+  }
+  const from = process.env.SMTP_FROM || process.env.SMTP_USER;
+  try {
+    const info = await tx.sendMail({ from, to, subject, text });
+    return { stub: false, sent: true, messageId: info.messageId || null };
+  } catch (err) {
+    console.error(`[mail] ERROR: failed to send email to ${to} (${subject}):`, err.message);
+    return { stub: false, sent: false, error: err.message };
+  }
+}
+
+function appBaseUrl() {
+  return process.env.CLIENT_ORIGIN || process.env.RENDER_EXTERNAL_URL || 'http://localhost:5173';
+}
+
+async function sendVerificationEmail(user, token) {
+  const url = `${appBaseUrl()}/verify-email?token=${token}`;
+  return sendMail({
+    to: user.email,
+    subject: 'Verify your email',
+    text: `Hi ${user.display_name || user.username},\n\nVerify your email by opening this link (valid 24h):\n${url}\n\nIf you did not create this account, ignore this email.`,
+  });
+}
+
+async function sendPasswordResetEmail(user, token) {
+  const url = `${appBaseUrl()}/reset-password?token=${token}`;
+  return sendMail({
+    to: user.email,
+    subject: 'Reset your password',
+    text: `Hi ${user.display_name || user.username},\n\nReset your password by opening this link (valid 1h):\n${url}\n\nIf you did not request this, ignore this email.`,
+  });
+}
+
+module.exports = { sendMail, sendVerificationEmail, sendPasswordResetEmail, isMailConfigured, verifySmtpConnection };

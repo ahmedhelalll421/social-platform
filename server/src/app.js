@@ -1,0 +1,71 @@
+const fs = require('fs');
+const path = require('path');
+const express = require('express');
+const helmet = require('helmet');
+const cors = require('cors');
+const cookieParser = require('cookie-parser');
+
+const { apiLimiter } = require('./middleware/rateLimit');
+const { compressApi } = require('./middleware/compress');
+const { errorHandler, notFoundHandler } = require('./middleware/errorHandler');
+const { isAllowedOrigin } = require('./utils/origins');
+const { serveClient, findClientDist } = require('./middleware/serveClient');
+
+function createApp() {
+  const app = express();
+  app.set('trust proxy', 1);
+  app.use(helmet());
+  app.use(
+    cors({
+      // See utils/origins.js: tunnel subdomains rotate, so any
+      // *.app.lhr.life origin is accepted (dev/demo only).
+      origin: (origin, cb) => cb(null, isAllowedOrigin(origin)),
+      credentials: true,
+    })
+  );
+  app.use(express.json({ limit: '10mb' }));
+  app.use(express.urlencoded({ extended: true }));
+  app.use(cookieParser());
+
+  // Uploaded files, served at /uploads/<type>/<file>
+  const uploadDir = process.env.UPLOAD_DIR
+    ? path.resolve(process.env.UPLOAD_DIR)
+    : path.join(__dirname, '..', '..', 'uploads');
+  fs.mkdirSync(uploadDir, { recursive: true });
+  app.use('/uploads', express.static(uploadDir, { maxAge: '30d', immutable: true }));
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true, status: 'healthy', time: new Date().toISOString() });
+  });
+
+  app.use('/api', compressApi);
+  app.use('/api', apiLimiter);
+
+  // AUTO-LOAD route modules: every src/routes/<name>.js mounts at /api/<name>.
+  // Other workers' route files plug in without editing this file.
+  const routesDir = path.join(__dirname, 'routes');
+  if (fs.existsSync(routesDir)) {
+    for (const file of fs.readdirSync(routesDir).filter((f) => f.endsWith('.js')).sort()) {
+      const name = path.basename(file, '.js');
+      // eslint-disable-next-line global-require, import/no-dynamic-require
+      const router = require(path.join(routesDir, file));
+      app.use(`/api/${name}`, router);
+      console.log(`[routes] mounted /api/${name} from ${file}`);
+    }
+  }
+
+  app.use('/api', notFoundHandler);
+
+  // Single-service deployment (Render): serve the built SPA from this
+  // process when client/dist exists (see middleware/serveClient.js).
+  const clientMw = serveClient();
+  if (clientMw) {
+    console.log(`[client] serving SPA from ${findClientDist()}`);
+    app.use(clientMw);
+  }
+
+  app.use(errorHandler);
+  return app;
+}
+
+module.exports = { createApp };

@@ -1,0 +1,36 @@
+# Secrets and local-only files — never commit these.
+.env
+.env.local
+.env.*.local
+server/.env
+server/.env.local
+
+# Dependencies and build output
+node_modules/
+server/node_modules/
+client/node_modules/
+client/dist/
+client/.vite/
+
+# Runtime data (SQLite file, uploads, logs)
+server/data/
+uploads/
+*.db
+*.db-journal
+*.log
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Local runtime / tunnel tooling — never deploy these
+logs/
+tools/
+dump.rdb
+*.rdb
+.vite/
+client/.vite/
+
+node_modules

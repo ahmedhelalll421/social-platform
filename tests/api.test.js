@@ -1,0 +1,1432 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import request from 'supertest';
+import http from 'node:http';
+import { createRequire } from 'node:module';
+
+// Isolated PostgreSQL test database (see server/POSTGRES_SETUP.md).
+// Local dev credentials only — same treatment as the hardcoded JWT test
+// secrets below. Tests must never touch the dev database.
+process.env.DATABASE_URL = 'postgresql://social:f09661f1ea9565388a0dbd3d4b97ef43@localhost:5432/social_platform_test';
+process.env.JWT_ACCESS_SECRET = 'test-access-secret';
+process.env.JWT_REFRESH_SECRET = 'test-refresh-secret';
+process.env.NODE_ENV = 'test';
+
+// speakeasy + socket.io-client live in server/node_modules, which is not
+// on the module walk-up path from tests/, so load them by explicit path.
+const requireCjs = createRequire(import.meta.url);
+const speakeasy = requireCjs('../server/node_modules/speakeasy');
+const { io: ioClient } = requireCjs('../server/node_modules/socket.io-client');
+
+let app;
+let db;
+let aliceToken;
+let bobToken;
+let aliceId;
+let bobId;
+let postId;
+let commentId;
+
+beforeAll(async () => {
+  const { resetDatabaseForTests } = await import('../server/src/db/migrate.js');
+  await resetDatabaseForTests();
+  const { createApp } = await import('../server/src/app.js');
+  app = createApp();
+  db = (await import('../server/src/db/prisma.js')).default;
+});
+
+afterAll(async () => {
+  if (db) await db.$disconnect();
+});
+
+// ---------------------------------------------------------------- helpers
+const auth = (token) => ({ Authorization: `Bearer ${token}` });
+
+/** Runs fn while capturing console.log (the mail stub logs tokens there). */
+async function withMailCapture(fn) {
+  const seen = [];
+  const orig = console.log;
+  console.log = (...args) => {
+    seen.push(args.map(String).join(' '));
+  };
+  try {
+    const out = await fn();
+    return { out, seen };
+  } finally {
+    console.log = orig;
+  }
+}
+
+function tokenFromLogs(seen, kind) {
+  for (const line of seen) {
+    const m = line.match(new RegExp(`${kind}\\?token=([0-9a-f]{64})`));
+    if (m) return m[1];
+  }
+  return null;
+}
+
+async function register(username, email, password, extra = {}) {
+  const { out, seen } = await withMailCapture(() =>
+    request(app).post('/api/auth/register').send({ username, email, password, ...extra })
+  );
+  expect(out.status).toBe(201);
+  const cookie = (out.headers['set-cookie'] || []).find((c) => c.startsWith('refresh_token='));
+  return {
+    token: out.body.accessToken,
+    id: out.body.user.id,
+    cookie: cookie ? cookie.split(';')[0] : null,
+    verifyToken: tokenFromLogs(seen, 'verify-email'),
+    res: out,
+  };
+}
+
+async function login(email, password, extra = {}) {
+  return request(app).post('/api/auth/login').send({ email, password, ...extra });
+}
+
+/** A 1x1 transparent PNG (real bytes, passes the magic-byte check). */
+const REAL_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+  'base64'
+);
+/** Minimal fake MP4 bytes (multer only checks mimetype for video). */
+const FAKE_MP4 = Buffer.from('000000186674797069736f6d0000000169736f6d', 'hex');
+
+async function createTextPost(token, caption, extra = {}) {
+  const res = await request(app)
+    .post('/api/posts')
+    .set(auth(token))
+    .field('caption', caption)
+    .field('visibility', extra.visibility || 'public');
+  expect(res.status).toBe(201);
+  return res.body;
+}
+
+async function createVideoPost(token, caption) {
+  const res = await request(app)
+    .post('/api/posts')
+    .set(auth(token))
+    .field('caption', caption)
+    .attach('media', FAKE_MP4, { filename: 'clip.mp4', contentType: 'video/mp4' });
+  expect(res.status).toBe(201);
+  expect(res.body.media_type).toBe('video');
+  return res.body;
+}
+
+// ================================================================ original suite
+describe('auth → posts → follow flow', () => {
+  it('registers alice', async () => {
+    const res = await request(app)
+      .post('/api/auth/register')
+      .send({ username: 'alice', email: 'alice@test.local', password: 'Alice123!' });
+    expect(res.status).toBe(201);
+    expect(res.body.user.username).toBe('alice');
+    expect(res.body.accessToken).toBeTruthy();
+    aliceToken = res.body.accessToken;
+    aliceId = res.body.user.id;
+  });
+
+  it('registers bob', async () => {
+    const res = await request(app)
+      .post('/api/auth/register')
+      .send({ username: 'bob', email: 'bob@test.local', password: 'Bob12345!' });
+    expect(res.status).toBe(201);
+    bobToken = res.body.accessToken;
+    bobId = res.body.user.id;
+  });
+
+  it('logs in alice', async () => {
+    const res = await request(app)
+      .post('/api/auth/login')
+      .send({ email: 'alice@test.local', password: 'Alice123!' });
+    expect(res.status).toBe(200);
+    expect(res.body.accessToken).toBeTruthy();
+  });
+
+  it('rejects a bad password', async () => {
+    const res = await request(app)
+      .post('/api/auth/login')
+      .send({ email: 'alice@test.local', password: 'wrong-password' });
+    expect(res.status).toBe(401);
+    expect(res.body.error.code).toBe('UNAUTHORIZED');
+  });
+
+  it('alice creates a post', async () => {
+    const res = await request(app)
+      .post('/api/posts')
+      .set('Authorization', `Bearer ${aliceToken}`)
+      .field('caption', 'Hello world #firstpost');
+    expect(res.status).toBe(201);
+    expect(res.body.caption).toBe('Hello world #firstpost');
+    expect(res.body.media_type).toBe('text');
+    postId = res.body.id;
+  });
+
+  it('bob likes the post', async () => {
+    const res = await request(app)
+      .post(`/api/posts/${postId}/like`)
+      .set('Authorization', `Bearer ${bobToken}`);
+    expect(res.status).toBe(200);
+    expect(res.body.liked).toBe(true);
+    expect(res.body.like_count).toBe(1);
+  });
+
+  it('bob comments on the post', async () => {
+    const res = await request(app)
+      .post(`/api/posts/${postId}/comments`)
+      .set('Authorization', `Bearer ${bobToken}`)
+      .send({ body: 'Nice post!' });
+    expect(res.status).toBe(201);
+    expect(res.body.body).toBe('Nice post!');
+    commentId = res.body.id;
+  });
+
+  it('bob follows alice', async () => {
+    const res = await request(app)
+      .post(`/api/users/${aliceId}/follow`)
+      .set('Authorization', `Bearer ${bobToken}`);
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('following');
+  });
+
+  it('feed shows the post to bob', async () => {
+    const res = await request(app)
+      .get('/api/posts/feed')
+      .set('Authorization', `Bearer ${bobToken}`);
+    expect(res.status).toBe(200);
+    expect(res.body.items.some((p) => p.id === postId)).toBe(true);
+    const post = res.body.items.find((p) => p.id === postId);
+    expect(post.like_count).toBe(1);
+    expect(post.comment_count).toBe(1);
+  });
+
+  it('alice sees bob as a follower', async () => {
+    const res = await request(app)
+      .get(`/api/users/${aliceId}/followers`)
+      .set('Authorization', `Bearer ${aliceToken}`);
+    expect(res.status).toBe(200);
+    expect(res.body.items.some((u) => u.id === bobId)).toBe(true);
+  });
+
+  it('health endpoint works', async () => {
+    const res = await request(app).get('/api/health');
+    expect(res.status).toBe(200);
+    expect(res.body.ok).toBe(true);
+  });
+});
+
+// ================================================================ auth (extended)
+describe('auth — validation, duplicates, lockout, refresh, verify, reset, 2FA', () => {
+  it('rejects a short password', async () => {
+    const res = await request(app)
+      .post('/api/auth/register')
+      .send({ username: 'shorty', email: 'shorty@test.local', password: 'abc' });
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('VALIDATION_ERROR');
+  });
+
+  it('rejects a bad email and a bad username', async () => {
+    const badEmail = await request(app)
+      .post('/api/auth/register')
+      .send({ username: 'okname', email: 'not-an-email', password: 'Password1!' });
+    expect(badEmail.status).toBe(400);
+    const badName = await request(app)
+      .post('/api/auth/register')
+      .send({ username: 'bad name!', email: 'badname@test.local', password: 'Password1!' });
+    expect(badName.status).toBe(400);
+  });
+
+  it('rejects a duplicate username', async () => {
+    const res = await request(app)
+      .post('/api/auth/register')
+      .send({ username: 'alice', email: 'other@test.local', password: 'Password1!' });
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('USERNAME_TAKEN');
+  });
+
+  it('rejects a duplicate email', async () => {
+    const res = await request(app)
+      .post('/api/auth/register')
+      .send({ username: 'alice2', email: 'alice@test.local', password: 'Password1!' });
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('EMAIL_TAKEN');
+  });
+
+  it('locks an account after 5 failed logins', async () => {
+    await register('locky', 'locky@test.local', 'Locky123!');
+    for (let i = 0; i < 5; i++) {
+      const res = await login('locky@test.local', 'wrong-password');
+      expect(res.status).toBe(401);
+    }
+    // 6th attempt — even with the RIGHT password — is locked out (423).
+    const locked = await login('locky@test.local', 'Locky123!');
+    expect(locked.status).toBe(423);
+    expect(locked.body.error.code).toBe('ACCOUNT_LOCKED');
+  });
+
+  it('refresh rotates the token and the old one stops working', async () => {
+    const u = await register('refresher', 'refresh@test.local', 'Refresh1!');
+    expect(u.cookie).toBeTruthy();
+    const first = await request(app).post('/api/auth/refresh').set('Cookie', u.cookie);
+    expect(first.status).toBe(200);
+    expect(first.body.accessToken).toBeTruthy();
+    const newCookie = (first.headers['set-cookie'] || []).find((c) =>
+      c.startsWith('refresh_token=')
+    );
+    expect(newCookie).toBeTruthy();
+    expect(newCookie.split(';')[0]).not.toBe(u.cookie);
+    // Old refresh token is revoked by rotation.
+    const replay = await request(app).post('/api/auth/refresh').set('Cookie', u.cookie);
+    expect(replay.status).toBe(401);
+    // The new token works.
+    const second = await request(app)
+      .post('/api/auth/refresh')
+      .set('Cookie', newCookie.split(';')[0]);
+    expect(second.status).toBe(200);
+  });
+
+  it('logout revokes the refresh token', async () => {
+    const u = await register('logoutter', 'logout@test.local', 'Logout12!');
+    const out = await request(app).post('/api/auth/logout').set('Cookie', u.cookie);
+    expect(out.status).toBe(200);
+    const after = await request(app).post('/api/auth/refresh').set('Cookie', u.cookie);
+    expect(after.status).toBe(401);
+  });
+
+  it('email verification flow marks the account verified', async () => {
+    const u = await register('verifyme', 'verify@test.local', 'Verify12!');
+    expect(u.verifyToken).toBeTruthy();
+    const bad = await request(app)
+      .post('/api/auth/verify-email')
+      .send({ token: '0'.repeat(64) });
+    expect(bad.status).toBe(400);
+    const ok = await request(app)
+      .post('/api/auth/verify-email')
+      .send({ token: u.verifyToken });
+    expect(ok.status).toBe(200);
+    expect(ok.body.ok).toBe(true);
+    const me = await request(app).get('/api/users/me').set(auth(u.token));
+    expect(me.body.email_verified).toBe(true);
+    // Token is single-use.
+    const reuse = await request(app)
+      .post('/api/auth/verify-email')
+      .send({ token: u.verifyToken });
+    expect(reuse.status).toBe(400);
+  });
+
+  it('forgot/reset flow changes the password and revokes sessions', async () => {
+    const u = await register('resetme', 'reset@test.local', 'Reset123!');
+    const { seen } = await withMailCapture(() =>
+      request(app).post('/api/auth/forgot-password').send({ email: 'reset@test.local' })
+    );
+    const resetToken = tokenFromLogs(seen, 'reset-password');
+    expect(resetToken).toBeTruthy();
+    const bad = await request(app)
+      .post('/api/auth/reset-password')
+      .send({ token: '0'.repeat(64), password: 'NewPass123!' });
+    expect(bad.status).toBe(400);
+    const ok = await request(app)
+      .post('/api/auth/reset-password')
+      .send({ token: resetToken, password: 'NewPass123!' });
+    expect(ok.status).toBe(200);
+    // Old password no longer works, new one does.
+    expect((await login('reset@test.local', 'Reset123!')).status).toBe(401);
+    const loggedIn = await login('reset@test.local', 'NewPass123!');
+    expect(loggedIn.status).toBe(200);
+    // Old refresh token was revoked by the reset.
+    const stale = await request(app).post('/api/auth/refresh').set('Cookie', u.cookie);
+    expect(stale.status).toBe(401);
+    // Token is single-use.
+    const reuse = await request(app)
+      .post('/api/auth/reset-password')
+      .send({ token: resetToken, password: 'Another123!' });
+    expect(reuse.status).toBe(400);
+  });
+
+  it('2FA setup → verify → login requires a code → disable restores plain login', async () => {
+    const u = await register('twofa', 'twofa@test.local', 'Twofa123!');
+    const setup = await request(app).post('/api/auth/2fa/setup').set(auth(u.token));
+    expect(setup.status).toBe(200);
+    expect(setup.body.secret).toBeTruthy();
+    const code = () => speakeasy.totp({ secret: setup.body.secret, encoding: 'base32' });
+    const badCode = await request(app)
+      .post('/api/auth/2fa/verify')
+      .set(auth(u.token))
+      .send({ token: '000000' });
+    expect(badCode.status).toBe(401);
+    const verify = await request(app)
+      .post('/api/auth/2fa/verify')
+      .set(auth(u.token))
+      .send({ token: code() });
+    expect(verify.status).toBe(200);
+    // Login without a code is refused with TOTP_REQUIRED.
+    const noCode = await login('twofa@test.local', 'Twofa123!');
+    expect(noCode.status).toBe(401);
+    expect(noCode.body.error.code).toBe('TOTP_REQUIRED');
+    // Login with a wrong code fails; with a fresh code succeeds.
+    expect((await login('twofa@test.local', 'Twofa123!', { totpCode: '000000' })).status).toBe(
+      401
+    );
+    const withCode = await login('twofa@test.local', 'Twofa123!', { totpCode: code() });
+    expect(withCode.status).toBe(200);
+    // Disable with password + code, then plain login works again.
+    const disable = await request(app)
+      .post('/api/auth/2fa/disable')
+      .set(auth(u.token))
+      .send({ password: 'Twofa123!', token: code() });
+    expect(disable.status).toBe(200);
+    expect((await login('twofa@test.local', 'Twofa123!')).status).toBe(200);
+  });
+
+  it('sessions list shows the current session and revoking it kills refresh', async () => {
+    const u = await register('sessuser', 'sess@test.local', 'Sess1234!');
+    const list = await request(app).get('/api/auth/sessions').set(auth(u.token));
+    expect(list.status).toBe(200);
+    expect(list.body.items.length).toBeGreaterThanOrEqual(1);
+    const current = list.body.items.find((s) => s.current === true) || list.body.items[0];
+    const del = await request(app)
+      .delete(`/api/auth/sessions/${current.id}`)
+      .set(auth(u.token));
+    expect(del.status).toBe(200);
+    const after = await request(app).post('/api/auth/refresh').set('Cookie', u.cookie);
+    expect(after.status).toBe(401);
+  });
+});
+
+// ================================================================ authorization
+describe('authorization', () => {
+  let carol;
+  let carolToken;
+  let carolId;
+
+  beforeAll(async () => {
+    carol = await register('carol', 'carol@test.local', 'Carol123!');
+    carolToken = carol.token;
+    carolId = carol.id;
+  });
+
+  it('non-owner cannot edit or delete another user\'s post', async () => {
+    const edit = await request(app)
+      .patch(`/api/posts/${postId}`)
+      .set(auth(carolToken))
+      .send({ caption: 'hacked' });
+    expect(edit.status).toBe(403);
+    const del = await request(app).delete(`/api/posts/${postId}`).set(auth(carolToken));
+    expect(del.status).toBe(403);
+    // The post is still there.
+    const get = await request(app).get(`/api/posts/${postId}`).set(auth(aliceToken));
+    expect(get.status).toBe(200);
+  });
+
+  it('non-owner cannot edit or delete another user\'s comment', async () => {
+    const edit = await request(app)
+      .patch(`/api/comments/${commentId}`)
+      .set(auth(carolToken))
+      .send({ body: 'hacked' });
+    expect(edit.status).toBe(403);
+    const del = await request(app)
+      .delete(`/api/comments/${commentId}`)
+      .set(auth(carolToken));
+    expect(del.status).toBe(403);
+  });
+
+  it('non-admin gets 403 on every /api/admin/* route', async () => {
+    for (const [method, url] of [
+      ['get', '/api/admin/stats'],
+      ['get', '/api/admin/users'],
+      ['get', '/api/admin/reports'],
+      ['get', '/api/admin/audit-logs'],
+      ['get', '/api/admin/groups'],
+      ['get', '/api/admin/posts'],
+    ]) {
+      const res = await request(app)[method](url).set(auth(carolToken));
+      expect(res.status).toBe(403);
+    }
+    const ban = await request(app)
+      .post(`/api/admin/users/${aliceId}/ban`)
+      .set(auth(carolToken));
+    expect(ban.status).toBe(403);
+  });
+
+  it('private-account posts are hidden from non-followers', async () => {
+    const priv = await register('privuser', 'priv@test.local', 'Priv1234!');
+    await request(app)
+      .patch('/api/users/me')
+      .set(auth(priv.token))
+      .send({ is_private: true });
+    const p = await createTextPost(priv.token, 'private account post #secret');
+    // Non-follower sees an empty, flagged list.
+    const list = await request(app)
+      .get(`/api/users/${priv.id}/posts`)
+      .set(auth(carolToken));
+    expect(list.status).toBe(200);
+    expect(list.body.items).toEqual([]);
+    expect(list.body.private).toBe(true);
+    // The post also stays out of the feed, direct reads and search.
+    const feed = await request(app).get('/api/posts/feed').set(auth(carolToken));
+    expect(feed.body.items.some((x) => x.id === p.id)).toBe(false);
+    expect(
+      (await request(app).get(`/api/posts/${p.id}`).set(auth(carolToken))).status
+    ).toBe(403);
+    const search = await request(app)
+      .get('/api/search?type=posts&q=secret')
+      .set(auth(carolToken));
+    expect(search.body.items.some((x) => x.id === p.id)).toBe(false);
+    // Profile says posts are not visible.
+    const profile = await request(app)
+      .get('/api/users/privuser')
+      .set(auth(carolToken));
+    expect(profile.body.posts_visible).toBe(false);
+    // Follow request → accept → posts become visible.
+    const follow = await request(app)
+      .post(`/api/users/${priv.id}/follow`)
+      .set(auth(carolToken));
+    expect(follow.body.status).toBe('requested');
+    const reqs = await request(app)
+      .get('/api/users/me/follow-requests')
+      .set(auth(priv.token));
+    expect(reqs.body.items.length).toBe(1);
+    const accept = await request(app)
+      .post(`/api/users/me/follow-requests/${reqs.body.items[0].id}/accept`)
+      .set(auth(priv.token));
+    expect(accept.status).toBe(200);
+    const list2 = await request(app)
+      .get(`/api/users/${priv.id}/posts`)
+      .set(auth(carolToken));
+    expect(list2.body.items.some((x) => x.id === p.id)).toBe(true);
+  });
+
+  it('blocked users are hidden from each other', async () => {
+    const blocker = await register('blocker', 'blocker@test.local', 'Block123!');
+    const blocked = await register('blocked', 'blocked@test.local', 'Block123!');
+    const p = await createTextPost(blocker.token, 'post by blocker #blocktest');
+    // Before blocking, the post is visible in the feed.
+    const before = await request(app).get('/api/posts/feed').set(auth(blocked.token));
+    expect(before.body.items.some((x) => x.id === p.id)).toBe(true);
+    await request(app)
+      .post(`/api/users/${blocked.id}/block`)
+      .set(auth(blocker.token));
+    // After blocking: profile 404s, post 404s, feed hides it.
+    expect(
+      (await request(app).get('/api/users/blocker').set(auth(blocked.token))).status
+    ).toBe(404);
+    expect(
+      (await request(app).get(`/api/posts/${p.id}`).set(auth(blocked.token))).status
+    ).toBe(404);
+    const after = await request(app).get('/api/posts/feed').set(auth(blocked.token));
+    expect(after.body.items.some((x) => x.id === p.id)).toBe(false);
+  });
+
+  it('admin can suspend and restore a user; suspended users cannot log in', async () => {
+    const admin = await register('boss', 'boss@test.local', 'Boss1234!');
+    await db.user.update({ where: { id: admin.id }, data: { role: 'super_admin' } });
+    const victim = await register('victim', 'victim@test.local', 'Victim12!');
+    const stats = await request(app).get('/api/admin/stats').set(auth(admin.token));
+    expect(stats.status).toBe(200);
+    expect(stats.body.users.total).toBeGreaterThan(0);
+    const suspend = await request(app)
+      .post(`/api/admin/users/${victim.id}/suspend`)
+      .set(auth(admin.token));
+    expect(suspend.status).toBe(200);
+    expect((await login('victim@test.local', 'Victim12!')).status).toBe(401);
+    const restore = await request(app)
+      .post(`/api/admin/users/${victim.id}/restore`)
+      .set(auth(admin.token));
+    expect(restore.status).toBe(200);
+    expect((await login('victim@test.local', 'Victim12!')).status).toBe(200);
+    // Admin cannot act on their own account.
+    const self = await request(app)
+      .post(`/api/admin/users/${admin.id}/suspend`)
+      .set(auth(admin.token));
+    expect(self.status).toBe(400);
+  });
+});
+
+// ================================================================ posts (extended)
+describe('posts — like/comment/share/save/hide/report', () => {
+  let dave;
+  let daveToken;
+  let davePost;
+
+  beforeAll(async () => {
+    dave = await register('dave', 'dave@test.local', 'Dave1234!');
+    daveToken = dave.token;
+    davePost = await createTextPost(daveToken, 'dave post #davepost');
+  });
+
+  it('duplicate like is idempotent: count stays 1', async () => {
+    const first = await request(app)
+      .post(`/api/posts/${davePost.id}/like`)
+      .set(auth(bobToken));
+    expect(first.body.like_count).toBe(1);
+    const second = await request(app)
+      .post(`/api/posts/${davePost.id}/like`)
+      .set(auth(bobToken));
+    expect(second.status).toBe(200);
+    expect(second.body.like_count).toBe(1);
+    const unlike = await request(app)
+      .delete(`/api/posts/${davePost.id}/like`)
+      .set(auth(bobToken));
+    expect(unlike.body.like_count).toBe(0);
+  });
+
+  it('share, save, hide and report work and hide removes the post from the feed', async () => {
+    const share = await request(app)
+      .post(`/api/posts/${davePost.id}/share`)
+      .set(auth(bobToken));
+    expect(share.status).toBe(200);
+    expect(share.body.share_count).toBe(1);
+    const save = await request(app)
+      .post(`/api/posts/${davePost.id}/save`)
+      .set(auth(bobToken));
+    expect(save.body.saved).toBe(true);
+    const saved = await request(app).get('/api/users/me/saved').set(auth(bobToken));
+    expect(saved.body.items.some((p) => p.id === davePost.id)).toBe(true);
+    const report = await request(app)
+      .post(`/api/posts/${davePost.id}/report`)
+      .set(auth(bobToken))
+      .send({ reason: 'spam' });
+    expect(report.status).toBe(201);
+    expect(report.body.status).toBe('open');
+    const hide = await request(app)
+      .post(`/api/posts/${davePost.id}/hide`)
+      .set(auth(bobToken));
+    expect(hide.body.hidden).toBe(true);
+    const feed = await request(app).get('/api/posts/feed').set(auth(bobToken));
+    expect(feed.body.items.some((p) => p.id === davePost.id)).toBe(false);
+  });
+
+  it('comment like toggles and post view records watch data', async () => {
+    const c = await request(app)
+      .post(`/api/posts/${davePost.id}/comments`)
+      .set(auth(aliceToken))
+      .send({ body: 'hello dave' });
+    expect(c.status).toBe(201);
+    const like1 = await request(app)
+      .post(`/api/comments/${c.body.id}/like`)
+      .set(auth(bobToken));
+    expect(like1.body.liked).toBe(true);
+    const like2 = await request(app)
+      .post(`/api/comments/${c.body.id}/like`)
+      .set(auth(bobToken));
+    expect(like2.body.liked).toBe(false);
+    const view = await request(app)
+      .post(`/api/posts/${davePost.id}/view`)
+      .set(auth(bobToken))
+      .send({ watch_seconds: 12, completed: true, replay: false });
+    expect(view.status).toBe(200);
+    expect(view.body.view_count).toBeGreaterThanOrEqual(1);
+  });
+
+  it('comment routes also answer on the legacy /api/posts/comments/:id path', async () => {
+    const c = await request(app)
+      .post(`/api/posts/${davePost.id}/comments`)
+      .set(auth(aliceToken))
+      .send({ body: 'legacy path check' });
+    expect(c.status).toBe(201);
+    const like = await request(app)
+      .post(`/api/posts/comments/${c.body.id}/like`)
+      .set(auth(bobToken));
+    expect(like.status).toBe(200);
+    expect(like.body.liked).toBe(true);
+  });
+
+  it('owner can edit and delete their own post', async () => {
+    const p = await createTextPost(daveToken, 'to be edited');
+    const edit = await request(app)
+      .patch(`/api/posts/${p.id}`)
+      .set(auth(daveToken))
+      .send({ caption: 'edited caption' });
+    expect(edit.status).toBe(200);
+    expect(edit.body.caption).toBe('edited caption');
+    const del = await request(app).delete(`/api/posts/${p.id}`).set(auth(daveToken));
+    expect(del.status).toBe(200);
+    expect((await request(app).get(`/api/posts/${p.id}`).set(auth(daveToken))).status).toBe(
+      404
+    );
+  });
+});
+
+// ================================================================ videos
+describe('videos — foryou scoring, following, trending', () => {
+  let vidA;
+  let vidB;
+  let erin;
+  let erinToken;
+
+  beforeAll(async () => {
+    erin = await register('erin', 'erin@test.local', 'Erin1234!');
+    erinToken = erin.token;
+    vidA = await createVideoPost(erinToken, 'video A high engagement #clip');
+    vidB = await createVideoPost(erinToken, 'video B low engagement #clip');
+    // vidA: 2 completed views + 2 likes (score 0.4 + 0.25 + follow boost).
+    // vidB: 1 incomplete view, no likes (score ~0 + follow boost).
+    for (const t of [bobToken, aliceToken]) {
+      await request(app)
+        .post(`/api/posts/${vidA.id}/view`)
+        .set(auth(t))
+        .send({ watch_seconds: 30, completed: true });
+      await request(app).post(`/api/posts/${vidA.id}/like`).set(auth(t));
+    }
+    await request(app)
+      .post(`/api/posts/${vidB.id}/view`)
+      .set(auth(bobToken))
+      .send({ watch_seconds: 2, completed: false });
+  });
+
+  it('foryou returns the higher-scored video first', async () => {
+    const res = await request(app).get('/api/videos/foryou').set(auth(bobToken));
+    expect(res.status).toBe(200);
+    const ids = res.body.items.map((v) => v.id);
+    expect(ids).toContain(vidA.id);
+    expect(ids).toContain(vidB.id);
+    expect(ids.indexOf(vidA.id)).toBeLessThan(ids.indexOf(vidB.id));
+    const a = res.body.items.find((v) => v.id === vidA.id);
+    const b = res.body.items.find((v) => v.id === vidB.id);
+    expect(a.score).toBeGreaterThan(b.score);
+    expect(a.counts.views).toBe(2);
+    expect(a.counts.likes).toBe(2);
+  });
+
+  it('following returns only videos from followed authors', async () => {
+    // bob follows alice (original suite) but not erin.
+    const res = await request(app).get('/api/videos/following').set(auth(bobToken));
+    expect(res.status).toBe(200);
+    expect(res.body.items.some((v) => v.id === vidA.id)).toBe(false);
+    await request(app).post(`/api/users/${erin.id}/follow`).set(auth(bobToken));
+    const res2 = await request(app).get('/api/videos/following').set(auth(bobToken));
+    expect(res2.body.items.some((v) => v.id === vidA.id)).toBe(true);
+  });
+
+  it('trending excludes videos older than 7 days', async () => {
+    await db.post.update({
+      where: { id: vidB.id },
+      data: { created_at: new Date(Date.now() - 10 * 24 * 60 * 60 * 1000) },
+    });
+    const res = await request(app).get('/api/videos/trending').set(auth(bobToken));
+    expect(res.status).toBe(200);
+    expect(res.body.items.some((v) => v.id === vidA.id)).toBe(true);
+    expect(res.body.items.some((v) => v.id === vidB.id)).toBe(false);
+    // foryou (no 7-day window) still includes the old video.
+    const fy = await request(app).get('/api/videos/foryou').set(auth(bobToken));
+    expect(fy.body.items.some((v) => v.id === vidB.id)).toBe(true);
+  });
+});
+
+// ================================================================ stories
+describe('stories — create/view/react, expiry, owner-only viewers, highlights', () => {
+  let frank;
+  let frankToken;
+  let storyId;
+
+  beforeAll(async () => {
+    frank = await register('frank', 'frank@test.local', 'Frank123!');
+    frankToken = frank.token;
+  });
+
+  it('creates, views and reacts to a story', async () => {
+    const create = await request(app)
+      .post('/api/stories')
+      .set(auth(frankToken))
+      .send({ media_url: '/uploads/images/story.png', media_kind: 'image', caption: 'hi' });
+    expect(create.status).toBe(201);
+    expect(create.body.media_kind).toBe('image');
+    storyId = create.body.id;
+    const view = await request(app)
+      .post(`/api/stories/${storyId}/view`)
+      .set(auth(bobToken));
+    expect(view.status).toBe(200);
+    expect(view.body.viewCount).toBe(1);
+    const react = await request(app)
+      .post(`/api/stories/${storyId}/react`)
+      .set(auth(bobToken))
+      .send({ type: 'love' });
+    expect(react.status).toBe(200);
+    expect(react.body.type).toBe('love');
+    const get = await request(app).get(`/api/stories/${storyId}`).set(auth(bobToken));
+    expect(get.body.viewed).toBe(true);
+    expect(get.body.viewCount).toBe(1);
+  });
+
+  it('viewers list is owner-only', async () => {
+    const forbidden = await request(app)
+      .get(`/api/stories/${storyId}/viewers`)
+      .set(auth(bobToken));
+    expect(forbidden.status).toBe(403);
+    const ok = await request(app)
+      .get(`/api/stories/${storyId}/viewers`)
+      .set(auth(frankToken));
+    expect(ok.status).toBe(200);
+    expect(ok.body.items.some((v) => v.username === 'bob')).toBe(true);
+  });
+
+  it('expired stories are hidden from feed and direct reads', async () => {
+    const s = await request(app)
+      .post('/api/stories')
+      .set(auth(frankToken))
+      .send({ media_url: '/uploads/images/old.png', media_kind: 'image' });
+    expect(s.status).toBe(201);
+    await db.story.update({
+      where: { id: s.body.id },
+      data: { expires_at: new Date(Date.now() - 60 * 60 * 1000) },
+    });
+    expect(
+      (await request(app).get(`/api/stories/${s.body.id}`).set(auth(bobToken))).status
+    ).toBe(404);
+    const feed = await request(app).get('/api/stories/feed').set(auth(bobToken));
+    expect(feed.body.items.some((x) => x.id === s.body.id)).toBe(false);
+  });
+
+  it('highlighting a story exposes it under the user highlights endpoint', async () => {
+    const hl = await request(app)
+      .post(`/api/stories/${storyId}/highlight`)
+      .set(auth(frankToken))
+      .send({ is_highlight: true });
+    expect(hl.status).toBe(200);
+    expect(hl.body.is_highlight).toBe(1);
+    const list = await request(app)
+      .get('/api/users/frank/highlights')
+      .set(auth(bobToken));
+    expect(list.status).toBe(200);
+    expect(list.body.items.some((x) => x.id === storyId)).toBe(true);
+  });
+});
+
+// ================================================================ groups
+describe('groups — create/join/request/approve/roles/ban', () => {
+  let gina;
+  let ginaToken;
+  let henry;
+  let henryToken;
+  let publicGroup;
+  let privateGroup;
+  let hiddenGroup;
+
+  beforeAll(async () => {
+    gina = await register('gina', 'gina@test.local', 'Gina1234!');
+    ginaToken = gina.token;
+    henry = await register('henry', 'henry@test.local', 'Henry123!');
+    henryToken = henry.token;
+  });
+
+  it('creates a public group and joins instantly', async () => {
+    const create = await request(app)
+      .post('/api/groups')
+      .set(auth(ginaToken))
+      .send({ name: 'Public Group', description: 'open', privacy: 'public' });
+    expect(create.status).toBe(201);
+    expect(create.body.isMember).toBe(true);
+    expect(create.body.myRole).toBe('admin');
+    publicGroup = create.body;
+    const join = await request(app)
+      .post(`/api/groups/${publicGroup.id}/join`)
+      .set(auth(henryToken));
+    expect(join.status).toBe(201);
+    expect(join.body.status).toBe('active');
+    const members = await request(app)
+      .get(`/api/groups/${publicGroup.id}/members`)
+      .set(auth(ginaToken));
+    expect(members.body.items.some((m) => m.user_id === henry.id)).toBe(true);
+  });
+
+  it('private group join creates a pending request that an admin approves', async () => {
+    const create = await request(app)
+      .post('/api/groups')
+      .set(auth(ginaToken))
+      .send({ name: 'Private Group', description: 'closed', privacy: 'private' });
+    expect(create.status).toBe(201);
+    privateGroup = create.body;
+    const join = await request(app)
+      .post(`/api/groups/${privateGroup.id}/join`)
+      .set(auth(henryToken));
+    expect(join.status).toBe(201);
+    expect(join.body.status).toBe('pending');
+    // Pending member cannot read group posts yet.
+    const posts = await request(app)
+      .get(`/api/groups/${privateGroup.id}/posts`)
+      .set(auth(henryToken));
+    expect(posts.status).toBe(403);
+    const approve = await request(app)
+      .post(`/api/groups/${privateGroup.id}/members/${henry.id}/approve`)
+      .set(auth(ginaToken));
+    expect(approve.status).toBe(200);
+    expect(approve.body.status).toBe('active');
+    const posts2 = await request(app)
+      .get(`/api/groups/${privateGroup.id}/posts`)
+      .set(auth(henryToken));
+    expect(posts2.status).toBe(200);
+    // Group post + announcement.
+    const gp = await request(app)
+      .post(`/api/groups/${privateGroup.id}/posts`)
+      .set(auth(henryToken))
+      .send({ caption: 'hello group' });
+    expect(gp.status).toBe(201);
+    const ann = await request(app)
+      .post(`/api/groups/${privateGroup.id}/announcements`)
+      .set(auth(ginaToken))
+      .send({ caption: 'announcement' });
+    expect(ann.status).toBe(201);
+    // Announcements are real posts now: is_announcement is a boolean
+    // (the old group_posts wire format used 0/1).
+    expect(ann.body.is_announcement).toBe(true);
+    expect(ann.body.group_id).toBe(privateGroup.id);
+    // The announcement is a real post: it accepts reactions/comments.
+    const react = await request(app)
+      .post(`/api/posts/${ann.body.id}/react`)
+      .set(auth(henryToken))
+      .send({ type: 'love' });
+    expect(react.status).toBe(200);
+    expect(react.body.reactions).toEqual({ love: 1 });
+  });
+
+  it('group posts are real posts: pin sorts first, admin can remove', async () => {
+    // Two posts in the public group; pin the older one — it must sort first.
+    const first = await request(app)
+      .post(`/api/groups/${publicGroup.id}/posts`)
+      .set(auth(ginaToken))
+      .send({ caption: 'first post' });
+    expect(first.status).toBe(201);
+    const second = await request(app)
+      .post(`/api/groups/${publicGroup.id}/posts`)
+      .set(auth(henryToken))
+      .send({ caption: 'second post' });
+    expect(second.status).toBe(201);
+    const pin = await request(app)
+      .post(`/api/groups/${publicGroup.id}/posts/${first.body.id}/pin`)
+      .set(auth(ginaToken))
+      .send({ pinned: true });
+    expect(pin.status).toBe(200);
+    expect(pin.body.is_pinned).toBe(true);
+    const list = await request(app)
+      .get(`/api/groups/${publicGroup.id}/posts`)
+      .set(auth(henryToken));
+    expect(list.status).toBe(200);
+    expect(list.body.items[0].id).toBe(first.body.id);
+    // A non-admin cannot pin; the admin can remove someone else's post.
+    const pinNo = await request(app)
+      .post(`/api/groups/${publicGroup.id}/posts/${second.body.id}/pin`)
+      .set(auth(henryToken))
+      .send({ pinned: true });
+    expect(pinNo.status).toBe(403);
+    const del = await request(app)
+      .delete(`/api/groups/${publicGroup.id}/posts/${second.body.id}`)
+      .set(auth(ginaToken));
+    expect(del.status).toBe(200);
+    // Group posts never leak into the main feed.
+    const feed = await request(app).get('/api/posts/feed').set(auth(henryToken));
+    expect(feed.status).toBe(200);
+    expect(feed.body.items.some((p) => p.group_id === publicGroup.id)).toBe(false);
+  });
+
+  it('hidden group 404s for non-members on read and join', async () => {
+    const create = await request(app)
+      .post('/api/groups')
+      .set(auth(ginaToken))
+      .send({ name: 'Hidden Group', privacy: 'hidden' });
+    expect(create.status).toBe(201);
+    hiddenGroup = create.body;
+    expect(
+      (await request(app).get(`/api/groups/${hiddenGroup.id}`).set(auth(henryToken)))
+        .status
+    ).toBe(404);
+    expect(
+      (await request(app).post(`/api/groups/${hiddenGroup.id}/join`).set(auth(henryToken)))
+        .status
+    ).toBe(404);
+  });
+
+  it('roles can be changed by a group admin, and a banned member cannot rejoin', async () => {
+    const role = await request(app)
+      .post(`/api/groups/${publicGroup.id}/members/${henry.id}/role`)
+      .set(auth(ginaToken))
+      .send({ role: 'moderator' });
+    expect(role.status).toBe(200);
+    expect(role.body.role).toBe('moderator');
+    // A moderator (not admin) cannot change roles.
+    const denied = await request(app)
+      .post(`/api/groups/${publicGroup.id}/members/${gina.id}/role`)
+      .set(auth(henryToken))
+      .send({ role: 'member' });
+    expect(denied.status).toBe(403);
+    const ban = await request(app)
+      .post(`/api/groups/${publicGroup.id}/members/${henry.id}/ban`)
+      .set(auth(ginaToken));
+    expect(ban.status).toBe(200);
+    const rejoin = await request(app)
+      .post(`/api/groups/${publicGroup.id}/join`)
+      .set(auth(henryToken));
+    expect(rejoin.status).toBe(403);
+  });
+});
+
+// ================================================================ messages
+describe('messages — direct dedup, send/edit/delete/react, read, non-member 404', () => {
+  let ivan;
+  let ivanToken;
+  let judy;
+  let judyToken;
+  let convId;
+  let msgId;
+
+  beforeAll(async () => {
+    ivan = await register('ivan', 'ivan@test.local', 'Ivan1234!');
+    ivanToken = ivan.token;
+    judy = await register('judy', 'judy@test.local', 'Judy1234!');
+    judyToken = judy.token;
+  });
+
+  it('direct conversation dedups: creating it twice returns the same id', async () => {
+    const first = await request(app)
+      .post('/api/conversations')
+      .set(auth(ivanToken))
+      .send({ userId: judy.id });
+    expect(first.status).toBe(201);
+    convId = first.body.id;
+    const second = await request(app)
+      .post('/api/conversations')
+      .set(auth(ivanToken))
+      .send({ userId: judy.id });
+    expect(second.status).toBe(200);
+    expect(second.body.id).toBe(convId);
+    // The other side sees the same conversation.
+    const third = await request(app)
+      .post('/api/conversations')
+      .set(auth(judyToken))
+      .send({ userId: ivan.id });
+    expect(third.body.id).toBe(convId);
+  });
+
+  it('send, edit, react, read and delete a message', async () => {
+    const send = await request(app)
+      .post(`/api/conversations/${convId}/messages`)
+      .set(auth(ivanToken))
+      .send({ body: 'hello judy' });
+    expect(send.status).toBe(201);
+    msgId = send.body.id;
+    expect(send.body.body).toBe('hello judy');
+    // Judy sees it as unread.
+    const conv = await request(app)
+      .get(`/api/conversations/${convId}`)
+      .set(auth(judyToken));
+    expect(conv.body.unreadCount).toBe(1);
+    const react = await request(app)
+      .post(`/api/messages/${msgId}/react`)
+      .set(auth(judyToken))
+      .send({ type: 'love' });
+    expect(react.status).toBe(200);
+    const edit = await request(app)
+      .patch(`/api/messages/${msgId}`)
+      .set(auth(ivanToken))
+      .send({ body: 'hello judy (edited)' });
+    expect(edit.status).toBe(200);
+    expect(edit.body.body).toBe('hello judy (edited)');
+    expect(edit.body.edited_at).toBeTruthy();
+    // Only the sender can edit.
+    const editDenied = await request(app)
+      .patch(`/api/messages/${msgId}`)
+      .set(auth(judyToken))
+      .send({ body: 'nope' });
+    expect(editDenied.status).toBe(403);
+    // Mark read clears the unread count.
+    const read = await request(app)
+      .post(`/api/conversations/${convId}/read`)
+      .set(auth(judyToken));
+    expect(read.status).toBe(200);
+    const conv2 = await request(app)
+      .get(`/api/conversations/${convId}`)
+      .set(auth(judyToken));
+    expect(conv2.body.unreadCount).toBe(0);
+    // Delete (soft): body is nulled for the reader.
+    const del = await request(app).delete(`/api/messages/${msgId}`).set(auth(ivanToken));
+    expect(del.status).toBe(200);
+    const list = await request(app)
+      .get(`/api/conversations/${convId}/messages`)
+      .set(auth(judyToken));
+    const deleted = list.body.items.find((m) => m.id === msgId);
+    expect(deleted.deleted).toBe(true);
+    expect(deleted.body).toBeNull();
+  });
+
+  it('a non-member cannot read a conversation (404, existence not leaked)', async () => {
+    const outsider = await register('outsider', 'outsider@test.local', 'Out12345!');
+    expect(
+      (await request(app).get(`/api/conversations/${convId}`).set(auth(outsider.token)))
+        .status
+    ).toBe(404);
+    expect(
+      (
+        await request(app)
+          .get(`/api/conversations/${convId}/messages`)
+          .set(auth(outsider.token))
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await request(app)
+          .post(`/api/conversations/${convId}/messages`)
+          .set(auth(outsider.token))
+          .send({ body: 'intruder' })
+      ).status
+    ).toBe(404);
+  });
+});
+
+// ================================================================ notifications
+describe('notifications — unread count drops after read-all', () => {
+  it('like creates a notification; read-all clears the unread count', async () => {
+    const poster = await register('notifposter', 'np@test.local', 'Np123456!');
+    const liker = await register('notifliker', 'nl@test.local', 'Nl123456!');
+    const p = await createTextPost(poster.token, 'notify me #notif');
+    const before = await request(app)
+      .get('/api/notifications/unread-count')
+      .set(auth(poster.token));
+    expect(before.body.unreadCount).toBe(0);
+    await request(app).post(`/api/posts/${p.id}/like`).set(auth(liker.token));
+    const after = await request(app)
+      .get('/api/notifications/unread-count')
+      .set(auth(poster.token));
+    expect(after.body.unreadCount).toBe(1);
+    const list = await request(app).get('/api/notifications').set(auth(poster.token));
+    expect(list.body.items[0].type).toBe('like');
+    const readAll = await request(app)
+      .post('/api/notifications/read-all')
+      .set(auth(poster.token));
+    expect(readAll.body.updated).toBe(1);
+    const cleared = await request(app)
+      .get('/api/notifications/unread-count')
+      .set(auth(poster.token));
+    expect(cleared.body.unreadCount).toBe(0);
+  });
+
+  it('notification preferences are served at the contract path too', async () => {
+    const prefs = await request(app)
+      .get('/api/notifications/preferences')
+      .set(auth(aliceToken));
+    expect(prefs.status).toBe(200);
+    expect(typeof prefs.body.notify_like).toBe('number');
+    expect(prefs.body.notify_like).toBe(1);
+    const settings = await request(app).get('/api/users/me/settings').set(auth(aliceToken));
+    expect(settings.body.notify_like).toBe(prefs.body.notify_like);
+  });
+});
+
+// ================================================================ search
+describe('search — users, posts, hashtags', () => {
+  it('finds users, posts and hashtags', async () => {
+    const users = await request(app)
+      .get('/api/search?type=users&q=alice')
+      .set(auth(bobToken));
+    expect(users.status).toBe(200);
+    expect(users.body.items.some((u) => u.username === 'alice')).toBe(true);
+    const posts = await request(app)
+      .get('/api/search?type=posts&q=Hello')
+      .set(auth(bobToken));
+    expect(posts.status).toBe(200);
+    expect(posts.body.items.some((p) => p.id === postId)).toBe(true);
+    const tags = await request(app)
+      .get('/api/search?type=hashtags&q=firstpost')
+      .set(auth(bobToken));
+    expect(tags.status).toBe(200);
+    expect(tags.body.items.some((t) => t.hashtag === 'firstpost')).toBe(true);
+    const userSearch = await request(app)
+      .get('/api/users/search?q=alice')
+      .set(auth(bobToken));
+    expect(userSearch.status).toBe(200);
+    expect(userSearch.body.items.some((u) => u.username === 'alice')).toBe(true);
+    const tagPage = await request(app)
+      .get('/api/hashtags/firstpost')
+      .set(auth(bobToken));
+    expect(tagPage.status).toBe(200);
+    expect(tagPage.body.items.some((p) => p.id === postId)).toBe(true);
+    const trending = await request(app).get('/api/search/trending').set(auth(bobToken));
+    expect(trending.status).toBe(200);
+    expect(trending.body.items.some((t) => t.hashtag === 'firstpost')).toBe(true);
+  });
+
+  it('requires q and rejects an unknown type', async () => {
+    expect((await request(app).get('/api/search').set(auth(bobToken))).status).toBe(400);
+    expect(
+      (await request(app).get('/api/search?type=nope&q=x').set(auth(bobToken))).status
+    ).toBe(400);
+  });
+});
+
+// ================================================================ uploads
+describe('uploads — fake image rejected, oversize rejected, real image accepted', () => {
+  it('rejects an image whose bytes do not match its type', async () => {
+    const res = await request(app)
+      .post('/api/users/me/avatar')
+      .set(auth(aliceToken))
+      .attach('avatar', Buffer.from('this is plain text, not a png'), {
+        filename: 'fake.png',
+        contentType: 'image/png',
+      });
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('INVALID_IMAGE');
+  });
+
+  it('rejects an image over the 10 MB limit', async () => {
+    const big = Buffer.alloc(11 * 1024 * 1024, 0);
+    // Keep a valid PNG header so the size check (not the magic check) fires.
+    REAL_PNG.copy(big, 0);
+    const res = await request(app)
+      .post('/api/users/me/avatar')
+      .set(auth(aliceToken))
+      .attach('avatar', big, { filename: 'big.png', contentType: 'image/png' });
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('FILE_TOO_LARGE');
+  });
+
+  it('accepts a real PNG avatar and serves it', async () => {
+    const res = await request(app)
+      .post('/api/users/me/avatar')
+      .set(auth(aliceToken))
+      .attach('avatar', REAL_PNG, { filename: 'avatar.png', contentType: 'image/png' });
+    expect(res.status).toBe(200);
+    expect(res.body.avatar_url).toMatch(/^\/uploads\/images\//);
+    const served = await request(app).get(res.body.avatar_url);
+    expect(served.status).toBe(200);
+  });
+
+  it('rejects an unsupported file type on post creation', async () => {
+    const res = await request(app)
+      .post('/api/posts')
+      .set(auth(aliceToken))
+      .field('caption', 'bad file')
+      .attach('media', Buffer.from('MZ...'), {
+        filename: 'evil.exe',
+        contentType: 'application/x-msdownload',
+      });
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('UNSUPPORTED_FILE_TYPE');
+  });
+});
+
+// ================================================================ socket.io smoke test
+describe('socket.io — typing + message:new delivery', () => {
+  let server;
+  let port;
+  let convId;
+  let socketA;
+  let socketB;
+
+  const waitFor = (socket, event, timeoutMs = 8000) =>
+    new Promise((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error(`timed out waiting for ${event}`)),
+        timeoutMs
+      );
+      socket.once(event, (payload) => {
+        clearTimeout(timer);
+        resolve(payload);
+      });
+    });
+
+  beforeAll(async () => {
+    const { initSocket } = await import('../server/src/socket.js');
+    server = http.createServer(app);
+    initSocket(server);
+    await new Promise((r) => server.listen(0, r));
+    port = server.address().port;
+    const conv = await request(app)
+      .post('/api/conversations')
+      .set(auth(aliceToken))
+      .send({ userId: bobId });
+    expect([200, 201]).toContain(conv.status);
+    convId = conv.body.id;
+  }, 30000);
+
+  afterAll(async () => {
+    if (socketA) socketA.disconnect();
+    if (socketB) socketB.disconnect();
+    if (server) await new Promise((r) => server.close(r));
+  });
+
+  it('two clients connect, typing reaches the other side, message:new is delivered', async () => {
+    const url = `http://127.0.0.1:${port}`;
+    socketA = ioClient(url, { auth: { token: aliceToken }, transports: ['websocket'] });
+    socketB = ioClient(url, { auth: { token: bobToken }, transports: ['websocket'] });
+    await Promise.all([waitFor(socketA, 'connect'), waitFor(socketB, 'connect')]);
+    socketA.emit('conversation:join', { conversationId: convId });
+    socketB.emit('conversation:join', { conversationId: convId });
+    await new Promise((r) => setTimeout(r, 200));
+
+    const typingPromise = waitFor(socketB, 'typing');
+    socketA.emit('typing:start', { conversationId: convId });
+    const typing = await typingPromise;
+    expect(typing.userId).toBe(aliceId);
+    expect(typing.typing).toBe(true);
+
+    const msgPromise = waitFor(socketB, 'message:new');
+    const ack = await new Promise((resolve) => {
+      socketA.emit(
+        'message:send',
+        { conversationId: convId, body: 'socket hello' },
+        (res) => resolve(res)
+      );
+    });
+    expect(ack.error).toBeUndefined();
+    expect(ack.message.body).toBe('socket hello');
+    const delivered = await msgPromise;
+    expect(delivered.body).toBe('socket hello');
+    expect(delivered.conversation_id).toBe(convId);
+
+    // The message also persisted over HTTP.
+    const list = await request(app)
+      .get(`/api/conversations/${convId}/messages`)
+      .set(auth(bobToken));
+    expect(list.body.items.some((m) => m.body === 'socket hello')).toBe(true);
+  }, 30000);
+
+  it('a non-member socket cannot send to the conversation', async () => {
+    const carolLogin = await login('carol@test.local', 'Carol123!');
+    const carolToken = carolLogin.body.accessToken;
+    const url = `http://127.0.0.1:${port}`;
+    const socketC = ioClient(url, { auth: { token: carolToken }, transports: ['websocket'] });
+    try {
+      await waitFor(socketC, 'connect');
+      const ack = await new Promise((resolve) => {
+        socketC.emit(
+          'message:send',
+          { conversationId: convId, body: 'intruder' },
+          (res) => resolve(res)
+        );
+      });
+      expect(ack.error).toBeTruthy();
+    } finally {
+      socketC.disconnect();
+    }
+  }, 30000);
+});
+
+// ================================================================ calls / push / media status
+// (Implemented by the parallel essentials worker: WebRTC signaling over
+// Socket.IO + call history REST, ffmpeg transcode, Web Push via VAPID.)
+describe('calls — socket invite/accept/end + history; push unconfigured; media status', () => {
+  let server;
+  let port;
+  let convId;
+  let socketA;
+  let socketB;
+
+  const waitFor = (socket, event, timeoutMs = 8000) =>
+    new Promise((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error(`timed out waiting for ${event}`)),
+        timeoutMs
+      );
+      socket.once(event, (payload) => {
+        clearTimeout(timer);
+        resolve(payload);
+      });
+    });
+
+  beforeAll(async () => {
+    const { initSocket } = await import('../server/src/socket.js');
+    server = http.createServer(app);
+    initSocket(server);
+    await new Promise((r) => server.listen(0, r));
+    port = server.address().port;
+    const conv = await request(app)
+      .post('/api/conversations')
+      .set(auth(aliceToken))
+      .send({ userId: bobId });
+    expect([200, 201]).toContain(conv.status);
+    convId = conv.body.id;
+  }, 30000);
+
+  afterAll(async () => {
+    if (socketA) socketA.disconnect();
+    if (socketB) socketB.disconnect();
+    if (server) await new Promise((r) => server.close(r));
+  });
+
+  it('call:invite rings the other side, accept joins, end closes, history records it', async () => {
+    const url = `http://127.0.0.1:${port}`;
+    socketA = ioClient(url, { auth: { token: aliceToken }, transports: ['websocket'] });
+    socketB = ioClient(url, { auth: { token: bobToken }, transports: ['websocket'] });
+    await Promise.all([waitFor(socketA, 'connect'), waitFor(socketB, 'connect')]);
+
+    const incomingPromise = waitFor(socketB, 'call:incoming');
+    const inviteAck = await new Promise((resolve) => {
+      socketA.emit('call:invite', { conversationId: convId, kind: 'video' }, (res) =>
+        resolve(res)
+      );
+    });
+    expect(inviteAck.error).toBeUndefined();
+    expect(inviteAck.callId).toBeTruthy();
+    const callId = inviteAck.callId;
+    const incoming = await incomingPromise;
+    expect(incoming.callId).toBe(callId);
+    expect(incoming.kind).toBe('video');
+    expect(incoming.initiatorId).toBe(aliceId);
+
+    const acceptAck = await new Promise((resolve) => {
+      socketB.emit('call:accept', { callId }, (res) => resolve(res));
+    });
+    expect(acceptAck.error).toBeUndefined();
+    expect(acceptAck.status).toBe('active');
+    expect(acceptAck.peers).toContain(aliceId);
+
+    const endedPromise = waitFor(socketB, 'call:ended');
+    const endAck = await new Promise((resolve) => {
+      socketA.emit('call:end', { callId }, (res) => resolve(res));
+    });
+    expect(endAck.ended).toBe(true);
+    const ended = await endedPromise;
+    expect(ended.callId).toBe(callId);
+
+    // History: participant sees it, conversation history lists it,
+    // non-participant gets 403.
+    const history = await request(app).get('/api/calls/history').set(auth(aliceToken));
+    expect(history.status).toBe(200);
+    const row = history.body.items.find((c) => c.id === callId);
+    expect(row).toBeTruthy();
+    expect(row.status).toBe('ended');
+    expect(row.kind).toBe('video');
+    const convCalls = await request(app)
+      .get(`/api/conversations/${convId}/calls`)
+      .set(auth(bobToken));
+    expect(convCalls.body.items.some((c) => c.id === callId)).toBe(true);
+    const carolLogin = await login('carol@test.local', 'Carol123!');
+    const forbidden = await request(app)
+      .get(`/api/calls/${callId}`)
+      .set(auth(carolLogin.body.accessToken));
+    expect(forbidden.status).toBe(403);
+  }, 30000);
+
+  it('push is honestly unconfigured without VAPID keys (503, not a fake success)', async () => {
+    const key = await request(app).get('/api/push/vapid-public-key');
+    expect(key.status).toBe(503);
+    expect(key.body.error.code).toBe('PUSH_NOT_CONFIGURED');
+    const sub = await request(app)
+      .post('/api/push/subscribe')
+      .set(auth(aliceToken))
+      .send({
+        subscription: {
+          endpoint: 'https://example.com/push/abc',
+          keys: { p256dh: 'x', auth: 'y' },
+        },
+      });
+    expect(sub.status).toBe(503);
+  });
+
+  it('uploaded video reports a transcode status via /api/media/:id/status', async () => {
+    const post = await request(app).get('/api/videos/foryou').set(auth(bobToken));
+    const video = post.body.items[0];
+    expect(video).toBeTruthy();
+    const full = await request(app).get(`/api/posts/${video.id}`).set(auth(bobToken));
+    const mediaId = full.body.media[0].id;
+    const status = await request(app)
+      .get(`/api/media/${mediaId}/status`)
+      .set(auth(bobToken));
+    expect(status.status).toBe(200);
+    expect(['ready', 'processing', 'failed']).toContain(status.body.status);
+    expect(status.body.url).toBeTruthy();
+    // A stranger cannot probe media they cannot see.
+    const carolLogin = await login('carol@test.local', 'Carol123!');
+    const hidden = await request(app)
+      .get('/api/media/999999/status')
+      .set(auth(carolLogin.body.accessToken));
+    expect(hidden.status).toBe(404);
+  });
+});

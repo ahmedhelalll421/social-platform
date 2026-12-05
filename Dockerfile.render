@@ -1,0 +1,61 @@
+# Single-service image for Render's free tier (see docs/RENDER_DEPLOY.md).
+#
+# One container serves everything: the Express API, Socket.IO, /uploads
+# (local fallback) and the built React SPA (server/src/middleware/
+# serveClient.js). Render injects PORT; the server binds it directly.
+# Database and media storage are external (Neon Postgres + Cloudinary)
+# because Render free has an ephemeral filesystem and its free Postgres
+# is deleted after 30 days.
+#
+# Build context is the REPO ROOT:
+#   docker build -f Dockerfile.render .
+
+# ---- Stage 1: build the React client -------------------------------------
+FROM node:24-alpine AS client-build
+WORKDIR /app/client
+COPY client/package.json client/package-lock.json ./
+RUN npm ci
+COPY client/ ./
+RUN npm run build
+
+# ---- Stage 2: server dependencies ----------------------------------------
+# Full `npm ci` (not --omit=dev): the Prisma CLI is a devDependency and
+# the server runs `prisma migrate deploy` at boot (src/db/migrate.js),
+# so the CLI + engines must ship in the image. postinstall runs
+# `prisma generate`, which needs scripts/ + prisma/ present first.
+FROM node:24-bookworm-slim AS server-deps
+WORKDIR /app/server
+COPY server/package.json server/package-lock.json ./
+COPY server/scripts/ ./scripts/
+COPY server/prisma/ ./prisma/
+RUN npm ci && rm -rf /root/.npm
+
+# ---- Stage 3: runtime -----------------------------------------------------
+FROM node:24-bookworm-slim
+ENV NODE_ENV=production
+# Cap the V8 heap so Node + Prisma engine + an ffmpeg transcode can
+# coexist inside Render free's 512 MB. Transcoding itself is also
+# concurrency/size limited (see services/transcode.js).
+ENV NODE_OPTIONS=--max-old-space-size=320
+
+# ffmpeg for video transcoding/posters. Nothing else.
+RUN apt-get update -qq \
+  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ffmpeg \
+  && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app/server
+COPY --from=server-deps /app/server/node_modules ./node_modules
+COPY server/package.json ./
+COPY server/scripts/ ./scripts/
+COPY server/prisma/ ./prisma/
+COPY server/src/ ./src/
+COPY --from=client-build /app/client/dist /app/client/dist
+
+# Local-upload fallback dir (ephemeral on Render — real media goes to
+# Cloudinary when configured; see services/storage.js).
+RUN mkdir -p /app/uploads && chown -R node:node /app
+USER node
+
+# Render sets PORT (default 10000); EXPOSE is documentation only.
+EXPOSE 10000
+CMD ["node", "src/index.js"]

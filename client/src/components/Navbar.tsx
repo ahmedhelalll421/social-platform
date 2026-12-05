@@ -1,0 +1,207 @@
+import { useEffect, useState } from 'react'
+import { Link, NavLink, useNavigate } from 'react-router-dom'
+import { api } from '../lib/api'
+import { useAuth } from '../context/AuthContext'
+import { useTheme } from '../context/ThemeContext'
+import { onSocket } from '../lib/socket'
+import { useToast } from '../context/ToastContext'
+import { Avatar } from './ui'
+import {
+  IconBell, IconBookmark, IconChat, IconCompass, IconFilm, IconHome, IconLogout, IconMoon,
+  IconPlus, IconSearch, IconSettings, IconSun, IconUsers, Logo,
+} from './icons'
+
+const NAV = [
+  { to: '/', label: 'Home', Icon: IconHome },
+  { to: '/explore', label: 'Explore', Icon: IconCompass },
+  { to: '/notifications', label: 'Notifications', Icon: IconBell },
+  { to: '/messages', label: 'Messages', Icon: IconChat },
+  { to: '/bookmarks', label: 'Bookmarks', Icon: IconBookmark },
+  { to: '/reels', label: 'Reels', Icon: IconFilm },
+  { to: '/groups', label: 'Groups', Icon: IconUsers },
+]
+
+const MOBILE_TABS = [
+  { to: '/', label: 'Home', Icon: IconHome },
+  { to: '/reels', label: 'Reels', Icon: IconFilm },
+  { to: '/messages', label: 'Messages', Icon: IconChat },
+  { to: '/notifications', label: 'Notifications', Icon: IconBell },
+]
+
+export default function Navbar() {
+  const { user, logout } = useAuth()
+  const { dark, toggle } = useTheme()
+  const [unread, setUnread] = useState(0)
+  const [query, setQuery] = useState('')
+  const navigate = useNavigate()
+  const { toast } = useToast()
+
+  useEffect(() => {
+    if (!user) return
+    const load = () => api.unreadCount().then((d) => {
+      const n = typeof d === 'number' ? d : (d.unreadCount ?? d.count ?? d.unread ?? 0)
+      setUnread(n)
+    }).catch(() => {})
+    load()
+    const off1 = onSocket('notification:count', (p) => {
+      if (typeof p.unreadCount === 'number') setUnread(p.unreadCount)
+    })
+    const off2 = onSocket('notification:new', (n) => {
+      const name = n.actor?.display_name || n.actor?.username
+      toast(name && n.body ? `${name} ${n.body}` : (n.body || 'New notification'), 'info')
+      load()
+    })
+    const t = window.setInterval(load, 60000)
+    return () => { off1(); off2(); window.clearInterval(t) }
+  }, [user, toast])
+
+  const search = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (query.trim()) navigate(`/search?q=${encodeURIComponent(query.trim())}`)
+  }
+
+  const badge = unread > 0 && (
+    <span className="badge-count ml-auto animate-pop-in">
+      {unread > 99 ? '99+' : unread}
+    </span>
+  )
+
+  const navItem = ({ isActive }: { isActive: boolean }) =>
+    `group relative flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-[15px] font-medium transition-all duration-150 active:scale-[0.98] ${
+      isActive
+        ? 'bg-gradient-to-r from-brand-50 to-brand-50/40 font-bold text-brand-700 shadow-[inset_0_0_0_1px_rgb(79_70_229/0.08)] dark:from-brand-500/15 dark:to-brand-500/5 dark:text-brand-300 dark:shadow-[inset_0_0_0_1px_rgb(99_102_241/0.25)]'
+        : 'text-ink-2 hover:bg-zinc-900/[0.04] hover:text-ink dark:text-zinc-300 dark:hover:bg-white/5 dark:hover:text-zinc-100'
+    }`
+
+  return (
+    <>
+      {/* ---------- Desktop sidebar ---------- */}
+      <aside className="fixed inset-y-0 left-0 z-40 hidden w-[272px] flex-col border-r border-line/80 bg-surface/90 px-3 py-5 backdrop-blur-xl lg:flex dark:border-zinc-800/80 dark:bg-zinc-950/90">
+        <Link to="/" className="group flex items-center gap-2.5 px-2 pb-5">
+          <span className="transition-transform duration-200 group-hover:scale-105 group-hover:-rotate-3"><Logo size={40} /></span>
+          <span className="leading-none">
+            <span className="block text-[22px] font-extrabold tracking-tight">Social</span>
+            <span className="mt-0.5 block text-[11px] font-medium tracking-wide text-ink-3 dark:text-zinc-500">Connect · Share · Belong</span>
+          </span>
+        </Link>
+
+        <form onSubmit={search}>
+          <div className="group relative">
+            <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-3 transition-colors group-focus-within:text-brand-500">
+              <IconSearch size={17} />
+            </span>
+            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search people, posts, groups…"
+              className="w-full rounded-full border border-transparent bg-surface-2/80 py-2.5 pl-10 pr-4 text-sm outline-none transition-all placeholder:text-zinc-400 hover:bg-surface-2 focus:border-brand-500 focus:bg-surface focus:ring-4 focus:ring-brand-500/15 dark:bg-zinc-800/80 dark:hover:bg-zinc-800 dark:focus:bg-zinc-900" />
+          </div>
+        </form>
+
+        <nav className="mt-4 flex flex-col gap-0.5">
+          {NAV.map(({ to, label, Icon }) => {
+            const href = to === '/bookmarks' && user ? `/profile/${user.username}?tab=saved` : to
+            return (
+              <NavLink key={to} to={href} className={navItem}>
+                <Icon size={24} />
+                <span className="text-xl">{label}</span>
+                {to === '/notifications' && badge}
+              </NavLink>
+            )
+          })}
+          <NavLink to={user ? `/profile/${user.username}` : '/login'} className={navItem}>
+            <Avatar user={user} size={24} />
+            <span className="text-xl">Profile</span>
+          </NavLink>
+        </nav>
+
+        <Link to="/create" className="mt-5 flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-b from-brand-500 to-brand-600 py-3.5 text-[17px] font-bold text-white shadow-brand shadow-inset-top transition-all duration-150 hover:from-brand-600 hover:to-brand-700 hover:shadow-lift active:scale-[0.98]">
+          <IconPlus size={20} /> Post
+        </Link>
+
+        <div className="mt-auto flex flex-col gap-0.5 border-t border-line/80 pt-3 dark:border-zinc-800/80">
+          <Link to="/settings" className="flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-[15px] font-medium text-ink-2 transition-all duration-150 hover:bg-zinc-900/[0.04] hover:text-ink active:scale-[0.98] dark:text-zinc-300 dark:hover:bg-white/5 dark:hover:text-zinc-100">
+            <IconSettings size={22} /> Settings
+          </Link>
+          <button onClick={toggle} className="flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-[15px] font-medium text-ink-2 transition-all duration-150 hover:bg-zinc-900/[0.04] hover:text-ink active:scale-[0.98] dark:text-zinc-300 dark:hover:bg-white/5 dark:hover:text-zinc-100">
+            {dark ? <IconSun size={22} /> : <IconMoon size={22} />} {dark ? 'Light mode' : 'Dark mode'}
+          </button>
+          <button onClick={async () => { await logout(); navigate('/login') }} className="flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-[15px] font-medium text-rose-600 transition-all duration-150 hover:bg-rose-500/10 active:scale-[0.98] dark:text-rose-400 dark:hover:bg-rose-500/10">
+            <IconLogout size={22} /> Log out
+          </button>
+          <div className="mt-2 flex items-center gap-3 rounded-2xl bg-surface-2/80 p-2.5 ring-1 ring-inset ring-zinc-900/[0.03] transition-colors hover:bg-surface-2 dark:bg-zinc-800/70 dark:ring-white/5 dark:hover:bg-zinc-800">
+            <Link to={user ? `/profile/${user.username}` : '/login'} className="flex min-w-0 flex-1 items-center gap-2.5">
+              <Avatar user={user} size={38} />
+              <span className="min-w-0">
+                <span className="block truncate text-sm font-semibold">{user?.display_name || user?.username}</span>
+                <span className="block truncate text-xs faint">@{user?.username}</span>
+              </span>
+            </Link>
+            <button onClick={async () => { await logout(); navigate('/login') }} aria-label="Log out" className="icon-btn !p-2 hover:!bg-rose-500/10 hover:!text-rose-600 dark:hover:!text-rose-400" title="Log out">
+              <IconLogout size={19} />
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* ---------- Mobile top bar ---------- */}
+      <header className="glass sticky top-0 z-40 border-b border-line/70 lg:hidden dark:border-zinc-800/70">
+        <div className="flex items-center gap-2 px-3 py-2.5">
+          <Link to="/" className="flex items-center gap-2">
+            <Logo size={34} />
+            <span className="text-lg font-extrabold tracking-tight">Social</span>
+          </Link>
+          <div className="ml-auto flex items-center gap-0.5">
+            <Link to="/search" aria-label="Search" className="icon-btn"><IconSearch size={21} /></Link>
+            <Link to="/groups" aria-label="Groups" className="icon-btn"><IconUsers size={21} /></Link>
+            <button onClick={toggle} aria-label="Toggle dark mode" className="icon-btn">
+              {dark ? <IconSun size={21} /> : <IconMoon size={21} />}
+            </button>
+            <Link to={user ? `/profile/${user.username}` : '/login'} aria-label="My profile" className="ml-1 transition-transform active:scale-95">
+              <Avatar user={user} size={32} />
+            </Link>
+          </div>
+        </div>
+      </header>
+
+      {/* ---------- Mobile bottom tab bar: 5 equal slots, + docked in the middle ---------- */}
+      <nav className="glass fixed inset-x-0 bottom-0 z-40 flex h-16 items-stretch border-t border-line/70 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_-12px_rgb(16_24_40/0.12)] lg:hidden dark:border-zinc-800/70">
+        {MOBILE_TABS.slice(0, 2).map(({ to, label, Icon }) => (
+          <NavLink key={to} to={to} aria-label={label}
+            className={({ isActive }) => `flex flex-1 flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-medium transition-all duration-150 active:scale-95 ${isActive ? 'font-bold text-brand-600 dark:text-brand-400' : 'text-ink-3 dark:text-zinc-500'}`}>
+            {({ isActive }) => (
+              <>
+                <span className={`flex items-center justify-center rounded-full px-3.5 py-1 transition-colors duration-150 ${isActive ? 'bg-brand-500/10 ring-1 ring-inset ring-brand-500/15' : ''}`}>
+                  <Icon size={23} />
+                </span>
+                {label}
+              </>
+            )}
+          </NavLink>
+        ))}
+        <Link to="/create" aria-label="Create post"
+          className="group flex flex-1 flex-col items-center justify-center gap-0.5">
+          <span className="flex h-[52px] w-[52px] -translate-y-2.5 items-center justify-center rounded-full bg-gradient-to-b from-brand-500 to-brand-600 text-white shadow-brand shadow-inset-top ring-4 ring-canvas transition-all duration-150 group-hover:scale-105 group-active:scale-95 dark:ring-zinc-950">
+            <IconPlus size={26} />
+          </span>
+          <span className="-mt-2 text-[11px] font-medium text-ink-3 dark:text-zinc-500">Create</span>
+        </Link>
+        {MOBILE_TABS.slice(2).map(({ to, label, Icon }) => (
+          <NavLink key={to} to={to} aria-label={label}
+            className={({ isActive }) => `relative flex flex-1 flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-medium transition-all duration-150 active:scale-95 ${isActive ? 'font-bold text-brand-600 dark:text-brand-400' : 'text-ink-3 dark:text-zinc-500'}`}>
+            {({ isActive }) => (
+              <>
+                <span className={`relative flex items-center justify-center rounded-full px-3.5 py-1 transition-colors duration-150 ${isActive ? 'bg-brand-500/10 ring-1 ring-inset ring-brand-500/15' : ''}`}>
+                  <Icon size={23} />
+                  {to === '/notifications' && unread > 0 && (
+                    <span className="badge-count absolute -right-1.5 -top-1.5 !h-4 !min-w-4 px-1 !text-[10px] animate-pop-in">
+                      {unread > 99 ? '99+' : unread}
+                    </span>
+                  )}
+                </span>
+                {label}
+              </>
+            )}
+          </NavLink>
+        ))}
+      </nav>
+    </>
+  )
+}

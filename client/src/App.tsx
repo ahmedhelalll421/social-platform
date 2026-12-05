@@ -1,0 +1,108 @@
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import { lazy, Suspense, type ReactNode } from 'react'
+import { AuthProvider, useAuth } from './context/AuthContext'
+import { CallProvider } from './context/CallContext'
+import { ToastProvider } from './context/ToastContext'
+import { ThemeProvider } from './context/ThemeContext'
+const CallModal = lazy(() => import('./components/CallModal'))
+import IncomingCallBanner from './components/IncomingCallBanner'
+import Navbar from './components/Navbar'
+import TopProgressBar from './components/TopProgressBar'
+import { Spinner } from './components/ui'
+import Home from './pages/Home'
+import Login from './pages/Login'
+import Register from './pages/Register'
+import ForgotPassword from './pages/ForgotPassword'
+// Route-level code splitting: the tunnel is ~3 KB/s, so the first load must
+// stay small. Home + auth stay in the main bundle; every other page loads
+// on demand instead of inflating the initial JS.
+const Reels = lazy(() => import('./pages/Reels'))
+const Explore = lazy(() => import('./pages/Explore'))
+const Search = lazy(() => import('./pages/Search'))
+const PostDetail = lazy(() => import('./pages/PostDetail'))
+const Profile = lazy(() => import('./pages/Profile'))
+const Groups = lazy(() => import('./pages/Groups'))
+const GroupDetail = lazy(() => import('./pages/GroupDetail'))
+const Messages = lazy(() => import('./pages/Messages'))
+const Notifications = lazy(() => import('./pages/Notifications'))
+const Settings = lazy(() => import('./pages/Settings'))
+const Create = lazy(() => import('./pages/Create'))
+const Admin = lazy(() => import('./pages/Admin'))
+
+function Protected({ children }: { children: ReactNode }) {
+  const { user, loading } = useAuth()
+  const location = useLocation()
+  if (loading) return <div className="pt-10"><Spinner label="Checking your session…" /></div>
+  if (!user) return <Navigate to="/login" state={{ from: location.pathname }} replace />
+  return <>{children}</>
+}
+
+function PublicOnly({ children }: { children: ReactNode }) {
+  const { user, loading } = useAuth()
+  if (loading) return <div className="pt-10"><Spinner /></div>
+  if (user) return <Navigate to="/" replace />
+  return <>{children}</>
+}
+
+function Shell() {
+  const { user, loading } = useAuth()
+  return (
+    <div className="min-h-dvh">
+      {user && <Navbar />}
+      <main className={user ? 'pb-28 lg:pb-0 lg:pl-[272px]' : ''}>
+        <Suspense fallback={<div className="pt-10"><Spinner label="Loading…" /></div>}>
+        <Routes>
+          <Route path="/login" element={<PublicOnly><Login /></PublicOnly>} />
+          <Route path="/register" element={<PublicOnly><Register /></PublicOnly>} />
+          <Route path="/forgot-password" element={<PublicOnly><ForgotPassword /></PublicOnly>} />
+          <Route path="/" element={<Protected><Home /></Protected>} />
+          <Route path="/reels" element={<Protected><Reels /></Protected>} />
+          <Route path="/explore" element={<Protected><Explore /></Protected>} />
+          <Route path="/search" element={<Protected><Search /></Protected>} />
+          <Route path="/post/:id" element={<Protected><PostDetail /></Protected>} />
+          <Route path="/profile/:username" element={<Protected><Profile /></Protected>} />
+          <Route path="/groups" element={<Protected><Groups /></Protected>} />
+          <Route path="/groups/:id" element={<Protected><GroupDetail /></Protected>} />
+          <Route path="/messages" element={<Protected><Messages /></Protected>} />
+          <Route path="/notifications" element={<Protected><Notifications /></Protected>} />
+          <Route path="/settings" element={<Protected><Settings /></Protected>} />
+          <Route path="/create" element={<Protected><Create /></Protected>} />
+          <Route path="/admin" element={<Protected><Admin /></Protected>} />
+          <Route path="*" element={<div className="mx-auto max-w-2xl px-4 py-20 text-center animate-fade-in">
+            <p className="text-gradient text-6xl font-extrabold tracking-tight">404</p>
+            <h1 className="mt-3 text-2xl font-bold tracking-tight">Page not found</h1>
+            <p className="mt-2 text-sm muted">The page you’re looking for doesn’t exist.</p>
+            <a href="/" className="btn-primary mt-6 px-6 !py-2.5">Go home</a>
+          </div>} />
+        </Routes>
+        </Suspense>
+      </main>
+      {!user && !loading && (
+        <footer className="py-8 text-center text-xs muted">
+          Social — connect, share, belong.
+        </footer>
+      )}
+    </div>
+  )
+}
+
+export default function App() {
+  return (
+    <ThemeProvider>
+      <ToastProvider>
+        <AuthProvider>
+          <CallProvider>
+            <TopProgressBar />
+            <BrowserRouter>
+              <Shell />
+            </BrowserRouter>
+            <IncomingCallBanner />
+            <Suspense fallback={null}>
+              <CallModal />
+            </Suspense>
+          </CallProvider>
+        </AuthProvider>
+      </ToastProvider>
+    </ThemeProvider>
+  )
+}

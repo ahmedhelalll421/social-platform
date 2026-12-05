@@ -1,0 +1,72 @@
+import { Link } from 'react-router-dom'
+import type { AppNotification } from '../lib/types'
+import { displayName } from '../lib/api'
+import { Avatar, timeAgo } from './ui'
+import { IconBell, IconChat, IconComment, IconFileText, IconHeartFilled, IconImage, IconUserPlus, IconUsers } from './icons'
+
+const ICONS: Record<string, typeof IconBell> = {
+  follow: IconUserPlus, follow_request: IconUserPlus, follow_accepted: IconUserPlus,
+  like: IconHeartFilled, reaction: IconHeartFilled, comment: IconComment, mention: IconChat,
+  message: IconChat, share: IconFileText,
+  group: IconUsers, group_join: IconUsers, group_approved: IconUsers, group_announcement: IconUsers,
+  story: IconImage, story_reply: IconImage, story_reaction: IconHeartFilled, post: IconFileText,
+}
+
+// New notification bodies are verb phrases ("liked your post") rendered
+// after the actor's bold name. Legacy rows embedded the name in the body
+// ("bob liked your post") — strip that prefix so it isn't shown twice.
+function cleanBody(n: AppNotification): string {
+  const body = (n.body || '').trim()
+  if (!body) return defaultBody(n.type)
+  for (const name of [n.actor?.username, n.actor?.display_name]) {
+    if (name && body.toLowerCase().startsWith(name.toLowerCase())) {
+      const rest = body.slice(name.length).replace(/^[:\s]+/, '')
+      if (rest) return rest
+    }
+  }
+  return body
+}
+
+export default function NotificationItem({ n, onRead }: { n: AppNotification; onRead?: (id: number) => void }) {
+  const TypeIcon = ICONS[n.type] ?? IconBell
+  const target = (n.entity_type === 'post' || n.entity_type === 'comment') && n.entity_id ? `/post/${n.entity_id}`
+    : (n.entity_type === 'group' || n.entity_type === 'group_post') && n.entity_id ? `/groups/${n.entity_id}`
+    : n.entity_type === 'conversation' && n.entity_id ? `/messages?c=${n.entity_id}`
+    : n.actor ? `/profile/${n.actor.username}` : '/notifications'
+  return (
+    <Link to={target} onClick={() => !n.is_read && onRead?.(n.id)}
+      className={`group flex items-start gap-3 rounded-2xl px-3 py-3 transition-colors hover:bg-surface-2 dark:hover:bg-zinc-800/70 ${n.is_read ? '' : 'bg-brand-50/80 hover:bg-brand-50 dark:bg-brand-500/10 dark:hover:bg-brand-500/15'}`}>
+      <div className="relative shrink-0">
+        <Avatar user={n.actor} size={42} />
+        <span className={`absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full text-white shadow-sm ring-2 ring-surface dark:ring-zinc-900 ${['like', 'reaction', 'story_reaction'].includes(n.type) ? 'bg-gradient-to-b from-rose-500 to-rose-600' : 'bg-gradient-to-b from-brand-500 to-brand-600'}`}><TypeIcon size={11} /></span>
+      </div>
+      <div className="min-w-0 flex-1">
+        <p className="text-sm leading-snug">
+          <span className="font-semibold">{displayName(n.actor)}</span>{' '}
+          <span className="text-ink-2 dark:text-zinc-300">{cleanBody(n)}</span>
+        </p>
+        <p className="mt-1 text-xs tabular-nums faint">{timeAgo(n.created_at)}</p>
+      </div>
+      {!n.is_read && <span className="mt-2 h-2.5 w-2.5 shrink-0 rounded-full bg-gradient-to-b from-brand-500 to-brand-600 shadow-brand" />}
+    </Link>
+  )
+}
+
+function defaultBody(type: string): string {
+  switch (type) {
+    case 'follow': return 'started following you.'
+    case 'follow_request': return 'requested to follow you.'
+    case 'follow_accepted': return 'accepted your follow request.'
+    case 'like': return 'liked your post.'
+    case 'reaction': return 'reacted to your post.'
+    case 'comment': return 'commented on your post.'
+    case 'mention': return 'mentioned you.'
+    case 'message': return 'sent you a message.'
+    case 'share': return 'shared your post.'
+    case 'group': case 'group_join': case 'group_approved': case 'group_announcement':
+      return 'activity in your group.'
+    case 'story_reply': return 'replied to your story.'
+    case 'story_reaction': return 'reacted to your story.'
+    default: return 'sent you a notification.'
+  }
+}

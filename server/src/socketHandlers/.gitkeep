@@ -1,0 +1,3 @@
+# Placeholder: socket handler modules live here.
+# Each file exports register(io, socket) or an object of event handlers.
+# They are auto-loaded by src/socket.js at startup.

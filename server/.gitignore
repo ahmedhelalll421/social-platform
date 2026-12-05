@@ -1,0 +1,5 @@
+# Local secrets — never commit this file.
+.env
+.env.local
+data/
+node_modules/

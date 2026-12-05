@@ -1,0 +1,117 @@
+import type { Socket } from 'socket.io-client'
+import { getToken } from './api'
+import type { AppNotification } from './types'
+
+export type SocketEventMap = {
+  'message:new': (msg: unknown) => void
+  'message:updated': (msg: unknown) => void
+  'message:deleted': (payload: { id: number; conversationId: number }) => void
+  typing: (payload: { conversationId: number; userId: number; typing: boolean }) => void
+  presence: (payload: { userId: number; online: boolean }) => void
+  'notification:new': (notif: AppNotification) => void
+  'notification:count': (payload: { userId: number; unreadCount: number | null }) => void
+  'call:incoming': (payload: unknown) => void
+  'call:accepted': (payload: { callId: number; userId: number }) => void
+  'call:rejected': (payload: { callId: number; userId: number }) => void
+  'call:ended': (payload: { callId: number; reason?: string; endedBy?: number }) => void
+  'call:signal': (payload: { callId: number; from: number; data: unknown }) => void
+  'call:participant-joined': (payload: { callId: number; userId: number }) => void
+  'call:participant-left': (payload: { callId: number; userId: number }) => void
+  'call:error': (payload: { code: string; message: string }) => void
+}
+
+// socket.io-client is a large chunk of the main bundle, and the site is
+// reached through a ~1-4 KB/s tunnel — so it is loaded lazily (dynamic
+// import) AFTER first paint instead of blocking it. Handlers/emits
+// registered before the library arrives are queued and attached on load.
+let socket: Socket | null = null
+let loading: Promise<Socket> | null = null
+type PendingHandler = { event: string; handler: (...args: never[]) => void; active: boolean }
+const pendingHandlers: PendingHandler[] = []
+const pendingEmits: Array<[string, unknown]> = []
+
+function attach(s: Socket, p: PendingHandler) {
+  ;(s as unknown as { on: (e: string, h: (...args: never[]) => void) => void }).on(p.event, p.handler)
+}
+function detach(s: Socket, p: PendingHandler) {
+  ;(s as unknown as { off: (e: string, h: (...args: never[]) => void) => void }).off(p.event, p.handler)
+}
+
+export function connectSocket(): Socket | null {
+  if (socket) {
+    if (!socket.connected) {
+      socket.auth = { token: getToken() || undefined }
+      socket.connect()
+    }
+    return socket
+  }
+  if (!loading) {
+    loading = import('socket.io-client').then(({ io }) => {
+      const s = io(import.meta.env.VITE_API_URL || '', {
+        auth: { token: getToken() || undefined },
+        reconnection: true,
+        reconnectionAttempts: 10,
+        reconnectionDelay: 1000,
+        transports: ['websocket', 'polling'],
+      })
+      s.on('connect_error', () => { /* token may be stale; api refresh handles HTTP */ })
+      socket = s
+      for (const p of pendingHandlers) if (p.active) attach(s, p)
+      pendingHandlers.length = 0
+      for (const [event, payload] of pendingEmits) s.emit(event, payload)
+      pendingEmits.length = 0
+      return s
+    })
+  }
+  return null
+}
+
+export function disconnectSocket() {
+  socket?.disconnect()
+  socket = null
+  // If the lazy import is still in flight (logout within the first
+  // second), disconnect as soon as it lands instead of leaking a socket.
+  if (loading) {
+    const p = loading
+    loading = null
+    p.then((s) => { s.disconnect(); if (socket === s) socket = null }).catch(() => {})
+  }
+  pendingHandlers.length = 0
+  pendingEmits.length = 0
+}
+
+export function getSocket(): Socket | null { return socket }
+
+function emit(event: string, payload: unknown) {
+  const s = connectSocket()
+  if (s) s.emit(event, payload)
+  else pendingEmits.push([event, payload])
+}
+
+export function sendMessage(payload: { conversationId: number; body?: string; mediaUrl?: string; replyToId?: number }) {
+  emit('message:send', payload)
+}
+export function markRead(conversationId: number) {
+  emit('message:read', { conversationId })
+}
+export function sendTyping(conversationId: number, start: boolean) {
+  emit(start ? 'typing:start' : 'typing:stop', { conversationId })
+}
+export function announceOnline() {
+  emit('presence:online', undefined)
+}
+
+export function onSocket<K extends keyof SocketEventMap>(event: K, handler: SocketEventMap[K]): () => void {
+  const p: PendingHandler = {
+    event: event as string,
+    handler: handler as unknown as (...args: never[]) => void,
+    active: true,
+  }
+  const s = connectSocket()
+  if (s) attach(s, p)
+  else pendingHandlers.push(p)
+  return () => {
+    p.active = false
+    if (socket) detach(socket, p)
+  }
+}

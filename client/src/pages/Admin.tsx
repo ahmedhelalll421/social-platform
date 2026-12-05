@@ -1,0 +1,179 @@
+import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { api, displayName } from '../lib/api'
+import type { AdminStats, AuditLog, Post, Report, User } from '../lib/types'
+import { useAuth } from '../context/AuthContext'
+import { useToast } from '../context/ToastContext'
+import { Avatar, EmptyState, ErrorState, Spinner, fmtCount, normalizePage, timeAgo } from '../components/ui'
+
+type Tab = 'overview' | 'users' | 'reports' | 'logs'
+
+export default function Admin() {
+  const { user } = useAuth()
+  const [tab, setTab] = useState<Tab>('overview')
+  const [stats, setStats] = useState<AdminStats | null>(null)
+  const [users, setUsers] = useState<User[]>([])
+  const [reports, setReports] = useState<Report[]>([])
+  const [logs, setLogs] = useState<AuditLog[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const { toast } = useToast()
+
+  const isAdmin = user && ['admin', 'super_admin', 'moderator'].includes(user.role ?? '')
+
+  const loadTab = async (t: Tab) => {
+    setLoading(true)
+    try {
+      if (t === 'overview') setStats(await api.adminStats())
+      if (t === 'users') setUsers(normalizePage<User>(await api.adminUsers()).items)
+      if (t === 'reports') setReports(normalizePage<Report>(await api.adminReports()).items)
+      if (t === 'logs') setLogs(normalizePage<AuditLog>(await api.auditLogs()).items)
+      setError('')
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not load admin data') }
+    finally { setLoading(false) }
+  }
+  useEffect(() => { if (isAdmin) loadTab(tab) }, [tab, isAdmin])
+
+  if (!isAdmin) {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-10">
+        <ErrorState message="You don't have permission to view the admin panel." />
+        <p className="mt-4 text-center text-sm muted"><Link to="/" className="link">Back to home</Link></p>
+      </div>
+    )
+  }
+
+  const userAction = async (u: User, action: 'suspend' | 'ban' | 'restore' | 'verify') => {
+    try {
+      if (action === 'suspend') await api.suspendUser(u.id)
+      if (action === 'ban') await api.banUser(u.id)
+      if (action === 'restore') await api.restoreUser(u.id)
+      if (action === 'verify') await api.verifyUser(u.id)
+      toast(`User ${action}ed`, 'success')
+      loadTab('users')
+    } catch (e) { toast(e instanceof Error ? e.message : 'Action failed', 'error') }
+  }
+
+  const reviewReport = async (r: Report, status: string) => {
+    try {
+      await api.reviewReport(r.id, status)
+      toast(`Report marked ${status}`, 'success')
+      loadTab('reports')
+    } catch (e) { toast(e instanceof Error ? e.message : 'Review failed', 'error') }
+  }
+
+  return (
+    <div className="mx-auto max-w-6xl px-3 py-4 animate-fade-in sm:px-4 sm:py-5">
+      <h1 className="page-title">Admin panel</h1>
+      <p className="mt-1 text-sm muted">Signed in as {displayName(user)} ({user?.role})</p>
+
+      <div className="card no-scrollbar mt-5 flex gap-1 overflow-x-auto p-1.5">
+        {(['overview', 'users', 'reports', 'logs'] as Tab[]).map((t) => (
+          <button key={t} onClick={() => setTab(t)} className={`tab-btn whitespace-nowrap capitalize ${tab === t ? 'tab-btn-active' : ''}`}>{t}</button>
+        ))}
+      </div>
+
+      {loading ? <div className="mt-6"><Spinner /></div>
+        : error ? <div className="mt-6"><ErrorState message={error} onRetry={() => loadTab(tab)} /></div>
+        : tab === 'overview' && stats ? (
+          <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {Object.entries(stats).map(([k, v]) => (
+              <div key={k} className="card-hover p-5">
+                <div className="mb-3 h-1 w-8 rounded-full bg-gradient-to-r from-brand-500 to-accent-500" />
+                <p className="text-xs font-semibold uppercase tracking-wider faint">{k.replace(/_/g, ' ')}</p>
+                <p className="mt-2 text-[32px] font-bold leading-none tracking-tight tabular-nums">{typeof v === 'number' ? fmtCount(v) : String(v)}</p>
+              </div>
+            ))}
+            {Object.keys(stats).length === 0 && <EmptyState title="No stats returned" />}
+          </div>
+        ) : tab === 'users' ? (
+          <div className="card mt-6 overflow-x-auto">
+            <table className="w-full min-w-[640px] text-left text-sm">
+              <thead>
+                <tr className="border-b border-line bg-surface-2/60 text-xs uppercase tracking-wider faint dark:border-zinc-800 dark:bg-zinc-800/40">
+                  <th className="px-4 py-3 font-semibold">User</th>
+                  <th className="px-4 py-3 font-semibold">Role</th>
+                  <th className="px-4 py-3 font-semibold">Status</th>
+                  <th className="px-4 py-3 font-semibold">Joined</th>
+                  <th className="px-4 py-3 font-semibold">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {users.map((u) => (
+                  <tr key={u.id} className="border-b border-line/60 transition-colors last:border-0 hover:bg-surface-2/60 dark:border-zinc-800/70 dark:hover:bg-zinc-800/50">
+                    <td className="px-4 py-3">
+                      <Link to={`/profile/${u.username}`} className="group flex items-center gap-2.5">
+                        <Avatar user={u} size={32} />
+                        <span className="min-w-0"><span className="block truncate font-semibold transition-colors group-hover:text-brand-700 dark:group-hover:text-brand-300">{displayName(u)}</span><span className="block text-xs muted">@{u.username} · {u.email}</span></span>
+                      </Link>
+                    </td>
+                    <td className="px-4 py-3"><span className="inline-flex items-center gap-1 rounded-full bg-brand-50 px-2.5 py-1 text-xs font-semibold capitalize text-brand-700 ring-1 ring-inset ring-brand-100 dark:bg-brand-500/10 dark:text-brand-300 dark:ring-brand-500/20">{u.role}{u.is_verified ? ' ✓' : ''}</span></td>
+                    <td className="px-4 py-3"><span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset ${u.is_banned ? 'bg-rose-50 text-rose-700 ring-rose-100 dark:bg-rose-950/50 dark:text-rose-300 dark:ring-rose-900/60' : u.is_active ? 'bg-emerald-50 text-emerald-700 ring-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-900/60' : 'bg-amber-50 text-amber-700 ring-amber-100 dark:bg-amber-950/50 dark:text-amber-300 dark:ring-amber-900/60'}`}><span className="h-1.5 w-1.5 rounded-full bg-current" />{u.is_banned ? 'Banned' : u.is_active ? 'Active' : 'Suspended'}</span></td>
+                    <td className="px-4 py-3 tabular-nums faint">{timeAgo(u.created_at)}</td>
+                    <td className="px-4 py-3">
+                      <div className="flex flex-wrap gap-1.5">
+                        {!u.is_verified && <button onClick={() => userAction(u, 'verify')} className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-100 transition-all hover:bg-emerald-100 active:scale-95 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-900/60 dark:hover:bg-emerald-950">Verify</button>}
+                        {u.is_active && !u.is_banned && <button onClick={() => userAction(u, 'suspend')} className="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-700 ring-1 ring-inset ring-amber-100 transition-all hover:bg-amber-100 active:scale-95 dark:bg-amber-950/60 dark:text-amber-300 dark:ring-amber-900/60 dark:hover:bg-amber-950">Suspend</button>}
+                        {!u.is_banned && <button onClick={() => userAction(u, 'ban')} className="rounded-full bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 ring-1 ring-inset ring-rose-100 transition-all hover:bg-rose-100 active:scale-95 dark:bg-rose-950/60 dark:text-rose-300 dark:ring-rose-900/60 dark:hover:bg-rose-950">Ban</button>}
+                        {(u.is_banned || !u.is_active) && <button onClick={() => userAction(u, 'restore')} className="rounded-full bg-surface-2 px-2.5 py-1 text-xs font-semibold text-ink-2 ring-1 ring-inset ring-line transition-all hover:bg-zinc-200/70 active:scale-95 dark:bg-zinc-800 dark:text-zinc-200 dark:ring-zinc-700 dark:hover:bg-zinc-700">Restore</button>}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {users.length === 0 && <div className="p-4"><EmptyState title="No users" /></div>}
+          </div>
+        ) : tab === 'reports' ? (
+          <div className="mt-6 space-y-3">
+            {reports.length === 0 ? <EmptyState title="No open reports" body="Reports from users will queue here." />
+              : reports.map((r) => (
+                <div key={r.id} className="card-hover p-5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-semibold tracking-tight">Report #{r.id} · {r.target_type} #{r.target_id}</p>
+                      <p className="mt-1.5 text-sm leading-relaxed">{r.reason}</p>
+                      <p className="mt-1.5 text-xs tabular-nums faint">By {displayName(r.reporter)} · {timeAgo(r.created_at)} · Status: {r.status}</p>
+                    </div>
+                    <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold capitalize ring-1 ring-inset ${r.status === 'open' ? 'bg-amber-50 text-amber-700 ring-amber-100 dark:bg-amber-950/50 dark:text-amber-300 dark:ring-amber-900/60' : 'bg-surface-2 text-ink-2 ring-line dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700'}`}>{r.status}</span>
+                  </div>
+                  {r.status === 'open' && (
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <button onClick={() => reviewReport(r, 'reviewed')} className="btn-secondary !px-3 !py-1.5 !text-xs">Mark reviewed</button>
+                      <button onClick={() => reviewReport(r, 'actioned')} className="btn-danger !px-3 !py-1.5 !text-xs">Action</button>
+                      <button onClick={() => reviewReport(r, 'dismissed')} className="btn-secondary !px-3 !py-1.5 !text-xs">Dismiss</button>
+                    </div>
+                  )}
+                </div>
+              ))}
+          </div>
+        ) : (
+          <div className="card mt-6 overflow-x-auto">
+            <table className="w-full min-w-[560px] text-left text-sm">
+              <thead>
+                <tr className="border-b border-line bg-surface-2/60 text-xs uppercase tracking-wider faint dark:border-zinc-800 dark:bg-zinc-800/40">
+                  <th className="px-4 py-3 font-semibold">When</th>
+                  <th className="px-4 py-3 font-semibold">User</th>
+                  <th className="px-4 py-3 font-semibold">Action</th>
+                  <th className="px-4 py-3 font-semibold">Details</th>
+                </tr>
+              </thead>
+              <tbody>
+                {logs.map((l) => (
+                  <tr key={l.id} className="border-b border-line/60 transition-colors last:border-0 hover:bg-surface-2/60 dark:border-zinc-800/70 dark:hover:bg-zinc-800/50">
+                    <td className="px-4 py-3 tabular-nums faint">{timeAgo(l.created_at)}</td>
+                    <td className="px-4 py-3 tabular-nums muted">{l.user_id ?? '—'}</td>
+                    <td className="px-4 py-3 font-semibold">{l.action}</td>
+                    <td className="break-words px-4 py-3 muted">{l.details ?? ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {logs.length === 0 && <div className="p-4"><EmptyState title="No audit logs" /></div>}
+          </div>
+        )}
+    </div>
+  )
+}
+
+export type { Post }

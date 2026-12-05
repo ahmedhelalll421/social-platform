@@ -1,0 +1,22 @@
+# Root build context (Dockerfile.render) — keep the image build lean and
+# secret-free. server/.env and client/.env must NEVER enter the image.
+.git
+.env
+.env.*
+**/.env
+**/.env.*
+!**/.env.example
+node_modules
+server/node_modules
+client/node_modules
+client/dist
+client/.vite
+uploads
+server/data
+logs
+tools
+tests
+dump.rdb
+*.rdb
+*.log
+.DS_Store

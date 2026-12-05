@@ -1,0 +1,328 @@
+// Search & explore — GET /search (type filter users/posts/videos/groups/
+// hashtags/sounds), GET /search/trending (top hashtags, 7-day), GET /explore
+// (mixed recent popular posts), GET /hashtags/:tag.
+// Sounds are NOT a fake library: they are distinct audio titles derived from
+// real stored media (kind='audio' rows attached to video posts); the title
+// is the stored file name. When no audio media exists, sounds is empty.
+//
+// MOUNTING (core app.js auto-loads by filename): this router mounts at
+// /api/search, so /search and /search/trending are the contract paths.
+// /explore and /hashtags/:tag are re-exported by routes/explore.js and
+// routes/hashtags.js so they also serve at the contract paths /api/explore
+// and /api/hashtags/:tag (they additionally exist at /api/search/explore
+// and /api/search/hashtags/:tag).
+'use strict';
+
+const express = require('express');
+const {
+  getDb, fail, asyncHandler, pagination, paginated,
+  requireAuth, canViewPost, authorSummary, postCounts,
+} = require('../services/_shims');
+
+const { cacheGet, cacheSet, trendingSearchKey } = require('../services/cache');
+
+const router = express.Router();
+router.use(requireAuth);
+
+const TYPES = ['users', 'posts', 'videos', 'groups', 'hashtags', 'sounds'];
+
+async function postJson(db, post, viewerId) {
+  const media = await db.media.findMany({ where: { post_id: post.id }, orderBy: { id: 'asc' } });
+  const tagRows = await db.postHashtag.findMany({
+    where: { post_id: post.id },
+    select: { hashtag: true },
+  });
+  return {
+    ...post,
+    // Legacy wire format: is_draft is 0/1 — keep it that way.
+    is_draft: post.is_draft ? 1 : 0,
+    author: await authorSummary(db, post.user_id),
+    media,
+    hashtags: tagRows.map((r) => r.hashtag),
+    counts: await postCounts(db, post.id),
+  };
+}
+
+async function searchUsers(db, q, limit, offset) {
+  const where = {
+    OR: [
+      { username: { contains: q, mode: 'insensitive' } },
+      { display_name: { contains: q, mode: 'insensitive' } },
+    ],
+    is_active: true,
+    is_banned: false,
+    deleted_at: null,
+  };
+  const total = await db.user.count({ where });
+  const rows = await db.user.findMany({
+    where,
+    select: {
+      id: true,
+      username: true,
+      display_name: true,
+      bio: true,
+      avatar_url: true,
+      is_verified: true,
+      _count: { select: { followers: true } },
+    },
+    orderBy: [{ followers: { _count: 'desc' } }, { username: 'asc' }],
+    take: limit,
+    skip: offset,
+  });
+  return {
+    items: rows.map(({ _count, ...u }) => ({ ...u, followerCount: _count.followers })),
+    total,
+  };
+}
+
+async function searchPosts(db, viewerId, q, limit, offset, videoOnly) {
+  const where = {
+    is_draft: false,
+    caption: { contains: q, mode: 'insensitive' },
+    author: { is_active: true, is_banned: false, deleted_at: null },
+    ...(videoOnly ? { media_type: 'video' } : {}),
+  };
+  const total = await db.post.count({ where });
+  const rows = await db.post.findMany({
+    where,
+    orderBy: { created_at: 'desc' },
+    take: limit,
+    skip: offset,
+  });
+  const visible = [];
+  for (const p of rows) {
+    if (await canViewPost(db, p, viewerId)) visible.push(p);
+  }
+  const items = [];
+  for (const p of visible) items.push(await postJson(db, p, viewerId));
+  return { items, total: visible.length, approximateTotal: total };
+}
+
+async function searchGroups(db, viewerId, q, limit, offset) {
+  const where = {
+    AND: [
+      {
+        OR: [
+          { name: { contains: q, mode: 'insensitive' } },
+          { description: { contains: q, mode: 'insensitive' } },
+        ],
+      },
+      {
+        OR: [
+          { privacy: { not: 'hidden' } },
+          { members: { some: { user_id: viewerId, status: 'active' } } },
+        ],
+      },
+    ],
+  };
+  const total = await db.group.count({ where });
+  const rows = await db.group.findMany({
+    where,
+    orderBy: { created_at: 'desc' },
+    take: limit,
+    skip: offset,
+  });
+  const items = [];
+  for (const g of rows) {
+    const memberCount = await db.groupMember.count({
+      where: { group_id: g.id, status: 'active' },
+    });
+    items.push({ ...g, memberCount, member_count: memberCount });
+  }
+  return { items, total };
+}
+
+async function searchHashtags(db, q, limit, offset) {
+  const tag = q.replace(/^#/, '');
+  const where = { hashtag: { contains: tag, mode: 'insensitive' } };
+  const groups = await db.postHashtag.groupBy({
+    by: ['hashtag'],
+    where,
+    _count: { _all: true },
+    // groupBy orderBy accepts per-field counts, not _all (Prisma 6).
+    orderBy: { _count: { hashtag: 'desc' } },
+  });
+  const page = groups.slice(offset, offset + limit);
+  return {
+    items: page.map((r) => ({ hashtag: r.hashtag, postCount: r._count._all })),
+    total: groups.length,
+  };
+}
+
+// Sounds: distinct audio media attached to video posts, title = file name.
+async function searchSounds(db, q, limit, offset) {
+  const rows = await db.media.findMany({
+    where: {
+      kind: 'audio',
+      post: { media_type: 'video' },
+      url: { contains: q, mode: 'insensitive' },
+    },
+    select: { url: true, post_id: true },
+  });
+  const byUrl = new Map();
+  for (const r of rows) {
+    if (!byUrl.has(r.url)) byUrl.set(r.url, new Set());
+    if (r.post_id != null) byUrl.get(r.url).add(r.post_id);
+  }
+  const sorted = [...byUrl.entries()].sort((a, b) => b[1].size - a[1].size);
+  const page = sorted.slice(offset, offset + limit);
+  return {
+    items: page.map(([url, posts]) => ({
+      title: decodeURIComponent(url.split('/').pop().split('.')[0] || 'audio'),
+      url,
+      usageCount: posts.size,
+    })),
+    total: sorted.length,
+  };
+}
+
+// GET /search?q=&type= — no type returns all sections (each capped at limit).
+router.get('/', asyncHandler(async (req, res) => {
+  const db = getDb();
+  const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+  const type = typeof req.query.type === 'string' ? req.query.type : '';
+  if (!q) return fail(res, 400, 'validation_error', 'Query parameter q is required');
+  if (q.length > 200) return fail(res, 400, 'validation_error', 'Query too long');
+  if (type && !TYPES.includes(type)) {
+    return fail(res, 400, 'validation_error', `type must be one of ${TYPES.join(', ')}`);
+  }
+  const { page, limit, offset } = pagination(req);
+
+  if (!type) {
+    const small = 5;
+    return res.json({
+      users: await searchUsers(db, q, small, 0),
+      posts: await searchPosts(db, req.user.id, q, small, 0, false),
+      videos: await searchPosts(db, req.user.id, q, small, 0, true),
+      groups: await searchGroups(db, req.user.id, q, small, 0),
+      hashtags: await searchHashtags(db, q, small, 0),
+      sounds: await searchSounds(db, q, small, 0),
+    });
+  }
+  switch (type) {
+    case 'users': {
+      const r = await searchUsers(db, q, limit, offset);
+      return paginated(res, r.items, r.total, page, limit);
+    }
+    case 'posts': {
+      const r = await searchPosts(db, req.user.id, q, limit, offset, false);
+      return paginated(res, r.items, r.total, page, limit);
+    }
+    case 'videos': {
+      const r = await searchPosts(db, req.user.id, q, limit, offset, true);
+      return paginated(res, r.items, r.total, page, limit);
+    }
+    case 'groups': {
+      const r = await searchGroups(db, req.user.id, q, limit, offset);
+      return paginated(res, r.items, r.total, page, limit);
+    }
+    case 'hashtags': {
+      const r = await searchHashtags(db, q, limit, offset);
+      return paginated(res, r.items, r.total, page, limit);
+    }
+    case 'sounds': {
+      const r = await searchSounds(db, q, limit, offset);
+      return paginated(res, r.items, r.total, page, limit);
+    }
+    default:
+      return fail(res, 400, 'validation_error', 'Unknown search type');
+  }
+}));
+
+// GET /search/trending — top hashtags by 7-day usage.
+// Cached in Redis for 60s (see services/cache.js); invalidated by
+// invalidateTrending() on new/deleted posts.
+router.get('/trending', asyncHandler(async (req, res) => {
+  const { page, limit, offset } = pagination(req);
+  const key = trendingSearchKey(page, limit);
+  const cached = await cacheGet(key);
+  if (cached) {
+    res.set('X-Cache', 'HIT');
+    return res.json(cached);
+  }
+  const db = getDb();
+  const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+  const where = { post: { created_at: { gte: since }, is_draft: false } };
+  const groups = await db.postHashtag.groupBy({
+    by: ['hashtag'],
+    where,
+    _count: { _all: true },
+    // groupBy orderBy accepts per-field counts, not _all (Prisma 6).
+    orderBy: [{ _count: { hashtag: 'desc' } }, { hashtag: 'asc' }],
+  });
+  const pageRows = groups.slice(offset, offset + limit);
+  const payload = {
+    items: pageRows.map((r) => ({ hashtag: r.hashtag, postCount: r._count._all, windowDays: 7 })),
+    page,
+    limit,
+    total: groups.length,
+    hasMore: page * limit < groups.length,
+  };
+  await cacheSet(key, payload, 60);
+  res.set('X-Cache', 'MISS');
+  return res.json(payload);
+}));
+
+// GET /explore — mixed recent popular posts (public, engagement-ordered).
+async function exploreHandler(req, res) {
+  const db = getDb();
+  const { page, limit, offset } = pagination(req);
+  const where = {
+    is_draft: false,
+    visibility: 'public',
+    author: { is_active: true, is_banned: false, deleted_at: null },
+  };
+  const total = await db.post.count({ where });
+  // Engagement (likes + comments + shares) cannot be ordered by in Prisma,
+  // so score the 500 most recent public posts in memory (same cap as
+  // the videos feed) and order there.
+  const rows = await db.post.findMany({
+    where,
+    include: { _count: { select: { likes: true, comments: true, shares: true } } },
+    orderBy: { created_at: 'desc' },
+    take: 500,
+  });
+  const scored = rows
+    .map((p) => ({ p, engagement: p._count.likes + p._count.comments + p._count.shares }))
+    .sort((a, b) => b.engagement - a.engagement || new Date(b.p.created_at) - new Date(a.p.created_at));
+  const visible = [];
+  for (const { p } of scored) {
+    if (await canViewPost(db, p, req.user.id)) visible.push(p);
+  }
+  const items = [];
+  for (const p of visible.slice(offset, offset + limit)) {
+    items.push(await postJson(db, p, req.user.id));
+  }
+  return paginated(res, items, total, page, limit);
+}
+router.get('/explore', asyncHandler(exploreHandler));
+
+// GET /hashtags/:tag — posts carrying the hashtag, newest first.
+async function hashtagHandler(req, res) {
+  const db = getDb();
+  const tag = decodeURIComponent(req.params.tag).replace(/^#/, '');
+  if (!tag) return fail(res, 400, 'validation_error', 'Hashtag is required');
+  const { page, limit, offset } = pagination(req);
+  const where = { hashtag: tag, post: { is_draft: false } };
+  const total = await db.postHashtag.count({ where });
+  const rows = await db.postHashtag.findMany({
+    where,
+    include: { post: true },
+    orderBy: { post: { created_at: 'desc' } },
+    take: limit,
+    skip: offset,
+  });
+  const visible = [];
+  for (const r of rows) {
+    if (r.post && (await canViewPost(db, r.post, req.user.id))) visible.push(r.post);
+  }
+  const items = [];
+  for (const p of visible) items.push(await postJson(db, p, req.user.id));
+  return paginated(res, items, total, page, limit);
+}
+router.get('/hashtags/:tag', asyncHandler(hashtagHandler));
+
+module.exports = router;
+module.exports.router = router;
+module.exports.exploreHandler = exploreHandler;
+module.exports.hashtagHandler = hashtagHandler;
