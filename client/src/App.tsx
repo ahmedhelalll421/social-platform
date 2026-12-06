@@ -10,6 +10,7 @@ import { ThemeProvider } from './context/ThemeContext'
 // did nothing.
 import CallModal from './components/CallModal'
 import IncomingCallBanner from './components/IncomingCallBanner'
+import OutgoingCallBanner from './components/OutgoingCallBanner'
 import Navbar from './components/Navbar'
 import TopProgressBar from './components/TopProgressBar'
 import { Spinner } from './components/ui'
@@ -106,6 +107,7 @@ export default function App() {
               <Shell />
             </BrowserRouter>
             <IncomingCallBanner />
+            <OutgoingCallBanner />
             <CallModal />
           </CallProvider>
         </AuthProvider>

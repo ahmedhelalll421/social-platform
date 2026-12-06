@@ -8,7 +8,7 @@ import { getSocket, onSocket, sendMessage, sendTyping, markRead } from '../lib/s
 import { useCall } from '../context/CallContext'
 import { NameWithBadge, Avatar, PresenceDot, activeLabel, Spinner, timeAgo, normalizePage } from './ui'
 import { useMentionAutocomplete } from './MentionAutocomplete'
-import { IconArchive, IconBellOff, IconPaperclip, IconPhone, IconPin, IconVideo } from './icons'
+import { IconArchive, IconBellOff, IconDots, IconPaperclip, IconPhone, IconPin, IconVideo } from './icons'
 
 const REACTIONS = ['❤️', '👍', '😂', '😮', '😢', '😡']
 
@@ -21,6 +21,7 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
   const [replyTo, setReplyTo] = useState<Message | null>(null)
   const [editing, setEditing] = useState<Message | null>(null)
   const [presence, setPresence] = useState<Record<number, { online: boolean; last_seen_at?: string | null }>>({})
+  const [menuOpen, setMenuOpen] = useState(false)
   const knownIds = useRef<Set<number>>(new Set())
   const scrollRef = useRef<HTMLDivElement>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
@@ -201,18 +202,18 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
 
   return (
     <div className="flex h-full flex-col">
-      <div className="glass flex items-center gap-3 border-b border-line px-4 py-3 dark:border-zinc-800">
+      <div className="glass relative flex items-center gap-2.5 border-b border-line px-3 py-2.5 dark:border-zinc-800 sm:gap-3 sm:px-4 sm:py-3">
         <span className="relative shrink-0">
           <Avatar user={otherLive} size={40} link />
           {conversation.type !== 'group' && <PresenceDot online={otherLive?.online} />}
         </span>
         <div className="min-w-0 flex-1">
           {other?.username && conversation.type !== 'group' ? (
-            <Link to={`/profile/${other.username}`} className="block truncate text-[15px] font-semibold tracking-tight hover:underline hover:underline-offset-2">{conversation.title || <NameWithBadge user={other} />}</Link>
+            <Link to={`/profile/${other.username}`} className="block truncate text-[15px] font-semibold leading-tight tracking-tight hover:underline hover:underline-offset-2">{conversation.title || <NameWithBadge user={other} />}</Link>
           ) : (
-            <p className="truncate text-[15px] font-semibold tracking-tight">{conversation.title || <NameWithBadge user={other} />}</p>
+            <p className="truncate text-[15px] font-semibold leading-tight tracking-tight">{conversation.title || <NameWithBadge user={other} />}</p>
           )}
-          <p className={`text-xs ${typingUsers.length > 0 ? 'font-medium text-brand-600 dark:text-brand-400' : 'muted'}`}>
+          <p className={`truncate text-xs leading-tight ${typingUsers.length > 0 ? 'font-medium text-brand-600 dark:text-brand-400' : 'muted'}`}>
             {typingUsers.length > 0
               ? `${typingUsers.map((id) => displayName(memberById(id))).join(', ')} typing… · بيكتب…`
               : conversation.type === 'group'
@@ -220,18 +221,30 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
                 : activeLabel(otherLive) || 'Direct message'}
           </p>
         </div>
-        <button onClick={() => startCall({ conversationId: conversation.id, kind: 'voice', peerName: conversation.title || displayName(other), peerAvatar: other?.avatar_url })}
-          title="Voice call"
-          className="btn-ghost !px-3 !py-1.5 !text-xs text-brand-600 hover:bg-brand-50 hover:text-brand-700 dark:text-brand-400 dark:hover:bg-brand-500/10 dark:hover:text-brand-300"><IconPhone size={15} /> <span className="hidden sm:inline">Voice</span></button>
-        <button onClick={() => startCall({ conversationId: conversation.id, kind: 'video', peerName: conversation.title || displayName(other), peerAvatar: other?.avatar_url })}
-          title="Video call"
-          className="btn-ghost !px-3 !py-1.5 !text-xs text-brand-600 hover:bg-brand-50 hover:text-brand-700 dark:text-brand-400 dark:hover:bg-brand-500/10 dark:hover:text-brand-300"><IconVideo size={15} /> <span className="hidden sm:inline">Video</span></button>
-        <button onClick={() => api.pinConversation(conversation.id).then(() => toast('Conversation pinned', 'success')).catch((e) => toast(e.message, 'error'))}
-          className="btn-ghost !px-3 !py-1.5 !text-xs"><IconPin size={15} /> <span className="hidden sm:inline">Pin</span></button>
-        <button onClick={() => api.muteConversation(conversation.id).then(() => toast('Conversation muted', 'success')).catch((e) => toast(e.message, 'error'))}
-          className="btn-ghost !px-3 !py-1.5 !text-xs"><IconBellOff size={15} /> <span className="hidden sm:inline">Mute</span></button>
-        <button onClick={() => api.archiveConversation(conversation.id).then(() => toast('Conversation archived', 'success')).catch((e) => toast(e.message, 'error'))}
-          className="btn-ghost !px-3 !py-1.5 !text-xs"><IconArchive size={15} /> <span className="hidden sm:inline">Archive</span></button>
+        <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+          <button onClick={() => startCall({ conversationId: conversation.id, kind: 'voice', peerName: conversation.title || displayName(other), peerAvatar: other?.avatar_url })}
+            title="Voice call · مكالمة صوتية" aria-label="Voice call · مكالمة صوتية"
+            className="grid h-10 w-10 place-items-center rounded-full text-brand-600 transition-colors hover:bg-brand-50 active:scale-95 dark:text-brand-400 dark:hover:bg-brand-500/10"><IconPhone size={19} /></button>
+          <button onClick={() => startCall({ conversationId: conversation.id, kind: 'video', peerName: conversation.title || displayName(other), peerAvatar: other?.avatar_url })}
+            title="Video call · مكالمة فيديو" aria-label="Video call · مكالمة فيديو"
+            className="grid h-10 w-10 place-items-center rounded-full text-brand-600 transition-colors hover:bg-brand-50 active:scale-95 dark:text-brand-400 dark:hover:bg-brand-500/10"><IconVideo size={20} /></button>
+          <button onClick={() => setMenuOpen((o) => !o)}
+            title="More · المزيد" aria-label="More options · خيارات أكتر" aria-expanded={menuOpen}
+            className="grid h-10 w-10 place-items-center rounded-full text-ink-2 transition-colors hover:bg-surface-2 active:scale-95 dark:text-zinc-300 dark:hover:bg-zinc-800"><IconDots size={19} /></button>
+        </div>
+        {menuOpen && (
+          <>
+            <button aria-hidden="true" tabIndex={-1} onClick={() => setMenuOpen(false)} className="fixed inset-0 z-30 cursor-default" />
+            <div className="absolute end-3 top-full z-40 mt-1 w-52 overflow-hidden rounded-2xl border border-line bg-surface py-1.5 shadow-pop animate-fade-in dark:border-zinc-700 dark:bg-zinc-900">
+              <button onClick={() => { setMenuOpen(false); api.pinConversation(conversation.id).then(() => toast('Conversation pinned', 'success')).catch((e) => toast(e.message, 'error')) }}
+                className="flex w-full items-center gap-2.5 px-4 py-2.5 text-start text-sm transition-colors hover:bg-surface-2 dark:hover:bg-zinc-800"><IconPin size={16} /> Pin · تثبيت</button>
+              <button onClick={() => { setMenuOpen(false); api.muteConversation(conversation.id).then(() => toast('Conversation muted', 'success')).catch((e) => toast(e.message, 'error')) }}
+                className="flex w-full items-center gap-2.5 px-4 py-2.5 text-start text-sm transition-colors hover:bg-surface-2 dark:hover:bg-zinc-800"><IconBellOff size={16} /> Mute · كتم</button>
+              <button onClick={() => { setMenuOpen(false); api.archiveConversation(conversation.id).then(() => toast('Conversation archived', 'success')).catch((e) => toast(e.message, 'error')) }}
+                className="flex w-full items-center gap-2.5 px-4 py-2.5 text-start text-sm transition-colors hover:bg-surface-2 dark:hover:bg-zinc-800"><IconArchive size={16} /> Archive · أرشفة</button>
+            </div>
+          </>
+        )}
       </div>
 
       <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto scroll-smooth bg-surface-2/50 px-4 py-4 dark:bg-black/20">

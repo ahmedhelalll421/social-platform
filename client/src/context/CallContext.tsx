@@ -22,14 +22,24 @@ export interface ActiveCall {
   answered: boolean
 }
 
+export interface OutgoingCall {
+  kind: CallKind
+  peerName?: string
+  peerAvatar?: string | null
+}
+
 interface CallContextValue {
   incoming: CallInvite | null
   active: ActiveCall | null
+  /** Set synchronously on tapping call, before the server ack — the
+   *  outgoing-call screen shows immediately, never a silent tap. */
+  outgoing: OutgoingCall | null
   /** True between tapping Accept and the server ack — instant feedback. */
   accepting: boolean
   /** True between tapping call and the server ack. */
   starting: boolean
   startCall: (opts: { conversationId?: number; userId?: number; kind: CallKind; peerName?: string; peerAvatar?: string | null }) => void
+  cancelOutgoing: () => void
   acceptIncoming: () => void
   rejectIncoming: () => void
   endActiveCall: () => void
@@ -68,6 +78,7 @@ function friendlyCallError(raw?: string): string {
 export function CallProvider({ children }: { children: ReactNode }) {
   const [incoming, setIncoming] = useState<CallInvite | null>(null)
   const [active, setActive] = useState<ActiveCall | null>(null)
+  const [outgoing, setOutgoing] = useState<OutgoingCall | null>(null)
   const [accepting, setAccepting] = useState(false)
   const [starting, setStarting] = useState(false)
   const activeRef = useRef<ActiveCall | null>(null)
@@ -76,16 +87,19 @@ export function CallProvider({ children }: { children: ReactNode }) {
   incomingRef.current = incoming
   const { toast } = useToast()
   const acceptingRef = useRef(false)
+  const outgoingRef = useRef<OutgoingCall | null>(null)
+  outgoingRef.current = outgoing
+  const outgoingCancelledRef = useRef(false)
 
   useEffect(() => { primeRingtone() }, [])
 
   // Ringtone / ringback follow call state.
   useEffect(() => {
     if (incoming && !active && !accepting) startRingtone('incoming')
-    else if (active && active.isInitiator && !active.answered) startRingtone('ringback')
+    else if (outgoing || (active && active.isInitiator && !active.answered)) startRingtone('ringback')
     else stopRingtone()
     return () => stopRingtone()
-  }, [incoming, active, accepting])
+  }, [incoming, active, accepting, outgoing])
 
   // Heartbeat while ringing/active so the server knows we're alive.
   useEffect(() => {
@@ -163,17 +177,30 @@ export function CallProvider({ children }: { children: ReactNode }) {
   }, [toast])
 
   const startCall = useCallback((opts: { conversationId?: number; userId?: number; kind: CallKind; peerName?: string; peerAvatar?: string | null }) => {
-    if (activeRef.current || incomingRef.current) {
+    if (activeRef.current || incomingRef.current || outgoingRef.current) {
       toast('You are already in a call · انت في مكالمة أصلًا', 'error')
       return
     }
-    const s = connectSocket()
-    if (!s?.connected) { toast('Not connected — check your connection and try again · مفيش اتصال، جرّب تاني', 'error'); return }
+    // Show the outgoing-call screen IMMEDIATELY on tap. Previously the
+    // only UI appeared after the invite ack, so a slow ack (server wake,
+    // reconnecting socket) looked like the tap did nothing.
+    outgoingCancelledRef.current = false
+    setOutgoing({ kind: opts.kind, peerName: opts.peerName, peerAvatar: opts.peerAvatar })
     setStarting(true)
+    connectSocket()
     emitCallInvite(opts, (res) => {
       setStarting(false)
       const r = res as { callId?: number; conversationId?: number; kind?: CallKind; error?: { message: string } }
+      if (outgoingCancelledRef.current) {
+        // User cancelled while the invite was in flight — kill the call
+        // server-side as soon as we learn its id.
+        outgoingCancelledRef.current = false
+        if (r?.callId) emitCallEnd(r.callId)
+        return
+      }
+      setOutgoing(null)
       if (!r || r.error || !r.callId) {
+        stopRingtone()
         toast(friendlyCallError(r?.error?.message), 'error')
         return
       }
@@ -184,6 +211,14 @@ export function CallProvider({ children }: { children: ReactNode }) {
       })
     })
   }, [toast])
+
+  const cancelOutgoing = useCallback(() => {
+    if (!outgoingRef.current) return
+    outgoingCancelledRef.current = true
+    stopRingtone()
+    setOutgoing(null)
+    setStarting(false)
+  }, [])
 
   const acceptIncoming = useCallback(() => {
     const inv = incomingRef.current
@@ -253,7 +288,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
   }, [])
 
   return (
-    <CallContext.Provider value={{ incoming, active, accepting, starting, startCall, acceptIncoming, rejectIncoming, endActiveCall, clearActive, setActivePeers, markAnswered }}>
+    <CallContext.Provider value={{ incoming, active, outgoing, accepting, starting, startCall, cancelOutgoing, acceptIncoming, rejectIncoming, endActiveCall, clearActive, setActivePeers, markAnswered }}>
       {children}
     </CallContext.Provider>
   )
