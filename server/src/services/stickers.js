@@ -12,7 +12,9 @@ const STICKER_IDS = [
 ];
 
 // Hosts allowed for GIF-by-URL messages (also in CSP img-src).
+// GIPHY serves from media.giphy.com, media0..media4.giphy.com, i.giphy.com.
 const GIF_HOSTS = ['res.cloudinary.com', 'media.tenor.com', 'media.giphy.com', 'i.giphy.com'];
+const GIF_HOST_PATTERNS = [/^media\d*\.giphy\.com$/];
 
 function isValidSticker(id) {
   return typeof id === 'string' && STICKER_IDS.includes(id);
@@ -24,7 +26,8 @@ function isValidGifUrl(url) {
   if (url.startsWith('/uploads/')) return true;
   try {
     const u = new URL(url);
-    return u.protocol === 'https:' && GIF_HOSTS.includes(u.hostname);
+    return u.protocol === 'https:' &&
+      (GIF_HOSTS.includes(u.hostname) || GIF_HOST_PATTERNS.some((re) => re.test(u.hostname)));
   } catch {
     return false;
   }

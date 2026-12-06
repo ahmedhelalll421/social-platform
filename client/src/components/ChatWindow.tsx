@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, ApiError, displayName, mediaUrl, UploadTimeoutError } from '../lib/api'
-import type { Conversation, Message, User } from '../lib/types'
+import type { Conversation, GifItem, Message, User } from '../lib/types'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { getSocket, onSocket, sendMessage, sendTyping, markRead } from '../lib/socket'
@@ -10,6 +10,7 @@ import { NameWithBadge, Avatar, PresenceDot, activeLabel, Spinner, timeAgo, norm
 import { useMentionAutocomplete } from './MentionAutocomplete'
 import { IconArchive, IconBellOff, IconDots, IconPaperclip, IconPhone, IconPin, IconVideo } from './icons'
 import { EMOJIS, STICKERS, stickerEmoji } from '../lib/stickers'
+import GifPicker from './GifPicker'
 
 const REACTIONS = ['❤️', '👍', '😂', '😮', '😢', '😡']
 
@@ -241,8 +242,8 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
     } catch (err) { toast(err instanceof Error ? err.message : 'Could not send sticker · مش قادر أبعت الملصق', 'error') }
   }
 
-  const sendGifUrl = async () => {
-    const url = gifUrl.trim()
+  const sendGifUrl = async (rawUrl?: string) => {
+    const url = (rawUrl ?? gifUrl).trim()
     if (!url) return
     setGifUrl('')
     setPanel(null)
@@ -523,18 +524,18 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
           )}
           {panel === 'gif' && (
             <div className="space-y-2.5">
+              <GifPicker onPick={(gif: GifItem) => void sendGifUrl(gif.url)} />
               <div className="flex gap-2">
                 <input value={gifUrl} onChange={(e) => setGifUrl(e.target.value)}
-                  placeholder="Paste a Tenor/Giphy GIF link… · الصق لينك GIF"
+                  placeholder="Or paste a Tenor/Giphy GIF link… · أو الصق لينك GIF"
                   className="min-w-0 flex-1 rounded-full border border-transparent bg-surface-2 px-4 py-2.5 text-sm outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/15 dark:bg-zinc-800" />
-                <button type="button" onClick={sendGifUrl} disabled={!gifUrl.trim()} className="btn-primary shrink-0 !px-4 !py-2.5">Send GIF</button>
+                <button type="button" onClick={() => void sendGifUrl()} disabled={!gifUrl.trim()} className="btn-primary shrink-0 !px-4 !py-2.5">Send GIF</button>
               </div>
               <label className="btn-secondary flex w-full cursor-pointer items-center justify-center !py-2.5">
                 Upload a GIF from your device · ارفع GIF من جهازك
                 <input type="file" className="hidden" accept="image/gif"
                   onChange={(e) => { const f = e.target.files?.[0]; if (f) void sendGifFile(f); e.target.value = '' }} />
               </label>
-              <p className="text-xs muted">GIF search needs a Tenor/Giphy API key — paste a GIF link or upload one for now. · بحث الـ GIF محتاج مفتاح Tenor/Giphy، الصق لينك أو ارفع ملف دلوقتي.</p>
             </div>
           )}
         </div>

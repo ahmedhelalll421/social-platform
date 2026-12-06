@@ -22,7 +22,7 @@ function createApp() {
     helmet({
       contentSecurityPolicy: {
         directives: {
-          imgSrc: ["'self'", 'data:', 'blob:', 'https://res.cloudinary.com', 'https://media.tenor.com', 'https://media.giphy.com', 'https://i.giphy.com'],
+          imgSrc: ["'self'", 'data:', 'blob:', 'https://res.cloudinary.com', 'https://media.tenor.com', 'https://*.giphy.com'],
           mediaSrc: ["'self'", 'blob:', 'https://res.cloudinary.com'],
           connectSrc: ["'self'", 'wss:', 'https://res.cloudinary.com'],
         },

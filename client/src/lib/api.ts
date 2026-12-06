@@ -1,5 +1,5 @@
 import type {
-  AdminStats, AuditLog, CallHistoryItem, Comment, Conversation, Group, GroupEvent, GroupMember,
+  AdminStats, AuditLog, CallHistoryItem, Comment, Conversation, GifPage, Group, GroupEvent, GroupMember,
   GroupRule, LoginAttempt, MediaStatus, Message, AppNotification, Page, Post,
   Report, SessionInfo, Story, User, UserSettings, VerificationInfo, VerificationRequest,
 } from './types'
@@ -469,6 +469,12 @@ export const api = {
   pinConversation: (id: number) => request(`/api/conversations/${id}/pin`, { method: 'POST' }),
   archiveConversation: (id: number) => request(`/api/conversations/${id}/archive`, { method: 'POST' }),
   muteConversation: (id: number) => request(`/api/conversations/${id}/mute`, { method: 'POST' }),
+
+  // ---- GIF search (GIPHY via server proxy; key never reaches client) ----
+  gifTrending: (offset = 0, limit = 24) =>
+    request<GifPage>(`/api/gifs/trending${q({ limit, offset })}`),
+  gifSearch: (query: string, offset = 0, limit = 24) =>
+    request<GifPage>(`/api/gifs/search${q({ q: query, limit, offset })}`),
 
   // ---- Notifications ----
   notifications: (page = 1) => request<Page<AppNotification>>(`/api/notifications${q({ page })}`),

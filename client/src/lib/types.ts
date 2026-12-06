@@ -326,3 +326,21 @@ export interface VerificationRequest {
   created_at: string
   user?: User & { email?: string }
 }
+
+export interface GifItem {
+  id: string
+  title: string
+  preview_url: string
+  url: string
+  width: number | null
+  height: number | null
+  preview_width: number | null
+  preview_height: number | null
+}
+
+export interface GifPage {
+  items: GifItem[]
+  total: number
+  offset: number
+  count: number
+}

@@ -2078,3 +2078,101 @@ describe('verification badge — paid request flow', () => {
     expect(old.author_has_unseen).toBe(true);
   });
 });
+
+// ================================================================ GIF search
+describe('gifs — GIPHY proxy search/trending', () => {
+  const giphyService = requireCjs('../server/src/services/giphy.js');
+  const fakeUpstream = (url) => {
+    const u = new URL(url);
+    expect(u.hostname).toBe('api.giphy.com');
+    expect(u.searchParams.get('api_key')).toBe('test-giphy-key');
+    expect(u.searchParams.get('rating')).toBe('pg-13');
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        data: [{
+          id: 'abc123',
+          title: 'Cat GIF',
+          images: {
+            fixed_width: { url: 'https://media2.giphy.com/media/abc123/200w.gif', width: '200', height: '150' },
+            downsized_medium: { url: 'https://media2.giphy.com/media/abc123/giphy.gif', width: '480', height: '360' },
+            original: { url: 'https://media2.giphy.com/media/abc123/giphy.gif', width: '480', height: '360' },
+          },
+        }],
+        pagination: { total_count: 42, count: 1, offset: 0 },
+      }),
+    });
+  };
+
+  it('requires auth', async () => {
+    expect((await request(app).get('/api/gifs/trending')).status).toBe(401);
+    expect((await request(app).get('/api/gifs/search?q=cat')).status).toBe(401);
+  });
+
+  it('503 with bilingual error when key is not configured', async () => {
+    delete process.env.GIPHY_API_KEY;
+    giphyService._clearCache();
+    const res = await request(app).get('/api/gifs/trending').set(auth(aliceToken));
+    expect(res.status).toBe(503);
+    expect(res.body.error.message).toContain('GIF');
+  });
+
+  it('trending + search return trimmed results (mocked upstream)', async () => {
+    process.env.GIPHY_API_KEY = 'test-giphy-key';
+    giphyService._setFetch(fakeUpstream);
+    giphyService._clearCache();
+    try {
+      const trending = await request(app).get('/api/gifs/trending').set(auth(aliceToken));
+      expect(trending.status).toBe(200);
+      expect(trending.body.items).toHaveLength(1);
+      expect(trending.body.items[0]).toMatchObject({
+        id: 'abc123',
+        preview_url: 'https://media2.giphy.com/media/abc123/200w.gif',
+        url: 'https://media2.giphy.com/media/abc123/giphy.gif',
+        width: 480,
+        height: 360,
+      });
+      expect(trending.body.total).toBe(42);
+
+      const search = await request(app).get('/api/gifs/search?q=cat').set(auth(aliceToken));
+      expect(search.status).toBe(200);
+      expect(search.body.items[0].id).toBe('abc123');
+
+      const noQuery = await request(app).get('/api/gifs/search').set(auth(aliceToken));
+      expect(noQuery.status).toBe(400);
+    } finally {
+      delete process.env.GIPHY_API_KEY;
+      giphyService._clearCache();
+    }
+  });
+
+  it('502 when upstream fails', async () => {
+    process.env.GIPHY_API_KEY = 'test-giphy-key';
+    giphyService._setFetch(() => Promise.resolve({ ok: false, status: 500, json: async () => ({}) }));
+    giphyService._clearCache();
+    try {
+      const res = await request(app).get('/api/gifs/search?q=dog').set(auth(aliceToken));
+      expect(res.status).toBe(502);
+    } finally {
+      delete process.env.GIPHY_API_KEY;
+      giphyService._clearCache();
+    }
+  });
+
+  it('accepts mediaN.giphy.com GIF message URLs, rejects evil hosts', async () => {
+    const conv = await request(app).post('/api/conversations').set(auth(aliceToken))
+      .send({ userId: bobId });
+    expect([200, 201]).toContain(conv.status);
+    const convId = conv.body.id;
+    const ok = await request(app).post(`/api/conversations/${convId}/messages`)
+      .set(auth(aliceToken))
+      .send({ kind: 'gif', media_url: 'https://media3.giphy.com/media/abc123/giphy.gif' });
+    expect(ok.status).toBe(201);
+    expect(ok.body.kind).toBe('gif');
+    const evil = await request(app).post(`/api/conversations/${convId}/messages`)
+      .set(auth(aliceToken))
+      .send({ kind: 'gif', media_url: 'https://media3.giphy.com.evil.example/x.gif' });
+    expect(evil.status).toBe(400);
+  });
+});
