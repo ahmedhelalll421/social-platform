@@ -338,13 +338,19 @@ export default function PostCard({ post: initial, onDeleted, onReposted, trackVi
                 aria-label={myReaction ? `Your reaction: ${REACTION_LABEL[myReaction] ?? myReaction}` : 'Like or react'}
                 className={`${actionCls} hover:text-rose-500 dark:hover:text-rose-400 ${myReaction ? REACTION_COLOR[myReaction] ?? '' : post.is_liked ? '!text-rose-500' : ''}`}>
                 <span className={`${iconWrap} group-hover:bg-rose-500/10 dark:group-hover:bg-rose-500/15`}>
-                  {myReaction ? (
-                    <span className="text-[19px] leading-none">{reactionEmoji(myReaction)}</span>
-                  ) : post.is_liked ? (
-                    <IconHeartFilled size={18} />
-                  ) : (
-                    <IconHeart size={18} />
-                  )}
+                  <span key={`${myReaction ?? ''}-${post.is_liked ? 'liked' : 'unliked'}`}
+                    className="relative inline-flex animate-reaction-pop">
+                    {post.is_liked && !myReaction && (
+                      <span aria-hidden className="pointer-events-none absolute inset-0 rounded-full border-2 border-rose-400 animate-like-burst" />
+                    )}
+                    {myReaction ? (
+                      <span className="text-[19px] leading-none">{reactionEmoji(myReaction)}</span>
+                    ) : post.is_liked ? (
+                      <IconHeartFilled size={18} />
+                    ) : (
+                      <IconHeart size={18} />
+                    )}
+                  </span>
                 </span>
                 <span>{myReaction ? (REACTION_LABEL[myReaction] ?? 'Reacted') : post.like_count ? fmtCount(post.like_count) : ''}</span>
               </button>
@@ -393,7 +399,7 @@ export default function PostCard({ post: initial, onDeleted, onReposted, trackVi
           </div>
 
           {showComments && (
-            <div className="mt-3 animate-fade-in border-t border-line/70 pt-3.5 dark:border-zinc-800/70" onClick={(e) => e.stopPropagation()}>
+            <div className="mt-3 animate-comments-expand border-t border-line/70 pt-3.5 dark:border-zinc-800/70" onClick={(e) => e.stopPropagation()}>
               <Suspense fallback={null}>
                 <CommentThread postId={post.id} onCountChange={(n) => setPost((p) => ({ ...p, comment_count: n }))} />
               </Suspense>

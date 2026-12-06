@@ -527,7 +527,15 @@ async function serializeComment(row, viewerId) {
         select: { id: true },
       }))
     : false;
-  return { ...row, like_count: row.like_count ?? 0, author: authorSummary(author), liked, liked_by_me: liked, is_liked: liked };
+  return { ...row, like_count: row.like_count ?? 0, edited: !!row.edited_at, author: authorSummary(author), liked, liked_by_me: liked, is_liked: liked };
+}
+
+/** Best-effort live event to everyone viewing this post's comments. */
+function emitToPost(postId, event, payload) {
+  try {
+    const io = getSocketIo();
+    if (io) io.to(`post:${postId}`).emit(event, payload);
+  } catch { /* live update is best-effort */ }
 }
 
 router.get('/:id/comments', optionalAuth, validateQuery(paginationSchema), async (req, res, next) => {
@@ -555,7 +563,7 @@ router.get('/:id/comments', optionalAuth, validateQuery(paginationSchema), async
 router.post(
   '/:id/comments',
   requireAuth,
-  validateBody(z.object({ body: z.string().min(1).max(2000), parent_id: z.number().int().positive().optional() })),
+  validateBody(z.object({ body: z.string().trim().min(1).max(2000), parent_id: z.number().int().positive().optional() })),
   async (req, res, next) => {
     try {
       const post = await getPost(parseInt(req.params.id, 10));
@@ -599,7 +607,11 @@ router.post(
           notified.add(mentioned.id);
         }
       }
-      res.status(201).json(await serializeComment(comment, req.userId));
+      const serialized = await serializeComment(comment, req.userId);
+      // Live-insert for other viewers of this post's comments (the author
+      // already has it from the response; clients dedupe by id).
+      emitToPost(post.id, 'comment:new', { postId: post.id, comment: serialized });
+      res.status(201).json(serialized);
     } catch (err) {
       next(err);
     }
@@ -616,7 +628,8 @@ const commentsRouter = express.Router();
 commentsRouter.patch(
   '/:id',
   requireAuth,
-  validateBody(z.object({ body: z.string().min(1).max(2000) })),
+  // Trim first so a whitespace-only "edit" is rejected like an empty one.
+  validateBody(z.object({ body: z.string().trim().min(1).max(2000) })),
   async (req, res, next) => {
     try {
       const comment = await prisma.comment.findUnique({ where: { id: parseInt(req.params.id, 10) } });
@@ -624,9 +637,27 @@ commentsRouter.patch(
       if (comment.user_id !== req.userId) throw forbidden('Only the author can edit this comment');
       const updated = await prisma.comment.update({
         where: { id: comment.id },
-        data: { body: req.body.body },
+        data: { body: req.body.body, edited_at: new Date() },
       });
-      res.json(await serializeComment(updated, req.userId));
+      // Notify only mentions the edit ADDED — re-notifying everyone who
+      // was already mentioned would spam on every typo fix.
+      const before = new Set(extractMentionUsernames(comment.body).map((n) => n.toLowerCase()));
+      for (const name of extractMentionUsernames(req.body.body)) {
+        if (before.has(name.toLowerCase())) continue;
+        const mentioned = await prisma.user.findUnique({
+          where: { username: name },
+          select: { id: true },
+        });
+        if (mentioned && mentioned.id !== req.userId) {
+          await prisma.mention.create({
+            data: { post_id: comment.post_id, mentioned_user_id: mentioned.id, mentioner_id: req.userId },
+          }).catch(() => {});
+          await notify({ userId: mentioned.id, actorId: req.userId, type: 'mention', entityType: 'post', entityId: comment.post_id, body: 'mentioned you in a comment' });
+        }
+      }
+      const serialized = await serializeComment(updated, req.userId);
+      emitToPost(comment.post_id, 'comment:updated', { postId: comment.post_id, comment: serialized });
+      res.json(serialized);
     } catch (err) {
       next(err);
     }
@@ -643,6 +674,7 @@ commentsRouter.delete('/:id', requireAuth, async (req, res, next) => {
       throw forbidden('Not allowed to delete this comment');
     }
     await prisma.comment.delete({ where: { id: comment.id } });
+    emitToPost(comment.post_id, 'comment:deleted', { postId: comment.post_id, commentId: comment.id });
     res.json({ ok: true });
   } catch (err) {
     next(err);

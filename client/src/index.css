@@ -66,6 +66,10 @@
   --animate-sheet-down: sheet-down 0.22s cubic-bezier(0.55, 0, 0.55, 0.2) forwards;
   --animate-panel-right: panel-right 0.32s cubic-bezier(0.22, 1, 0.36, 1);
   --animate-panel-out: panel-out 0.22s cubic-bezier(0.55, 0, 0.55, 0.2) forwards;
+  --animate-comment-in: comment-in 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-comments-expand: comments-expand 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-like-burst: like-burst 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  --animate-typing-in: typing-in 0.25s cubic-bezier(0.22, 1, 0.36, 1);
 
   @keyframes fade-in { from { opacity: 0 } to { opacity: 1 } }
   @keyframes slide-up { from { opacity: 0; transform: translateY(14px) scale(0.99) } to { opacity: 1; transform: translateY(0) scale(1) } }
@@ -87,6 +91,14 @@
   @keyframes sheet-up { from { transform: translateY(100%) } to { transform: translateY(0) } }
   @keyframes sheet-down { from { transform: translateY(0) } to { transform: translateY(100%) } }
   @keyframes panel-right { from { transform: translateX(100%) } to { transform: translateX(0) } }
+  /* New comment slides/fades in from below with a soft settle. */
+  @keyframes comment-in { from { opacity: 0; transform: translateY(10px) scale(0.98) } 60% { opacity: 1 } to { opacity: 1; transform: translateY(0) scale(1) } }
+  /* Comment section opening under a post. */
+  @keyframes comments-expand { from { opacity: 0; transform: translateY(-6px) } to { opacity: 1; transform: translateY(0) } }
+  /* Ring that bursts out of a heart when a like lands. */
+  @keyframes like-burst { 0% { opacity: 0.55; transform: scale(0.55) } 100% { opacity: 0; transform: scale(2.1) } }
+  /* "X is writing a comment…" row easing in. */
+  @keyframes typing-in { from { opacity: 0; transform: translateY(4px) } to { opacity: 1; transform: translateY(0) } }
   @keyframes panel-out { from { transform: translateX(0) } to { transform: translateX(100%) } }
   @keyframes float-up {
     0% { opacity: 0; transform: translateY(0) scale(0.6) rotate(0deg) }

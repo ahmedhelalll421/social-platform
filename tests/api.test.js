@@ -1699,6 +1699,109 @@ describe('socket.io — typing + message:new delivery', () => {
   }, 30000);
 });
 
+// ================================================================ comment edit + typing
+describe('comments — edit own comment, edited flag, live typing indicator', () => {
+  let server;
+  let port;
+  let socketA;
+  let socketB;
+
+  const waitFor = (socket, event, timeoutMs = 8000) =>
+    new Promise((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error(`timed out waiting for ${event}`)),
+        timeoutMs
+      );
+      socket.once(event, (payload) => {
+        clearTimeout(timer);
+        resolve(payload);
+      });
+    });
+
+  beforeAll(async () => {
+    const { initSocket } = await import('../server/src/socket.js');
+    server = http.createServer(app);
+    initSocket(server);
+    await new Promise((r) => server.listen(0, r));
+    port = server.address().port;
+  }, 30000);
+
+  afterAll(async () => {
+    if (socketA) socketA.disconnect();
+    if (socketB) socketB.disconnect();
+    if (server) await new Promise((r) => server.close(r));
+  });
+
+  it('owner edits own comment: body updates, edited flag + edited_at set', async () => {
+    // commentId is bob's comment on alice's post.
+    const res = await request(app)
+      .patch(`/api/comments/${commentId}`)
+      .set(auth(bobToken))
+      .send({ body: 'edited by bob' });
+    expect(res.status).toBe(200);
+    expect(res.body.body).toBe('edited by bob');
+    expect(res.body.edited).toBe(true);
+    expect(res.body.edited_at).toBeTruthy();
+
+    const list = await request(app)
+      .get(`/api/posts/${postId}/comments`)
+      .set(auth(aliceToken));
+    const row = list.body.items.find((c) => c.id === commentId);
+    expect(row.body).toBe('edited by bob');
+    expect(row.edited).toBe(true);
+  });
+
+  it('empty / whitespace-only edit is rejected; non-owner edit stays 403', async () => {
+    const empty = await request(app)
+      .patch(`/api/comments/${commentId}`)
+      .set(auth(bobToken))
+      .send({ body: '   ' });
+    expect(empty.status).toBe(400);
+
+    const other = await request(app)
+      .patch(`/api/comments/${commentId}`)
+      .set(auth(aliceToken))
+      .send({ body: 'not mine to edit' });
+    expect(other.status).toBe(403);
+  });
+
+  it('comment:typing relays between viewers of the same post, stop + disconnect clear it, nothing persisted', async () => {
+    const url = `http://127.0.0.1:${port}`;
+    socketA = ioClient(url, { auth: { token: aliceToken }, transports: ['websocket'] });
+    socketB = ioClient(url, { auth: { token: bobToken }, transports: ['websocket'] });
+    await Promise.all([waitFor(socketA, 'connect'), waitFor(socketB, 'connect')]);
+    socketA.emit('post:join', { postId });
+    socketB.emit('post:join', { postId });
+    await new Promise((r) => setTimeout(r, 300));
+
+    const before = await db.comment.count({ where: { post_id: postId } });
+
+    const typingPromise = waitFor(socketB, 'comment:typing');
+    socketA.emit('comment:typing', { postId, typing: true });
+    const typing = await typingPromise;
+    expect(typing.postId).toBe(postId);
+    expect(typing.typing).toBe(true);
+    expect(typing.user.id).toBe(aliceId);
+    expect(typing.user.username).toBeTruthy();
+
+    const stopPromise = waitFor(socketB, 'comment:typing');
+    socketA.emit('comment:typing', { postId, typing: false });
+    expect((await stopPromise).typing).toBe(false);
+
+    // Typing again then disconnecting must also clear the indicator.
+    const againPromise = waitFor(socketB, 'comment:typing');
+    socketA.emit('comment:typing', { postId, typing: true });
+    expect((await againPromise).typing).toBe(true);
+    const clearPromise = waitFor(socketB, 'comment:typing');
+    socketA.disconnect();
+    expect((await clearPromise).typing).toBe(false);
+
+    // Typing state is never persisted: no rows created by any of this.
+    const after = await db.comment.count({ where: { post_id: postId } });
+    expect(after).toBe(before);
+  }, 30000);
+});
+
 // ================================================================ calls / push / media status
 // (Implemented by the parallel essentials worker: WebRTC signaling over
 // Socket.IO + call history REST, ffmpeg transcode, Web Push via VAPID.)

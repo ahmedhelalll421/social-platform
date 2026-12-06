@@ -1,6 +1,6 @@
 import type { Socket } from 'socket.io-client'
 import { getToken, api } from './api'
-import type { AppNotification } from './types'
+import type { AppNotification, Comment, User } from './types'
 
 export type SocketEventMap = {
   connect: () => void
@@ -11,6 +11,10 @@ export type SocketEventMap = {
   presence: (payload: { userId: number; online: boolean; lastSeenAt?: string | null }) => void
   'message:read': (payload: { conversationId: number; userId: number; readAt: string }) => void
   'comment:like': (payload: { commentId: number; postId: number; like_count: number; userId: number; liked: boolean }) => void
+  'comment:typing': (payload: { postId: number; typing: boolean; user: User }) => void
+  'comment:new': (payload: { postId: number; comment: Comment }) => void
+  'comment:updated': (payload: { postId: number; comment: Comment }) => void
+  'comment:deleted': (payload: { postId: number; commentId: number }) => void
   'message:reaction': (payload: { messageId: number; conversationId: number; userId: number; reactions: { type: string; count: number }[] }) => void
   'notification:new': (notif: AppNotification) => void
   'notification:count': (payload: { userId: number; unreadCount: number | null }) => void
@@ -90,6 +94,10 @@ export function connectSocket(): Socket | null {
         }).catch(() => { refreshing = false })
       })
       socket = s
+      // Post comment rooms don't survive a reconnect — rejoin them all.
+      s.on('connect', () => {
+        for (const postId of postCommentRooms.keys()) s.emit('post:join', { postId })
+      })
       for (const p of pendingHandlers) if (p.active) attach(s, p)
       pendingHandlers.length = 0
       for (const [event, payload] of pendingEmits) s.emit(event, payload)
@@ -131,6 +139,27 @@ export function markRead(conversationId: number) {
 }
 export function sendTyping(conversationId: number, start: boolean) {
   emit(start ? 'typing:start' : 'typing:stop', { conversationId })
+}
+/** Join/leave a post's comment room (typing + live comment events).
+ * Refcounted: the feed thread and the photo-viewer panel can both be
+ * open on the same post; the room is left only when the last closes. */
+const postCommentRooms = new Map<number, number>()
+export function joinPostComments(postId: number) {
+  const n = (postCommentRooms.get(postId) ?? 0) + 1
+  postCommentRooms.set(postId, n)
+  if (n === 1) emit('post:join', { postId })
+}
+export function leavePostComments(postId: number) {
+  const n = (postCommentRooms.get(postId) ?? 0) - 1
+  if (n <= 0) {
+    postCommentRooms.delete(postId)
+    emit('post:leave', { postId })
+  } else {
+    postCommentRooms.set(postId, n)
+  }
+}
+export function sendCommentTyping(postId: number, typing: boolean) {
+  emit('comment:typing', { postId, typing })
 }
 export function announceOnline() {
   emit('presence:online', undefined)

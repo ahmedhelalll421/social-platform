@@ -414,6 +414,7 @@ model Comment {
   replies    Comment[] @relation("CommentReplies")
   body       String
   like_count Int      @default(0)
+  edited_at  DateTime?
   created_at DateTime @default(now())
   updated_at DateTime @updatedAt
 

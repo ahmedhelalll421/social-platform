@@ -122,7 +122,11 @@ export interface Comment {
   liked?: boolean
   liked_by_me?: boolean
   replies?: Comment[]
+  /** Set when the author edited the comment ("Edited · تم التعديل"). */
+  edited_at?: string | null
+  edited?: boolean
   created_at: string
+  updated_at?: string
 }
 
 export interface Page<T> {
