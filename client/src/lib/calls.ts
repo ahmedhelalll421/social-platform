@@ -52,12 +52,33 @@ export function isTurnConfigured(): boolean {
   return !!import.meta.env.VITE_TURN_URL
 }
 
+// Emit with an ack deadline. Without this, a dead/reconnecting socket
+// buffers the emit forever and the UI silently does nothing (the
+// "Accept does nothing" bug). On timeout / no socket the ack fires
+// with a synthetic error so callers can toast + let the user retry.
+const ACK_TIMEOUT_MS = 8_000
+type AckError = { error: { code: string; message: string } }
+function emitWithAck(event: string, payload: unknown, ack?: (res: unknown) => void) {
+  const s = getSocket()
+  if (!s) {
+    ack?.({ error: { code: 'not_connected', message: 'Not connected · مفيش اتصال' } } satisfies AckError)
+    return
+  }
+  if (!ack) { s.emit(event, payload); return }
+  let done = false
+  const finish = (res: unknown) => { if (!done) { done = true; ack(res) } }
+  const timer = window.setTimeout(() => {
+    finish({ error: { code: 'ack_timeout', message: 'No response from server — check your connection and try again · السيرفر مش بيرد، اتأكد من النت وجرّب تاني' } } satisfies AckError)
+  }, ACK_TIMEOUT_MS)
+  s.emit(event, payload, (res: unknown) => { window.clearTimeout(timer); finish(res) })
+}
+
 export function emitCallInvite(payload: { conversationId?: number; userId?: number; kind: CallKind }, ack?: (res: unknown) => void) {
-  getSocket()?.emit('call:invite', payload, ack)
+  emitWithAck('call:invite', payload, ack)
 }
 
 export function emitCallAccept(callId: number, ack?: (res: unknown) => void) {
-  getSocket()?.emit('call:accept', { callId }, ack)
+  emitWithAck('call:accept', { callId }, ack)
 }
 
 export function emitCallReject(callId: number, ack?: (res: unknown) => void) {
@@ -73,7 +94,7 @@ export function emitCallSignal(callId: number, to: number, data: CallSignalData)
 }
 
 export function emitCallJoinGroup(callId: number, ack?: (res: unknown) => void) {
-  getSocket()?.emit('call:join-group', { callId }, ack)
+  emitWithAck('call:join-group', { callId }, ack)
 }
 
 export function emitCallLeave(callId: number, ack?: (res: unknown) => void) {

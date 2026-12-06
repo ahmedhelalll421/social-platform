@@ -64,8 +64,11 @@ export function connectSocket(): Socket | null {
       const s = io(import.meta.env.VITE_API_URL || '', {
         auth: { token: getToken() || undefined },
         reconnection: true,
-        reconnectionAttempts: 10,
+        // Never give up permanently: a dead socket buffers call emits
+        // forever and Accept silently does nothing.
+        reconnectionAttempts: Infinity,
         reconnectionDelay: 1000,
+        reconnectionDelayMax: 5000,
         transports: ['websocket', 'polling'],
       })
       socketToken = token

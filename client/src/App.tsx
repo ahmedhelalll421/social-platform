@@ -4,7 +4,11 @@ import { AuthProvider, useAuth } from './context/AuthContext'
 import { CallProvider } from './context/CallContext'
 import { ToastProvider } from './context/ToastContext'
 import { ThemeProvider } from './context/ThemeContext'
-const CallModal = lazy(() => import('./components/CallModal'))
+// Eager, not lazy: after tapping Accept the call screen must appear
+// instantly — a lazy chunk over a slow connection (or a stale chunk
+// hash after a deploy) left a blank screen that looked like Accept
+// did nothing.
+import CallModal from './components/CallModal'
 import IncomingCallBanner from './components/IncomingCallBanner'
 import Navbar from './components/Navbar'
 import TopProgressBar from './components/TopProgressBar'
@@ -102,9 +106,7 @@ export default function App() {
               <Shell />
             </BrowserRouter>
             <IncomingCallBanner />
-            <Suspense fallback={null}>
-              <CallModal />
-            </Suspense>
+            <CallModal />
           </CallProvider>
         </AuthProvider>
       </ToastProvider>

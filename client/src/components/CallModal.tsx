@@ -21,6 +21,8 @@ export default function CallModal() {
   const [localStream, setLocalStream] = useState<MediaStream | null>(null)
   const [remoteStreams, setRemoteStreams] = useState<Record<number, MediaStream>>({})
   const [error, setError] = useState<string | null>(null)
+  const [mediaState, setMediaState] = useState<'acquiring' | 'ready' | 'denied'>('acquiring')
+  const [mediaAttempt, setMediaAttempt] = useState(0)
   const [muted, setMuted] = useState(false)
   const [camOff, setCamOff] = useState(false)
   const [speakerOn, setSpeakerOn] = useState(true)
@@ -125,18 +127,20 @@ export default function CallModal() {
     }
   }, [createPeer, user?.id, markAnswered])
 
-  // Acquire media + wire signaling for this call.
+  // Acquire media (separate from signaling so Retry can re-run it
+  // without dropping the call — the old Retry reloaded the page).
   useEffect(() => {
     if (!active) return
     let cancelled = false
     setError(null)
-    setSeconds(0)
-    const timer = window.setInterval(() => {
-      if (activeRef.current?.answered) setSeconds((s) => s + 1)
-    }, 1000)
+    setMediaState('acquiring')
 
     const acquire = async (withVideo: boolean): Promise<MediaStream | null> => {
       try {
+        if (!navigator.mediaDevices?.getUserMedia) {
+          setError('Microphone/camera is not available in this browser · الميكروفون/الكاميرا مش متاحين في المتصفح ده')
+          return null
+        }
         return await navigator.mediaDevices.getUserMedia({
           audio: true,
           video: withVideo ? { width: { ideal: 1280 }, height: { ideal: 720 } } : false,
@@ -146,17 +150,17 @@ export default function CallModal() {
           // Camera failed but mic may work: fall back to audio-only.
           try {
             const audioOnly = await navigator.mediaDevices.getUserMedia({ audio: true, video: false })
-            setError('Camera unavailable — continuing with audio only.')
+            setError('Camera unavailable — continuing with audio only · الكاميرا مش متاحة، مكملين صوت بس')
             return audioOnly
           } catch { /* fall through to the denial message */ }
         }
         const err = e as DOMException
         setError(
           err?.name === 'NotAllowedError'
-            ? 'Microphone/camera access was denied. Allow access in your browser site settings, then rejoin the call.'
+            ? 'Microphone/camera access was denied. Allow access in your browser site settings, then tap Retry · تم رفض إذن الميكروفون/الكاميرا. اسمح بيه من إعدادات الموقع في المتصفح وبعدين دوس إعادة المحاولة'
             : err?.name === 'NotFoundError'
-              ? 'No microphone or camera was found on this device.'
-              : `Could not access microphone/camera (${err?.name || 'unknown error'}).`
+              ? 'No microphone or camera was found on this device · مفيش ميكروفون أو كاميرا على الجهاز ده'
+              : `Could not access microphone/camera (${err?.name || 'unknown error'}) · مش قادرين نوصل للميكروفون/الكاميرا`
         )
         return null
       }
@@ -164,12 +168,35 @@ export default function CallModal() {
 
     acquire(active.kind === 'video').then((stream) => {
       if (cancelled) { stream?.getTracks().forEach((t) => t.stop()); return }
-      if (!stream) return
+      if (!stream) { setMediaState('denied'); return }
       localStreamRef.current = stream
       setLocalStream(stream)
+      setMediaState('ready')
       // I joined: offer to every peer already in the call.
       for (const peerId of active.peers) void makeOffer(peerId)
+      // Stream arrived late (permission granted after a peer connected
+      // without our tracks): add tracks + renegotiate so they hear us.
+      for (const [peerId, pc] of pcs.current) {
+        if (active.peers.includes(peerId)) continue
+        const senders = pc.getSenders()
+        let added = false
+        stream.getTracks().forEach((t) => {
+          if (!senders.some((s) => s.track === t)) { pc.addTrack(t, stream); added = true }
+        })
+        if (added) void makeOffer(peerId)
+      }
     })
+    return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active?.callId, mediaAttempt])
+
+  // Wire signaling + timer for this call.
+  useEffect(() => {
+    if (!active) return
+    setSeconds(0)
+    const timer = window.setInterval(() => {
+      if (activeRef.current?.answered) setSeconds((s) => s + 1)
+    }, 1000)
 
     const socket = getSocket()
     const onSignal = (p: { callId: number; from: number; data: CallSignalData }) => {
@@ -189,7 +216,6 @@ export default function CallModal() {
     socket?.on('call:participant-left', onLeft)
 
     return () => {
-      cancelled = true
       window.clearInterval(timer)
       socket?.off('call:signal', onSignal)
       socket?.off('call:participant-joined', onJoined)
@@ -242,11 +268,20 @@ export default function CallModal() {
           <button onClick={end} className="rounded-full bg-white/10 px-3.5 py-1.5 text-xs font-semibold text-white ring-1 ring-inset ring-white/10 transition-all hover:bg-white/15 active:scale-95">End</button>
         </div>
 
+        {mediaState === 'acquiring' && !error && (
+          <div className="mx-5 mb-3 flex items-center gap-2.5 rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-zinc-300">
+            <span className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-white/25 border-t-white" aria-hidden="true" />
+            {isVideo
+              ? 'Allow microphone & camera access when your browser asks · اسمح بإذن الميكروفون والكاميرا لما المتصفح يطلب'
+              : 'Allow microphone access when your browser asks · اسمح بإذن الميكروفون لما المتصفح يطلب'}
+          </div>
+        )}
+
         {error && (
           <div className="mx-5 mb-3 rounded-2xl border border-amber-500/40 bg-amber-500/15 px-4 py-3 text-sm leading-relaxed text-amber-200">
             {error}
             <div className="mt-2 flex gap-2">
-              <button onClick={() => window.location.reload()} className="rounded-full bg-amber-400 px-3 py-1.5 text-xs font-semibold text-zinc-950 shadow-sm transition-all hover:bg-amber-300 active:scale-95">Retry (reload)</button>
+              <button onClick={() => setMediaAttempt((n) => n + 1)} className="rounded-full bg-amber-400 px-3 py-1.5 text-xs font-semibold text-zinc-950 shadow-sm transition-all hover:bg-amber-300 active:scale-95">Retry · إعادة المحاولة</button>
               <button onClick={end} className="rounded-full bg-white/10 px-3 py-1.5 text-xs font-semibold text-white ring-1 ring-inset ring-white/10 transition-all hover:bg-white/15 active:scale-95">End call</button>
             </div>
           </div>
@@ -296,12 +331,24 @@ export default function CallModal() {
 
         <div className="flex flex-wrap items-center justify-center gap-2.5 px-5 pb-5 pt-2">
           <button
-            onClick={() => setMuted((m) => !m)}
+            onClick={() => {
+              if (!localStreamRef.current?.getAudioTracks().length) {
+                toast('Microphone not available yet — allow access first · الميكروفون مش متاح لسه، اسمح بالإذن الأول', 'error')
+                return
+              }
+              setMuted((m) => !m)
+            }}
             className={`rounded-full px-4 py-2.5 text-sm font-semibold ring-1 ring-inset transition-all active:scale-95 ${muted ? 'bg-amber-400 text-zinc-950 ring-amber-300/50 shadow-sm hover:bg-amber-300' : 'bg-white/10 ring-white/10 hover:bg-white/15'}`}
           ><span className="inline-flex items-center gap-2">{muted ? <><IconMicOff size={17} /> Unmute</> : <><IconMic size={17} /> Mute</>}</span></button>
           {isVideo && (
             <button
-              onClick={() => setCamOff((c) => !c)}
+              onClick={() => {
+                if (!localStreamRef.current?.getVideoTracks().length) {
+                  toast('Camera not available — audio only · الكاميرا مش متاحة، صوت بس', 'error')
+                  return
+                }
+                setCamOff((c) => !c)
+              }}
               className={`rounded-full px-4 py-2.5 text-sm font-semibold ring-1 ring-inset transition-all active:scale-95 ${camOff ? 'bg-amber-400 text-zinc-950 ring-amber-300/50 shadow-sm hover:bg-amber-300' : 'bg-white/10 ring-white/10 hover:bg-white/15'}`}
             ><span className="inline-flex items-center gap-2">{camOff ? <><IconVideoOff size={17} /> Camera off</> : <><IconVideo size={17} /> Camera on</>}</span></button>
           )}

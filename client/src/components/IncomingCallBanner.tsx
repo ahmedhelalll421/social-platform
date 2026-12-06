@@ -6,7 +6,7 @@ import { Avatar } from './ui'
 import { IconPhone, IconVideo } from './icons'
 
 export default function IncomingCallBanner() {
-  const { incoming, acceptIncoming, rejectIncoming } = useCall()
+  const { incoming, accepting, acceptIncoming, rejectIncoming } = useCall()
   if (!incoming) return null
   const initiator = incoming.initiator
   const name = initiator ? displayName(initiator as never) : 'Unknown · غير معروف'
@@ -27,7 +27,9 @@ export default function IncomingCallBanner() {
           {initiator?.username && <p className="mt-1 text-sm text-zinc-400">@{initiator.username}</p>}
           <p className="mt-3 inline-flex items-center gap-2 text-sm font-medium text-zinc-300">
             {isVideo ? <IconVideo size={16} /> : <IconPhone size={16} />}
-            {isVideo ? 'Incoming video call · مكالمة فيديو واردة…' : 'Incoming voice call · مكالمة صوتية واردة…'}
+            {accepting
+              ? 'Connecting… · جارٍ التوصيل…'
+              : isVideo ? 'Incoming video call · مكالمة فيديو واردة…' : 'Incoming voice call · مكالمة صوتية واردة…'}
           </p>
         </div>
       </div>
@@ -35,8 +37,9 @@ export default function IncomingCallBanner() {
         <div className="flex flex-col items-center gap-2">
           <button
             onClick={rejectIncoming}
+            disabled={accepting}
             aria-label="Decline call · رفض المكالمة"
-            className="flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-b from-rose-500 to-rose-600 text-white shadow-lg shadow-rose-950/50 transition-transform hover:scale-105 active:scale-95"
+            className="flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-b from-rose-500 to-rose-600 text-white shadow-lg shadow-rose-950/50 transition-transform hover:scale-105 active:scale-95 disabled:opacity-40"
           >
             <IconPhone size={28} className="rotate-[135deg]" />
           </button>
@@ -45,12 +48,15 @@ export default function IncomingCallBanner() {
         <div className="flex flex-col items-center gap-2">
           <button
             onClick={acceptIncoming}
+            disabled={accepting}
             aria-label="Accept call · قبول المكالمة"
-            className="flex h-16 w-16 animate-bounce items-center justify-center rounded-full bg-gradient-to-b from-emerald-500 to-emerald-600 text-white shadow-lg shadow-emerald-950/50 transition-transform hover:scale-105 active:scale-95"
+            className={`flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-b from-emerald-500 to-emerald-600 text-white shadow-lg shadow-emerald-950/50 transition-transform hover:scale-105 active:scale-95 disabled:opacity-70 ${accepting ? '' : 'animate-bounce'}`}
           >
-            {isVideo ? <IconVideo size={28} /> : <IconPhone size={28} />}
+            {accepting
+              ? <span className="h-7 w-7 animate-spin rounded-full border-[3px] border-white/30 border-t-white" aria-hidden="true" />
+              : isVideo ? <IconVideo size={28} /> : <IconPhone size={28} />}
           </button>
-          <span className="text-xs font-medium text-zinc-300">Accept · قبول</span>
+          <span className="text-xs font-medium text-zinc-300">{accepting ? 'Connecting… · توصيل…' : 'Accept · قبول'}</span>
         </div>
       </div>
     </div>
