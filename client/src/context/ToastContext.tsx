@@ -11,6 +11,10 @@ export const useToast = () => useContext(Ctx)
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([])
   const toast = useCallback((message: string, kind: ToastKind = 'info') => {
+    // Dedupe identical toasts fired twice for the same event.
+    let duplicate = false
+    setToasts((t) => { duplicate = t.some((x) => x.message === message && x.kind === kind); return t })
+    if (duplicate) return
     const id = Date.now() + Math.random()
     setToasts((t) => [...t, { id, message, kind }])
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4000)

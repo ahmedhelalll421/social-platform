@@ -79,3 +79,7 @@ export function emitCallJoinGroup(callId: number, ack?: (res: unknown) => void) 
 export function emitCallLeave(callId: number, ack?: (res: unknown) => void) {
   getSocket()?.emit('call:leave', { callId }, ack)
 }
+
+export function emitCallHeartbeat(callId: number) {
+  getSocket()?.emit('call:heartbeat', { callId })
+}

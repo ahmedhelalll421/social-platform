@@ -10,6 +10,13 @@
 'use strict';
 
 const { getDb, nowIso, isBlocked } = require('./_shims');
+const presence = require('./presence');
+
+const RING_TIMEOUT_MS = 45_000;
+const RING_STALE_MS = 55_000; // sweeper grace past the ring timer
+const HEARTBEAT_STALE_MS = 90_000; // active call, nobody heartbeating
+const ORPHAN_ACTIVE_MS = 15 * 60_000; // active in DB, unknown to this process
+const MAX_CALL_MS = 4 * 60 * 60_000;
 
 // callId -> { id, conversationId, initiatorId, kind, status, participants: Map<userId, {joinedAt, socketId}> }
 const activeCalls = new Map();
@@ -41,17 +48,37 @@ function callDurationSec(row) {
 async function serializeCall(db, row, viewerId) {
   if (!row) return null;
   const prisma = db || getDb();
-  const participants = await prisma.callParticipant.findMany({
+  let participants = await prisma.callParticipant.findMany({
     where: { call_id: row.id },
     include: {
       user: { select: { username: true, display_name: true, avatar_url: true } },
     },
     orderBy: { id: 'asc' },
   });
+  // Legacy calls (before invitee rows existed) only have the initiator as
+  // a participant, which rendered as "Unknown" in the Calls tab. Fill in
+  // the other conversation members so history always names the peer.
+  if (participants.length < 2 && row.conversation_id) {
+    const members = await prisma.conversationMember.findMany({
+      where: { conversation_id: row.conversation_id },
+      include: { user: { select: { username: true, display_name: true, avatar_url: true } } },
+    });
+    const known = new Set(participants.map((x) => x.user_id));
+    for (const m of members) {
+      if (!known.has(m.user_id)) {
+        participants.push({ user_id: m.user_id, user: m.user, joined_at: null, left_at: null });
+      }
+    }
+  }
+  const initiator = await prisma.user.findUnique({
+    where: { id: row.initiator_id },
+    select: { id: true, username: true, display_name: true, avatar_url: true },
+  });
   return {
     id: row.id,
     conversationId: row.conversation_id,
     initiatorId: row.initiator_id,
+    initiator,
     kind: row.kind,
     status: row.status,
     // Messenger-style classification for the viewer.
@@ -73,7 +100,7 @@ async function serializeCall(db, row, viewerId) {
   };
 }
 
-async function createCallRecord(db, { conversationId, initiatorId, kind, inviteeIds }) {
+async function createCallRecord(db, { conversationId, initiatorId, kind, inviteeIds, socketId }) {
   const prisma = db || getDb();
   const now = new Date(nowIso());
   const created = await prisma.call.create({
@@ -104,7 +131,12 @@ async function createCallRecord(db, { conversationId, initiatorId, kind, invitee
     initiatorId,
     kind,
     status: 'ringing',
-    participants: new Map([[initiatorId, { joinedAt: now.toISOString(), socketId: null }]]),
+    participants: new Map([[initiatorId, {
+      joinedAt: now.toISOString(),
+      socketIds: new Set(socketId ? [socketId] : []),
+      lastSeenAt: Date.now(),
+    }]]),
+    lastHeartbeatAt: Date.now(),
   };
   activeCalls.set(created.id, call);
   return call;
@@ -123,9 +155,32 @@ async function markParticipantJoined(db, callId, userId, socketId) {
     update: { joined_at: now, left_at: null },
     create: { call_id: Number(callId), user_id: userId, joined_at: now },
   });
-  const call = activeCalls.get(Number(callId));
+  let call = activeCalls.get(Number(callId));
+  if (!call) {
+    // Server restarted mid-call: rebuild in-memory state from the DB so
+    // the call can continue instead of being orphaned.
+    const row = await getCallRow(prisma, callId);
+    if (row && (row.status === 'ringing' || row.status === 'active')) {
+      call = {
+        id: row.id, conversationId: row.conversation_id, initiatorId: row.initiator_id,
+        kind: row.kind, status: row.status, participants: new Map(), lastHeartbeatAt: Date.now(),
+      };
+      const joined = await prisma.callParticipant.findMany({
+        where: { call_id: row.id, joined_at: { not: null }, left_at: null },
+        select: { user_id: true, joined_at: true },
+      });
+      for (const j of joined) {
+        call.participants.set(j.user_id, { joinedAt: j.joined_at, socketIds: new Set(), lastSeenAt: Date.now() });
+      }
+      activeCalls.set(row.id, call);
+    }
+  }
   if (call) {
-    call.participants.set(userId, { joinedAt: now.toISOString(), socketId: socketId || null });
+    const prev = call.participants.get(userId);
+    const socketIds = prev && prev.socketIds ? prev.socketIds : new Set();
+    if (socketId) socketIds.add(socketId);
+    call.participants.set(userId, { joinedAt: now.toISOString(), socketIds, lastSeenAt: Date.now() });
+    call.lastHeartbeatAt = Date.now();
     if (call.status === 'ringing') call.status = 'active';
   }
   await prisma.call.updateMany({
@@ -171,6 +226,76 @@ async function conversationMemberIds(db, conversationId, exceptUserId) {
   return rows.map((r) => r.user_id);
 }
 
+
+
+/** Joined-and-still-in participant count (invitees who never answered
+ *  have joined_at null and must NOT keep a call alive). */
+async function joinedRemaining(db, callId) {
+  const prisma = db || getDb();
+  return prisma.callParticipant.count({
+    where: { call_id: Number(callId), joined_at: { not: null }, left_at: null },
+  });
+}
+
+function touchHeartbeat(callId, userId, socketId) {
+  const call = activeCalls.get(Number(callId));
+  if (!call) return false;
+  call.lastHeartbeatAt = Date.now();
+  const p = call.participants.get(Number(userId));
+  if (p) {
+    p.lastSeenAt = Date.now();
+    if (socketId) { if (!p.socketIds) p.socketIds = new Set(); p.socketIds.add(socketId); }
+  }
+  return true;
+}
+
+/** Remove one socket from a participant; true if the user still has
+ *  another socket in the call (multi-tab), false if fully gone. */
+function removeSocket(callId, userId, socketId) {
+  const call = activeCalls.get(Number(callId));
+  const p = call && call.participants.get(Number(userId));
+  if (!p || !p.socketIds) return false;
+  p.socketIds.delete(socketId);
+  return p.socketIds.size > 0;
+}
+
+function isStale(row, now = Date.now()) {
+  const started = new Date(row.started_at).getTime();
+  if (row.status === 'ringing') return now - started > RING_STALE_MS;
+  if (row.status !== 'active') return false;
+  if (now - started > MAX_CALL_MS) return true;
+  const mem = activeCalls.get(row.id);
+  if (mem) return now - (mem.lastHeartbeatAt || started) > HEARTBEAT_STALE_MS;
+  // Unknown to this process (restart/deploy orphan): stale once the
+  // initiator is offline and some grace has passed, or after 15 min.
+  const answered = row.answered_at ? new Date(row.answered_at).getTime() : started;
+  if (now - answered > ORPHAN_ACTIVE_MS) return true;
+  return now - answered > 2 * 60_000 && !presence.isOnline(row.initiator_id);
+}
+
+/**
+ * Expire stale ringing/active calls (lost ring timers, crashed clients,
+ * server restarts) so they never block a conversation forever.
+ * Returns the expired rows after finalizing each.
+ */
+async function expireStaleCalls(db, { conversationId } = {}) {
+  const prisma = db || getDb();
+  const rows = await prisma.call.findMany({
+    where: {
+      status: { in: ['ringing', 'active'] },
+      ...(conversationId ? { conversation_id: conversationId } : {}),
+    },
+  });
+  const expired = [];
+  for (const row of rows) {
+    if (!isStale(row)) continue;
+    const finalStatus = row.status === 'ringing' || !row.answered_at ? 'missed' : 'ended';
+    await endCallRecord(prisma, row.id, finalStatus);
+    await finalizeCall(prisma, row.id);
+    expired.push({ ...row, status: finalStatus });
+  }
+  return expired;
+}
 
 /**
  * Finalize a call that just reached a terminal status: insert the
@@ -256,4 +381,10 @@ module.exports = {
   conversationMemberIds,
   finalizeCall,
   callDurationSec,
+  joinedRemaining,
+  touchHeartbeat,
+  removeSocket,
+  expireStaleCalls,
+  isStale,
+  RING_TIMEOUT_MS,
 };

@@ -49,6 +49,7 @@ export interface CallHistoryItem {
   id: number
   conversationId: number | null
   initiatorId: number
+  initiator?: { id: number; username: string; display_name?: string | null; avatar_url?: string | null } | null
   kind: 'voice' | 'video'
   status: 'ringing' | 'active' | 'ended' | 'rejected' | 'missed'
   direction?: 'incoming' | 'outgoing' | null

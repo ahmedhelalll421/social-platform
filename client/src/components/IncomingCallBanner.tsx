@@ -1,32 +1,57 @@
-// Incoming-call banner — fixed toast with Accept / Reject.
-// Shown by App whenever CallContext has an incoming invite.
+// Incoming-call overlay — full-screen, Messenger-style, shown wherever
+// the user is in the app. Ringtone/vibration are owned by CallContext.
 import { useCall } from '../context/CallContext'
 import { displayName } from '../lib/api'
+import { Avatar } from './ui'
+import { IconPhone, IconVideo } from './icons'
 
 export default function IncomingCallBanner() {
   const { incoming, acceptIncoming, rejectIncoming } = useCall()
   if (!incoming) return null
-  const name = incoming.initiator ? displayName(incoming.initiator as never) : `User ${incoming.initiatorId}`
+  const initiator = incoming.initiator
+  const name = initiator ? displayName(initiator as never) : 'Unknown · غير معروف'
+  const isVideo = incoming.kind === 'video'
   return (
-    <div className="fixed bottom-5 right-5 z-50 w-[calc(100vw-2.5rem)] max-w-80 rounded-3xl border border-white/10 bg-zinc-900/95 p-4 text-white shadow-pop ring-1 ring-white/5 backdrop-blur-xl animate-slide-up">
-      <div className="flex items-center gap-3">
-        <span className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gradient-to-b from-brand-500 to-brand-600 shadow-brand" aria-hidden="true">
-          <span className="absolute inset-0 animate-ring-pulse rounded-full bg-brand-500/40" />
-          <span className="absolute inset-0 animate-ring-pulse rounded-full bg-brand-500/30 [animation-delay:0.5s]" />
-          <span className="relative h-2.5 w-2.5 rounded-full bg-white" />
+    <div className="fixed inset-0 z-[90] flex flex-col items-center justify-between bg-zinc-950/95 px-6 py-14 text-white backdrop-blur-xl animate-fade-in" role="alertdialog" aria-label={`Incoming ${incoming.kind} call from ${name}`}>
+      <div className="flex flex-col items-center gap-4 pt-10 text-center">
+        <span className="relative">
+          <span className="absolute inset-0 animate-ring-pulse rounded-full bg-brand-500/40" aria-hidden="true" />
+          <span className="absolute inset-0 animate-ring-pulse rounded-full bg-brand-500/30 [animation-delay:0.5s]" aria-hidden="true" />
+          <Avatar
+            user={initiator ? { id: initiator.id, username: initiator.username, display_name: initiator.display_name, avatar_url: initiator.avatar_url } : undefined}
+            size={112}
+          />
         </span>
-        <div className="min-w-0">
-          <p className="text-sm font-semibold">Incoming {incoming.kind === 'video' ? 'video' : 'voice'} call</p>
-          <p className="mt-0.5 truncate text-sm text-zinc-300">{name} is calling…</p>
+        <div>
+          <p className="text-2xl font-bold tracking-tight">{name}</p>
+          {initiator?.username && <p className="mt-1 text-sm text-zinc-400">@{initiator.username}</p>}
+          <p className="mt-3 inline-flex items-center gap-2 text-sm font-medium text-zinc-300">
+            {isVideo ? <IconVideo size={16} /> : <IconPhone size={16} />}
+            {isVideo ? 'Incoming video call · مكالمة فيديو واردة…' : 'Incoming voice call · مكالمة صوتية واردة…'}
+          </p>
         </div>
       </div>
-      <div className="mt-4 flex gap-2">
-        <button onClick={acceptIncoming} className="flex-1 rounded-full bg-gradient-to-b from-emerald-500 to-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-emerald-950/40 transition-all hover:from-emerald-600 hover:to-emerald-700 active:scale-[0.97]">
-          Accept
-        </button>
-        <button onClick={rejectIncoming} className="btn-danger flex-1 !py-2.5">
-          Reject
-        </button>
+      <div className="flex w-full max-w-sm items-end justify-around pb-6">
+        <div className="flex flex-col items-center gap-2">
+          <button
+            onClick={rejectIncoming}
+            aria-label="Decline call · رفض المكالمة"
+            className="flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-b from-rose-500 to-rose-600 text-white shadow-lg shadow-rose-950/50 transition-transform hover:scale-105 active:scale-95"
+          >
+            <IconPhone size={28} className="rotate-[135deg]" />
+          </button>
+          <span className="text-xs font-medium text-zinc-300">Decline · رفض</span>
+        </div>
+        <div className="flex flex-col items-center gap-2">
+          <button
+            onClick={acceptIncoming}
+            aria-label="Accept call · قبول المكالمة"
+            className="flex h-16 w-16 animate-bounce items-center justify-center rounded-full bg-gradient-to-b from-emerald-500 to-emerald-600 text-white shadow-lg shadow-emerald-950/50 transition-transform hover:scale-105 active:scale-95"
+          >
+            {isVideo ? <IconVideo size={28} /> : <IconPhone size={28} />}
+          </button>
+          <span className="text-xs font-medium text-zinc-300">Accept · قبول</span>
+        </div>
       </div>
     </div>
   )

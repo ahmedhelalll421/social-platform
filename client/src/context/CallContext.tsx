@@ -1,10 +1,13 @@
-// Call state shared across the app: incoming-call banner + active call modal.
-// The provider listens for `call:incoming` / `call:ended` / `call:rejected`
-// on the socket; CallModal (components/CallModal.tsx) owns the actual
-// RTCPeerConnections and media once a call becomes active.
+// Call state shared across the app: incoming-call overlay + active call.
+// Owns ringtone/ringback, heartbeats (so the server can expire dead
+// calls), friendly error messages, and rejoin-after-refresh.
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { getSocket, onSocket } from '../lib/socket'
-import { emitCallAccept, emitCallEnd, emitCallInvite, emitCallReject, type CallInvite, type CallKind } from '../lib/calls'
+import {
+  emitCallAccept, emitCallEnd, emitCallHeartbeat, emitCallInvite, emitCallJoinGroup,
+  emitCallReject, type CallInvite, type CallKind,
+} from '../lib/calls'
+import { primeRingtone, startRingtone, stopRingtone } from '../lib/ringtone'
 import { useToast } from './ToastContext'
 
 export interface ActiveCall {
@@ -12,22 +15,27 @@ export interface ActiveCall {
   conversationId: number | null
   kind: CallKind
   isInitiator: boolean
-  /** Peer user ids already in the call (from the accept/join ack). */
   peers: number[]
+  peerName?: string
+  peerAvatar?: string | null
+  /** True once the other side answered (ringback stops, timer runs). */
+  answered: boolean
 }
 
 interface CallContextValue {
   incoming: CallInvite | null
   active: ActiveCall | null
-  startCall: (opts: { conversationId?: number; userId?: number; kind: CallKind }) => void
+  startCall: (opts: { conversationId?: number; userId?: number; kind: CallKind; peerName?: string; peerAvatar?: string | null }) => void
   acceptIncoming: () => void
   rejectIncoming: () => void
   endActiveCall: () => void
   clearActive: () => void
   setActivePeers: (peers: number[]) => void
+  markAnswered: () => void
 }
 
 const CallContext = createContext<CallContextValue | null>(null)
+const STORAGE_KEY = 'social_active_call'
 
 export function useCall(): CallContextValue {
   const ctx = useContext(CallContext)
@@ -35,9 +43,22 @@ export function useCall(): CallContextValue {
   return ctx
 }
 
-/** Like useCall but returns null outside the provider (for optional wiring). */
 export function useCallOptional(): CallContextValue | null {
   return useContext(CallContext)
+}
+
+function friendlyCallError(raw?: string): string {
+  const m = raw || ''
+  if (/already has an active call|already an active call|call_busy/i.test(m)) {
+    return 'There is already an active call in this conversation · فيه مكالمة شغالة في المحادثة دي'
+  }
+  if (/already (ended|missed|rejected)|call_ended/i.test(m)) {
+    return 'This call has already ended · المكالمة دي انتهت خلاص'
+  }
+  if (/blocked/i.test(m)) return 'You cannot call this user · مش تقدر تتصل بالمستخدم ده'
+  if (/not.*member|not invited/i.test(m)) return 'You are not part of this call · انت مش طرف في المكالمة دي'
+  if (/not found/i.test(m)) return 'Call not found · المكالمة مش موجودة'
+  return m || 'Call failed · فشلت المكالمة'
 }
 
 export function CallProvider({ children }: { children: ReactNode }) {
@@ -45,81 +66,160 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const [active, setActive] = useState<ActiveCall | null>(null)
   const activeRef = useRef<ActiveCall | null>(null)
   activeRef.current = active
+  const incomingRef = useRef<CallInvite | null>(null)
+  incomingRef.current = incoming
   const { toast } = useToast()
+
+  useEffect(() => { primeRingtone() }, [])
+
+  // Ringtone / ringback follow call state.
+  useEffect(() => {
+    if (incoming && !active) startRingtone('incoming')
+    else if (active && active.isInitiator && !active.answered) startRingtone('ringback')
+    else stopRingtone()
+    return () => stopRingtone()
+  }, [incoming, active])
+
+  // Heartbeat while ringing/active so the server knows we're alive.
+  useEffect(() => {
+    const callId = active?.callId ?? incoming?.callId
+    if (!callId) return
+    emitCallHeartbeat(callId)
+    const t = window.setInterval(() => emitCallHeartbeat(callId), 15_000)
+    return () => window.clearInterval(t)
+  }, [active?.callId, incoming?.callId])
+
+  // Persist active call for refresh-rejoin.
+  useEffect(() => {
+    try {
+      if (active) sessionStorage.setItem(STORAGE_KEY, JSON.stringify(active))
+      else sessionStorage.removeItem(STORAGE_KEY)
+    } catch { /* ignore */ }
+  }, [active])
+
+  // Rejoin after a page refresh mid-call.
+  useEffect(() => {
+    let saved: ActiveCall | null = null
+    try { saved = JSON.parse(sessionStorage.getItem(STORAGE_KEY) || 'null') } catch { saved = null }
+    if (!saved?.callId) return
+    const t = window.setTimeout(() => {
+      if (activeRef.current) return
+      emitCallJoinGroup(saved.callId, (res) => {
+        const r = res as { callId?: number; peers?: number[]; error?: unknown }
+        if (r?.callId && !r.error) {
+          setActive({ ...saved, peers: r.peers ?? [], answered: true })
+        } else {
+          try { sessionStorage.removeItem(STORAGE_KEY) } catch { /* ignore */ }
+        }
+      })
+    }, 1500)
+    return () => window.clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   useEffect(() => {
     const offIncoming = onSocket('call:incoming', (raw) => {
       const inv = raw as CallInvite
-      // Don't interrupt an active call with a second incoming banner.
-      if (activeRef.current) return
+      if (activeRef.current) {
+        // Busy: auto-reject so the caller hears a proper decline.
+        emitCallReject(inv.callId)
+        return
+      }
       setIncoming(inv)
     })
-    const offEnded = onSocket('call:ended', (raw) => {
+    const offAccepted = onSocket('call:accepted', (raw) => {
       const p = raw as { callId: number }
+      setActive((cur) => (cur && cur.callId === p.callId ? { ...cur, answered: true } : cur))
+    })
+    const offEnded = onSocket('call:ended', (raw) => {
+      const p = raw as { callId: number; reason?: string }
+      if (incomingRef.current?.callId === p.callId) toast('Missed call · مكالمة فائتة', 'info')
       setIncoming((cur) => (cur && cur.callId === p.callId ? null : cur))
       setActive((cur) => (cur && cur.callId === p.callId ? null : cur))
     })
     const offRejected = onSocket('call:rejected', (raw) => {
       const p = raw as { callId: number; userId: number }
-      // If the callee rejected our outgoing call, close our active view.
+      if (activeRef.current?.callId === p.callId && activeRef.current.isInitiator) {
+        toast('Call declined · تم رفض المكالمة', 'info')
+      }
       setActive((cur) => (cur && cur.callId === p.callId && cur.isInitiator ? null : cur))
       setIncoming((cur) => (cur && cur.callId === p.callId ? null : cur))
     })
     const offError = onSocket('call:error', (raw) => {
       const p = raw as { code: string; message: string }
-      toast(p.message || 'Call failed', 'error')
+      toast(friendlyCallError(p.message), 'error')
     })
-    return () => { offIncoming(); offEnded(); offRejected(); offError() }
+    return () => { offIncoming(); offAccepted(); offEnded(); offRejected(); offError() }
   }, [toast])
 
-  const startCall = useCallback((opts: { conversationId?: number; userId?: number; kind: CallKind }) => {
+  const startCall = useCallback((opts: { conversationId?: number; userId?: number; kind: CallKind; peerName?: string; peerAvatar?: string | null }) => {
+    if (activeRef.current || incomingRef.current) {
+      toast('You are already in a call · انت في مكالمة أصلًا', 'error')
+      return
+    }
     const s = getSocket()
-    if (!s?.connected) { toast('Not connected — check your connection and try again', 'error'); return }
+    if (!s?.connected) { toast('Not connected — check your connection and try again · مفيش اتصال، جرّب تاني', 'error'); return }
     emitCallInvite(opts, (res) => {
       const r = res as { callId?: number; conversationId?: number; kind?: CallKind; error?: { message: string } }
       if (!r || r.error || !r.callId) {
-        toast(r?.error?.message || 'Could not start the call', 'error')
+        toast(friendlyCallError(r?.error?.message), 'error')
         return
       }
-      setActive({ callId: r.callId, conversationId: r.conversationId ?? opts.conversationId ?? null, kind: r.kind ?? opts.kind, isInitiator: true, peers: [] })
+      setActive({
+        callId: r.callId, conversationId: r.conversationId ?? opts.conversationId ?? null,
+        kind: r.kind ?? opts.kind, isInitiator: true, peers: [],
+        peerName: opts.peerName, peerAvatar: opts.peerAvatar, answered: false,
+      })
     })
   }, [toast])
 
   const acceptIncoming = useCallback(() => {
-    if (!incoming) return
-    const inv = incoming
+    const inv = incomingRef.current
+    if (!inv) return
+    stopRingtone()
     emitCallAccept(inv.callId, (res) => {
       const r = res as { callId?: number; conversationId?: number | null; kind?: CallKind; peers?: number[]; error?: { message: string } }
       if (!r || r.error || !r.callId) {
-        toast(r?.error?.message || 'Could not join the call', 'error')
+        toast(friendlyCallError(r?.error?.message), 'error')
         setIncoming(null)
         return
       }
       setIncoming(null)
-      setActive({ callId: r.callId, conversationId: r.conversationId ?? inv.conversationId, kind: r.kind ?? inv.kind, isInitiator: false, peers: r.peers ?? [] })
+      setActive({
+        callId: r.callId, conversationId: r.conversationId ?? inv.conversationId,
+        kind: r.kind ?? inv.kind, isInitiator: false, peers: r.peers ?? [],
+        peerName: inv.initiator?.display_name || inv.initiator?.username,
+        peerAvatar: inv.initiator?.avatar_url, answered: true,
+      })
     })
-  }, [incoming, toast])
+  }, [toast])
 
   const rejectIncoming = useCallback(() => {
-    if (!incoming) return
-    emitCallReject(incoming.callId)
+    const inv = incomingRef.current
+    if (!inv) return
+    stopRingtone()
+    emitCallReject(inv.callId)
     setIncoming(null)
-  }, [incoming])
+  }, [])
 
   const endActiveCall = useCallback(() => {
-    if (!active) return
-    emitCallEnd(active.callId)
+    const cur = activeRef.current
+    if (!cur) return
+    stopRingtone()
+    emitCallEnd(cur.callId)
     setActive(null)
-  }, [active])
+  }, [])
 
   const clearActive = useCallback(() => setActive(null), [])
-
   const setActivePeers = useCallback((peers: number[]) => {
     setActive((cur) => (cur ? { ...cur, peers } : cur))
   }, [])
+  const markAnswered = useCallback(() => {
+    setActive((cur) => (cur && !cur.answered ? { ...cur, answered: true } : cur))
+  }, [])
 
   return (
-    <CallContext.Provider value={{ incoming, active, startCall, acceptIncoming, rejectIncoming, endActiveCall, clearActive, setActivePeers }}>
+    <CallContext.Provider value={{ incoming, active, startCall, acceptIncoming, rejectIncoming, endActiveCall, clearActive, setActivePeers, markAnswered }}>
       {children}
     </CallContext.Provider>
   )

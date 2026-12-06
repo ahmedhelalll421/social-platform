@@ -47,16 +47,37 @@ function userIdOf(socket) {
   return null;
 }
 
+let sweeperStarted = false;
+function startSweeper(io) {
+  if (sweeperStarted || !io) return;
+  sweeperStarted = true;
+  const timer = setInterval(async () => {
+    try {
+      const expired = await callsSvc.expireStaleCalls(getDb());
+      for (const row of expired) {
+        io.to(`call:${row.id}`).emit('call:ended', { callId: row.id, reason: row.status });
+        const parts = await getDb().callParticipant.findMany({
+          where: { call_id: row.id }, select: { user_id: true },
+        }).catch(() => []);
+        for (const part of parts) io.to(`user:${part.user_id}`).emit('call:ended', { callId: row.id, reason: row.status });
+      }
+    } catch (e) { console.error('[socket/calls] sweeper failed:', e.message); }
+  }, 30_000);
+  if (timer.unref) timer.unref();
+}
+
 function register(ioOrSocket, socketOrIo, ctx) {
   const { io, socket } = detect(ioOrSocket, socketOrIo, ctx);
   if (!socket) return;
   const userId = userIdOf(socket);
   if (!userId) { socket.disconnect(true); return; }
   socket.data.userId = userId;
+  startSweeper(io);
   const db = () => getDb();
   const err = (code, message, ack) => {
-    socket.emit('call:error', { code, message });
+    // Ack XOR emit: doing both made the client toast the same error twice.
     if (typeof ack === 'function') ack({ error: { code, message } });
+    else socket.emit('call:error', { code, message });
   };
 
   function callRoom(callId) { return `call:${callId}`; }
@@ -138,15 +159,19 @@ function register(ioOrSocket, socketOrIo, ctx) {
       for (const otherId of others) {
         if (await isBlocked(d, userId, otherId)) return err('forbidden', 'Cannot call a user who blocked you or whom you blocked', ack);
       }
-      // One active call per conversation: end/deny a second invite while ringing/active.
+      // Clear stale ringing/active rows first (lost timers, crashed
+      // clients, restarts) so they can never block the conversation.
+      await callsSvc.expireStaleCalls(d, { conversationId: conversation.id });
       const busy = await d.call.findFirst({
         where: { conversation_id: conversation.id, status: { in: ['ringing', 'active'] } },
-        select: { id: true },
+        select: { id: true, initiator_id: true },
       });
-      if (busy) return err('conflict', 'This conversation already has an active call', ack);
+      if (busy) return err('call_busy', busy.initiator_id === userId
+        ? 'You already have a call ringing in this conversation · عندك مكالمة شغالة أصلًا في المحادثة دي'
+        : 'There is already an active call in this conversation · فيه مكالمة شغالة في المحادثة دي', ack);
 
       const call = await callsSvc.createCallRecord(d, {
-        conversationId: conversation.id, initiatorId: userId, kind, inviteeIds: others,
+        conversationId: conversation.id, initiatorId: userId, kind, inviteeIds: others, socketId: socket.id,
       });
       // Ring timeout: no answer in 45s => missed call (log row +
       // notification to callees via finalizeCall).
@@ -160,12 +185,12 @@ function register(ioOrSocket, socketOrIo, ctx) {
           for (const otherId of others) emitToUser(otherId, 'call:ended', { callId: call.id, reason: 'missed' });
           await callsSvc.finalizeCall(d, call.id);
         } catch (e) { console.error('[socket/calls] ring timeout failed:', e.message); }
-      }, 45_000);
+      }, callsSvc.RING_TIMEOUT_MS);
       if (ringTimer.unref) ringTimer.unref();
       socket.join(callRoom(call.id));
       const initiator = await d.user.findUnique({
         where: { id: userId },
-        select: { id: true, username: true, display_name: true, avatar_url: true },
+        select: { id: true, username: true, display_name: true, avatar_url: true, is_verified: true },
       });
       const payload = {
         callId: call.id,
@@ -175,6 +200,20 @@ function register(ioOrSocket, socketOrIo, ctx) {
         initiator,
       };
       for (const otherId of others) emitToUser(otherId, 'call:incoming', payload);
+      // Web Push so a closed/backgrounded app still rings (best effort;
+      // no-op without VAPID keys or subscriptions).
+      try {
+        const push = require('../services/push');
+        const callerName = (initiator && (initiator.display_name || initiator.username)) || 'Someone';
+        for (const otherId of others) {
+          push.sendPushToUser(otherId, {
+            title: callerName,
+            body: kind === 'video' ? 'Incoming video call · مكالمة فيديو واردة' : 'Incoming voice call · مكالمة صوتية واردة',
+            type: 'incoming_call', entityType: 'conversation', entityId: conversation.id,
+            url: `/messages?c=${conversation.id}`, tag: `call-${call.id}`,
+          }).catch(() => {});
+        }
+      } catch { /* push optional */ }
       if (typeof ack === 'function') ack({ callId: call.id, conversationId: conversation.id, kind, status: 'ringing' });
     } catch (e) {
       console.error('[socket/calls] invite failed:', e.message);
@@ -188,10 +227,11 @@ function register(ioOrSocket, socketOrIo, ctx) {
     if (!callId) return err('validation_error', 'callId is required', ack);
     try {
       const d = db();
+      await callsSvc.expireStaleCalls(d, {});
       const row = await callsSvc.getCallRow(d, callId);
-      if (!row) return err('not_found', 'Call not found', ack);
+      if (!row) return err('not_found', 'Call not found · المكالمة مش موجودة', ack);
       if (row.status === 'ended' || row.status === 'rejected' || row.status === 'missed') {
-        return err('conflict', `Call already ${row.status}`, ack);
+        return err('call_ended', 'This call has already ended · المكالمة دي انتهت خلاص', ack);
       }
       if (row.conversation_id && !(await callsSvc.isMember(d, row.conversation_id, userId))) {
         return err('forbidden', 'Not a member of this call', ack);
@@ -211,8 +251,12 @@ function register(ioOrSocket, socketOrIo, ctx) {
       emitToCall(callId, 'call:accepted', { callId, userId }, socket);
       emitToCall(callId, 'call:participant-joined', { callId, userId }, socket);
       // Tell the accepter who is already in the call (for mesh setup).
-      const call = callsSvc.activeCalls.get(Number(callId));
-      const peers = call ? [...call.participants.keys()].filter((id) => id !== userId) : [];
+      // DB is the source of truth (memory may be rebuilt after restart).
+      const joinedRows = await d.callParticipant.findMany({
+        where: { call_id: Number(callId), joined_at: { not: null }, left_at: null },
+        select: { user_id: true },
+      });
+      const peers = joinedRows.map((r) => r.user_id).filter((id) => id !== userId);
       if (typeof ack === 'function') {
         ack({ callId: Number(callId), conversationId: row.conversation_id, kind: row.kind, status: 'active', peers });
       }
@@ -362,11 +406,9 @@ function register(ioOrSocket, socketOrIo, ctx) {
       await callsSvc.markParticipantLeft(d, callId, userId);
       socket.leave(callRoom(callId));
       emitToCall(callId, 'call:participant-left', { callId, userId });
-      // Last one out ends the call.
-      const remaining = await d.callParticipant.count({
-        where: { call_id: Number(callId), left_at: null },
-      });
-      if (remaining === 0 && (row.status === 'active' || row.status === 'ringing')) {
+      const remaining = await callsSvc.joinedRemaining(d, callId);
+      const initiatorGone = userId === row.initiator_id && row.status === 'ringing';
+      if ((remaining === 0 || initiatorGone) && (row.status === 'active' || row.status === 'ringing')) {
         await callsSvc.endCallRecord(d, callId, row.status === 'ringing' && !row.answered_at ? 'missed' : 'ended');
         emitToCall(callId, 'call:ended', { callId, reason: 'all-left' });
         await callsSvc.finalizeCall(d, callId);
@@ -378,22 +420,40 @@ function register(ioOrSocket, socketOrIo, ctx) {
     }
   });
 
+  socket.on('call:heartbeat', (data) => {
+    const callId = data && (data.callId || data.call_id);
+    if (callId) callsSvc.touchHeartbeat(callId, userId, socket.id);
+  });
+
   // ---- disconnect: leave any active calls --------------------------------
   socket.on('disconnect', async () => {
     try {
       const d = db();
       for (const [callId, call] of [...callsSvc.activeCalls.entries()]) {
         if (!call.participants.has(userId)) continue;
+        // Another tab of the same user is still in the call: stay.
+        if (callsSvc.removeSocket(callId, userId, socket.id)) continue;
+        const row = await callsSvc.getCallRow(d, callId);
+        if (!row || (row.status !== 'ringing' && row.status !== 'active')) continue;
         await callsSvc.markParticipantLeft(d, callId, userId);
         emitToCall(callId, 'call:participant-left', { callId, userId });
-        const remaining = await d.callParticipant.count({
-          where: { call_id: Number(callId), left_at: null },
-        });
-        if (remaining === 0) {
-          const row = await callsSvc.getCallRow(d, callId);
-          const status = row && row.status === 'ringing' ? 'missed' : 'ended';
+        const remaining = await callsSvc.joinedRemaining(d, callId);
+        const initiatorGoneRinging = userId === row.initiator_id && row.status === 'ringing';
+        // Direct call: if one side is gone the call is over. Group:
+        // continue while at least 2 joined participants remain.
+        const memberCount = row.conversation_id
+          ? await d.conversationMember.count({ where: { conversation_id: row.conversation_id } })
+          : 2;
+        const shouldEnd = initiatorGoneRinging || remaining === 0
+          || (memberCount === 2 && remaining < 2 && row.status === 'active');
+        if (shouldEnd) {
+          const status = row.status === 'ringing' && !row.answered_at ? 'missed' : 'ended';
           await callsSvc.endCallRecord(d, callId, status);
           emitToCall(callId, 'call:ended', { callId, reason: 'disconnect' });
+          const parts = await d.callParticipant.findMany({
+            where: { call_id: Number(callId) }, select: { user_id: true },
+          }).catch(() => []);
+          for (const part of parts) emitToUser(part.user_id, 'call:ended', { callId, reason: 'disconnect' });
           await callsSvc.finalizeCall(d, callId);
         }
       }

@@ -220,10 +220,10 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
                 : activeLabel(otherLive) || 'Direct message'}
           </p>
         </div>
-        <button onClick={() => startCall({ conversationId: conversation.id, kind: 'voice' })}
+        <button onClick={() => startCall({ conversationId: conversation.id, kind: 'voice', peerName: conversation.title || displayName(other), peerAvatar: other?.avatar_url })}
           title="Voice call"
           className="btn-ghost !px-3 !py-1.5 !text-xs text-brand-600 hover:bg-brand-50 hover:text-brand-700 dark:text-brand-400 dark:hover:bg-brand-500/10 dark:hover:text-brand-300"><IconPhone size={15} /> <span className="hidden sm:inline">Voice</span></button>
-        <button onClick={() => startCall({ conversationId: conversation.id, kind: 'video' })}
+        <button onClick={() => startCall({ conversationId: conversation.id, kind: 'video', peerName: conversation.title || displayName(other), peerAvatar: other?.avatar_url })}
           title="Video call"
           className="btn-ghost !px-3 !py-1.5 !text-xs text-brand-600 hover:bg-brand-50 hover:text-brand-700 dark:text-brand-400 dark:hover:bg-brand-500/10 dark:hover:text-brand-300"><IconVideo size={15} /> <span className="hidden sm:inline">Video</span></button>
         <button onClick={() => api.pinConversation(conversation.id).then(() => toast('Conversation pinned', 'success')).catch((e) => toast(e.message, 'error'))}
@@ -265,7 +265,7 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
             return (
               <div key={m.id} className={`flex justify-center ${isNew ? 'animate-msg-in' : ''}`}>
                 <button
-                  onClick={() => startCall({ conversationId: conversation.id, kind: c.kind })}
+                  onClick={() => startCall({ conversationId: conversation.id, kind: c.kind, peerName: conversation.title || displayName(other), peerAvatar: other?.avatar_url })}
                   title="Call back · اتصال مرة أخرى"
                   className={`inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-medium shadow-sm ring-1 ring-inset transition-transform hover:scale-[1.03] active:scale-95 ${missed ? 'bg-rose-50 text-rose-600 ring-rose-100 dark:bg-rose-500/10 dark:text-rose-400 dark:ring-rose-500/20' : 'bg-surface text-ink-2 ring-line dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700/60'}`}>
                   {c.kind === 'video' ? <IconVideo size={14} /> : <IconPhone size={14} className={missed ? 'rotate-[135deg]' : ''} />}

@@ -1728,6 +1728,63 @@ describe('calls — socket invite/accept/end + history; push unconfigured; media
     expect(forbidden.status).toBe(403);
   }, 30000);
 
+  it('stale ringing call expires and unblocks a new invite', async () => {
+    const callsSvc = requireCjs('../server/src/services/calls.js');
+    // Simulate a call whose ring timer was lost (restart/crash).
+    const stale = await callsSvc.createCallRecord(db, {
+      conversationId: convId, initiatorId: aliceId, kind: 'voice', inviteeIds: [bobId],
+    });
+    await db.call.update({
+      where: { id: stale.id },
+      data: { started_at: new Date(Date.now() - 10 * 60_000) },
+    });
+    callsSvc.activeCalls.delete(stale.id);
+    const expired = await callsSvc.expireStaleCalls(db, { conversationId: convId });
+    expect(expired.some((c) => c.id === stale.id && c.status === 'missed')).toBe(true);
+    const row = await db.call.findUnique({ where: { id: stale.id } });
+    expect(row.status).toBe('missed');
+    expect(row.ended_at).toBeTruthy();
+    // New invite in the same conversation is no longer blocked.
+    const incomingPromise = waitFor(socketB, 'call:incoming');
+    const ack = await new Promise((resolve) => {
+      socketA.emit('call:invite', { conversationId: convId, kind: 'voice' }, resolve);
+    });
+    expect(ack.error).toBeUndefined();
+    expect(ack.callId).toBeTruthy();
+    const incoming = await incomingPromise;
+    expect(incoming.initiator.username).toBeTruthy(); // caller identity, not Unknown
+    // Callee declines -> call ends as rejected, caller notified.
+    const rejectedPromise = waitFor(socketA, 'call:rejected');
+    const rejAck = await new Promise((resolve) => {
+      socketB.emit('call:reject', { callId: ack.callId }, resolve);
+    });
+    expect(rejAck.rejected).toBe(true);
+    await rejectedPromise;
+    const rejRow = await db.call.findUnique({ where: { id: ack.callId } });
+    expect(rejRow.status).toBe('rejected');
+  }, 30000);
+
+  it('caller disconnect while ringing finalizes as missed (invitees do not keep it alive)', async () => {
+    const url = `http://127.0.0.1:${port}`;
+    const sockC = ioClient(url, { auth: { token: aliceToken }, transports: ['websocket'] });
+    await waitFor(sockC, 'connect');
+    const incomingPromise = waitFor(socketB, 'call:incoming');
+    const ack = await new Promise((resolve) => {
+      sockC.emit('call:invite', { conversationId: convId, kind: 'voice' }, resolve);
+    });
+    expect(ack.callId).toBeTruthy();
+    await incomingPromise;
+    const endedPromise = waitFor(socketB, 'call:ended');
+    sockC.disconnect();
+    const ended = await endedPromise;
+    expect(ended.callId).toBe(ack.callId);
+    // Give the disconnect handler a moment to persist.
+    await new Promise((r) => setTimeout(r, 500));
+    const row = await db.call.findUnique({ where: { id: ack.callId } });
+    expect(row.status).toBe('missed');
+    expect(row.ended_at).toBeTruthy();
+  }, 30000);
+
   it('push is honestly unconfigured without VAPID keys (503, not a fake success)', async () => {
     const key = await request(app).get('/api/push/vapid-public-key');
     expect(key.status).toBe(503);

@@ -114,7 +114,7 @@ export default function Messages() {
             ) : (
               <ul className="max-h-[70vh] space-y-0.5 overflow-y-auto pb-2">
                 {calls.map((c) => {
-                  const otherP = c.participants.find((x) => x.userId !== user?.id)
+                  const otherP = c.participants.find((x) => x.userId !== user?.id) ?? (c.initiator && c.initiator.id !== user?.id ? { userId: c.initiator.id, username: c.initiator.username, displayName: c.initiator.display_name, avatarUrl: c.initiator.avatar_url } : undefined)
                   const missed = c.status === 'missed' && c.direction === 'incoming'
                   const label = c.status === 'missed'
                     ? (c.direction === 'outgoing' ? 'No answer' : 'Missed')
@@ -135,8 +135,8 @@ export default function Messages() {
                         </span>
                         <button
                           onClick={() => c.conversationId
-                            ? startCall({ conversationId: c.conversationId, kind: c.kind })
-                            : otherP && startCall({ userId: otherP.userId, kind: c.kind })}
+                            ? startCall({ conversationId: c.conversationId, kind: c.kind, peerName: otherP?.displayName || otherP?.username, peerAvatar: otherP?.avatarUrl })
+                            : otherP && startCall({ userId: otherP.userId, kind: c.kind, peerName: otherP.displayName || otherP.username, peerAvatar: otherP.avatarUrl })}
                           title="Call back · اتصال مرة أخرى"
                           className="icon-btn shrink-0 text-brand-600 transition-transform hover:scale-110 active:scale-95 dark:text-brand-400">
                           {c.kind === 'video' ? <IconVideo size={18} /> : <IconPhone size={18} />}

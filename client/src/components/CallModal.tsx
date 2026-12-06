@@ -11,11 +11,11 @@ import { useCall } from '../context/CallContext'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { getSocket } from '../lib/socket'
-import { emitCallSignal, getRtcConfig, isTurnConfigured, type CallSignalData } from '../lib/calls'
+import { emitCallSignal, getRtcConfig, type CallSignalData } from '../lib/calls'
 import { IconMic, IconMicOff, IconPhone, IconVideo, IconVideoOff, IconVolume, IconVolumeOff } from './icons'
 
 export default function CallModal() {
-  const { active, endActiveCall, clearActive } = useCall()
+  const { active, endActiveCall, clearActive, markAnswered } = useCall()
   const { user } = useAuth()
   const { toast } = useToast()
   const [localStream, setLocalStream] = useState<MediaStream | null>(null)
@@ -31,6 +31,8 @@ export default function CallModal() {
   const remoteVideoRefs = useRef(new Map<number, HTMLVideoElement>())
   const activeRef = useRef(active)
   activeRef.current = active
+  const pendingCandidates = useRef(new Map<number, RTCIceCandidateInit[]>())
+  const restartAttempts = useRef(new Map<number, number>())
 
   const closePeer = useCallback((userId: number) => {
     const pc = pcs.current.get(userId)
@@ -60,20 +62,27 @@ export default function CallModal() {
       if (remote) setRemoteStreams((cur) => ({ ...cur, [userId]: remote }))
     }
     pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'connected') { markAnswered(); restartAttempts.current.delete(userId) }
       if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
-        // ICE restart is out of scope for v1; surface the failure.
-        toast(`Connection to participant ${userId} ${pc.connectionState}`, 'error')
+        // Try an ICE restart (new offer) a couple of times before giving up.
+        const tries = restartAttempts.current.get(userId) ?? 0
+        if (tries < 2 && activeRef.current) {
+          restartAttempts.current.set(userId, tries + 1)
+          window.setTimeout(() => { void makeOffer(userId, true) }, 1000)
+        } else if (pc.connectionState === 'failed') {
+          toast('Call connection failed — network may need a TURN server · فشل اتصال المكالمة', 'error')
+        }
       }
     }
     return pc
   }, [toast])
 
-  const makeOffer = useCallback(async (userId: number) => {
+  const makeOffer = useCallback(async (userId: number, iceRestart = false) => {
     const call = activeRef.current
     if (!call) return
     try {
       const pc = createPeer(userId)
-      const offer = await pc.createOffer()
+      const offer = await pc.createOffer(iceRestart ? { iceRestart: true } : undefined)
       await pc.setLocalDescription(offer)
       emitCallSignal(call.callId, userId, { type: 'offer', sdp: offer.sdp })
     } catch (e) {
@@ -91,15 +100,30 @@ export default function CallModal() {
         const answer = await pc.createAnswer()
         await pc.setLocalDescription(answer)
         emitCallSignal(call.callId, from, { type: 'answer', sdp: answer.sdp })
+        markAnswered()
       } else if (data.type === 'answer' && data.sdp) {
         await pc.setRemoteDescription(new RTCSessionDescription({ type: 'answer', sdp: data.sdp }))
+        markAnswered()
       } else if (data.type === 'candidate' && data.candidate) {
-        await pc.addIceCandidate(new RTCIceCandidate(data.candidate))
+        if (pc.remoteDescription) {
+          await pc.addIceCandidate(new RTCIceCandidate(data.candidate)).catch(() => {})
+        } else {
+          // ICE can arrive before the offer/answer — queue, don't drop.
+          const q = pendingCandidates.current.get(from) ?? []
+          q.push(data.candidate)
+          pendingCandidates.current.set(from, q)
+          return
+        }
+      }
+      const queued = pendingCandidates.current.get(from)
+      if (queued?.length && pc.remoteDescription) {
+        pendingCandidates.current.delete(from)
+        for (const c of queued) await pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {})
       }
     } catch (e) {
       console.error('[call] signal handling failed:', e)
     }
-  }, [createPeer, user?.id])
+  }, [createPeer, user?.id, markAnswered])
 
   // Acquire media + wire signaling for this call.
   useEffect(() => {
@@ -107,7 +131,9 @@ export default function CallModal() {
     let cancelled = false
     setError(null)
     setSeconds(0)
-    const timer = window.setInterval(() => setSeconds((s) => s + 1), 1000)
+    const timer = window.setInterval(() => {
+      if (activeRef.current?.answered) setSeconds((s) => s + 1)
+    }, 1000)
 
     const acquire = async (withVideo: boolean): Promise<MediaStream | null> => {
       try {
@@ -210,8 +236,8 @@ export default function CallModal() {
       <div className="w-full max-w-3xl overflow-hidden rounded-3xl border border-white/10 bg-zinc-900/95 text-white shadow-pop backdrop-blur-xl animate-slide-up">
         <div className="flex items-center justify-between px-5 py-4">
           <div>
-            <p className="text-[15px] font-semibold tracking-tight">{isVideo ? 'Video call' : 'Voice call'}</p>
-            <p className="text-xs tabular-nums text-zinc-400">{mm}:{ss} · {peerIds.length + 1} in call{!isTurnConfigured() ? ' · no TURN server configured' : ''}</p>
+            <p className="text-[15px] font-semibold tracking-tight">{active.peerName || (isVideo ? 'Video call · مكالمة فيديو' : 'Voice call · مكالمة صوتية')}</p>
+            <p className="text-xs tabular-nums text-zinc-400">{active.answered ? `${mm}:${ss}` : (active.isInitiator ? 'Ringing… · بيرن…' : 'Connecting… · جارٍ التوصيل…')} · {peerIds.length + 1} in call</p>
           </div>
           <button onClick={end} className="rounded-full bg-white/10 px-3.5 py-1.5 text-xs font-semibold text-white ring-1 ring-inset ring-white/10 transition-all hover:bg-white/15 active:scale-95">End</button>
         </div>
@@ -246,7 +272,7 @@ export default function CallModal() {
                 <span className="absolute inset-0 animate-ring-pulse rounded-full bg-brand-500/30 [animation-delay:0.5s]" />
                 <IconPhone size={26} className="relative text-white" />
               </span>
-              <span>Calling… · جارٍ الاتصال — waiting for the other person to join</span>
+              <span>{active.peerName ? `Calling ${active.peerName}… · بنتصل بـ ${active.peerName}…` : 'Calling… · جارٍ الاتصال…'}</span>
             </div>
           )}
           {peerIds.map((pid) => (
@@ -262,8 +288,8 @@ export default function CallModal() {
                   autoPlay
                 />
               )}
-              {!isVideo && <div className="flex h-full items-center justify-center px-4 text-center text-sm text-zinc-300">Participant {pid} (voice)</div>}
-              <span className="absolute bottom-2 left-2 rounded-full bg-black/55 px-2.5 py-1 text-[11px] font-medium backdrop-blur">Participant {pid}</span>
+              {!isVideo && <div className="flex h-full items-center justify-center px-4 text-center text-sm text-zinc-300">{active.peerName || 'Participant'} (voice)</div>}
+              <span className="absolute bottom-2 left-2 rounded-full bg-black/55 px-2.5 py-1 text-[11px] font-medium backdrop-blur">{active.peerName || `Participant ${pid}`}</span>
             </div>
           ))}
         </div>
@@ -285,11 +311,6 @@ export default function CallModal() {
           ><span className="inline-flex items-center gap-2">{speakerOn ? <><IconVolume size={17} /> Speaker on</> : <><IconVolumeOff size={17} /> Speaker off</>}</span></button>
           <button onClick={end} className="btn-danger !px-5 !py-2.5 shadow-lg shadow-rose-950/40"><IconPhone size={17} className="rotate-[135deg]" /> End call</button>
         </div>
-        {!isTurnConfigured() && (
-          <p className="px-5 pb-4 text-center text-[11px] leading-relaxed text-zinc-500">
-            No TURN server configured (VITE_TURN_URL). Calls work on most home networks via STUN, but may fail behind symmetric NATs — see client/src/lib/calls.ts.
-          </p>
-        )}
       </div>
     </div>
   )

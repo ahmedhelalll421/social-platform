@@ -1,5 +1,5 @@
 import type { Socket } from 'socket.io-client'
-import { getToken } from './api'
+import { getToken, api } from './api'
 import type { AppNotification } from './types'
 
 export type SocketEventMap = {
@@ -29,6 +29,7 @@ export type SocketEventMap = {
 // registered before the library arrives are queued and attached on load.
 let socket: Socket | null = null
 let loading: Promise<Socket> | null = null
+let socketToken: string | null = null
 type PendingHandler = { event: string; handler: (...args: never[]) => void; active: boolean }
 const pendingHandlers: PendingHandler[] = []
 const pendingEmits: Array<[string, unknown]> = []
@@ -41,12 +42,22 @@ function detach(s: Socket, p: PendingHandler) {
 }
 
 export function connectSocket(): Socket | null {
+  const token = getToken()
   if (socket) {
-    if (!socket.connected) {
-      socket.auth = { token: getToken() || undefined }
-      socket.connect()
+    // Account switch / token refresh: a socket authenticated as the
+    // previous user must never be reused (incoming calls went to the
+    // wrong account and could not be answered).
+    if (token !== socketToken) {
+      socket.disconnect()
+      socket = null
+      loading = null
+    } else {
+      if (!socket.connected) {
+        socket.auth = { token: token || undefined }
+        socket.connect()
+      }
+      return socket
     }
-    return socket
   }
   if (!loading) {
     loading = import('socket.io-client').then(({ io }) => {
@@ -57,7 +68,22 @@ export function connectSocket(): Socket | null {
         reconnectionDelay: 1000,
         transports: ['websocket', 'polling'],
       })
-      s.on('connect_error', () => { /* token may be stale; api refresh handles HTTP */ })
+      socketToken = token
+      let refreshing = false
+      s.on('connect_error', () => {
+        // Access token expired: refresh once and reconnect with the new
+        // token instead of silently staying offline (no calls/messages).
+        if (refreshing) return
+        refreshing = true
+        api.refresh().then((ok) => {
+          refreshing = false
+          if (ok) {
+            socketToken = getToken()
+            s.auth = { token: socketToken || undefined }
+            if (!s.connected) s.connect()
+          }
+        }).catch(() => { refreshing = false })
+      })
       socket = s
       for (const p of pendingHandlers) if (p.active) attach(s, p)
       pendingHandlers.length = 0
@@ -72,6 +98,7 @@ export function connectSocket(): Socket | null {
 export function disconnectSocket() {
   socket?.disconnect()
   socket = null
+  socketToken = null
   // If the lazy import is still in flight (logout within the first
   // second), disconnect as soon as it lands instead of leaking a socket.
   if (loading) {

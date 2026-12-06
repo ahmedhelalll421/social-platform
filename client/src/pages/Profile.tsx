@@ -157,8 +157,8 @@ export default function Profile() {
                     {profile.is_following ? 'Following' : profile.follow_requested ? 'Requested' : 'Follow'}
                   </button>
                   <button onClick={message} className="btn-secondary">Message</button>
-                  <button onClick={() => startCall({ userId: profile.id, kind: 'voice' })} className="btn-secondary"><IconPhone size={17} /> Call</button>
-                  <button onClick={() => startCall({ userId: profile.id, kind: 'video' })} className="btn-secondary"><IconVideo size={17} /> Video</button>
+                  <button onClick={() => startCall({ userId: profile.id, kind: 'voice', peerName: profile.display_name || profile.username, peerAvatar: profile.avatar_url })} className="btn-secondary"><IconPhone size={17} /> Call</button>
+                  <button onClick={() => startCall({ userId: profile.id, kind: 'video', peerName: profile.display_name || profile.username, peerAvatar: profile.avatar_url })} className="btn-secondary"><IconVideo size={17} /> Video</button>
                   <button onClick={async () => {
                     try { await api.reportUser(profile.id, 'Reported from profile'); toast('User reported', 'success') }
                     catch (e) { toast(e instanceof Error ? e.message : 'Report failed', 'error') }
