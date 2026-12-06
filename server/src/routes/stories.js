@@ -350,6 +350,34 @@ router.get('/:id/viewers', asyncHandler(async (req, res) => {
   })), total, page, limit);
 }));
 
+// GET /stories/:id/reactions — owner only: who reacted, with what, when.
+router.get('/:id/reactions', asyncHandler(async (req, res) => {
+  const db = getDb();
+  const id = parseId(req.params.id);
+  if (!id) return fail(res, 400, 'validation_error', 'Invalid story id');
+  const story = await loadStory(db, id);
+  if (!story) return fail(res, 404, 'not_found', 'Story not found');
+  if (story.user_id !== req.user.id) return fail(res, 403, 'forbidden', 'Only the owner can see reactions');
+  const rows = await db.storyReaction.findMany({
+    where: { story_id: id },
+    include: {
+      user: {
+        select: { id: true, username: true, display_name: true, avatar_url: true, is_verified: true },
+      },
+    },
+    orderBy: { id: 'desc' },
+    take: 200,
+  });
+  const items = rows.map((r) => ({
+    id: r.id,
+    type: r.type,
+    emoji: REACTION_EMOJI[r.type] || r.type,
+    created_at: r.created_at,
+    user: r.user,
+  }));
+  return res.json({ items, total: items.length });
+}));
+
 // POST /stories/:id/highlight — {is_highlight?: boolean} toggles.
 router.post('/:id/highlight', asyncHandler(async (req, res) => {
   const db = getDb();

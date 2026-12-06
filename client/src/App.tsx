@@ -29,6 +29,7 @@ const Notifications = lazy(() => import('./pages/Notifications'))
 const Settings = lazy(() => import('./pages/Settings'))
 const Create = lazy(() => import('./pages/Create'))
 const Admin = lazy(() => import('./pages/Admin'))
+const StoryPage = lazy(() => import('./pages/StoryPage'))
 
 function Protected({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth()
@@ -68,6 +69,7 @@ function Shell() {
           <Route path="/groups/:id" element={<Protected><GroupDetail /></Protected>} />
           <Route path="/messages" element={<Protected><Messages /></Protected>} />
           <Route path="/notifications" element={<Protected><Notifications /></Protected>} />
+          <Route path="/story/:id" element={<Protected><StoryPage /></Protected>} />
           <Route path="/settings" element={<Protected><Settings /></Protected>} />
           <Route path="/create" element={<Protected><Create /></Protected>} />
           <Route path="/admin" element={<Protected><Admin /></Protected>} />

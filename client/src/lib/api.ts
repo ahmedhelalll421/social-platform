@@ -410,6 +410,7 @@ export const api = {
   reactStory: (id: number, type: string) => request(`/api/stories/${id}/react`, { method: 'POST', body: { type } }),
   replyStory: (id: number, body: string) => request(`/api/stories/${id}/reply`, { method: 'POST', body: { body } }),
   storyViewers: (id: number) => request<Page<User> | User[]>(`/api/stories/${id}/viewers`),
+  storyReactions: (id: number) => request<{ items: { id: number; type: string; emoji: string; created_at: string; user: User }[]; total: number }>(`/api/stories/${id}/reactions`),
   highlightStory: (id: number) => request(`/api/stories/${id}/highlight`, { method: 'POST' }),
   highlights: (username: string) => request<Story[]>(`/api/users/${encodeURIComponent(username)}/highlights`),
   userStories: (userId: number) => request<{ items: Story[]; total: number }>(`/api/stories/user/${userId}`),

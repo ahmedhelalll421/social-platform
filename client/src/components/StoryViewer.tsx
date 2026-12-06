@@ -45,6 +45,9 @@ export default function StoryViewer({ stories, index, onClose, onNavigate, onVie
   const [showViewers, setShowViewers] = useState(false)
   const [viewers, setViewers] = useState<ViewerRow[]>([])
   const [viewersLoading, setViewersLoading] = useState(false)
+  const [sheetTab, setSheetTab] = useState<'viewers' | 'reactions'>('viewers')
+  const [reactions, setReactions] = useState<{ id: number; emoji: string; created_at: string; user: User }[]>([])
+  const [floatKey, setFloatKey] = useState(0)
   const timer = useRef<number | null>(null)
   const progressRef = useRef(0)
   const videoRef = useRef<HTMLVideoElement | null>(null)
@@ -133,6 +136,17 @@ export default function StoryViewer({ stories, index, onClose, onNavigate, onVie
     try { await api.replyStory(story.id, reply.trim()); setReply(''); toast('Reply sent', 'success') }
     catch { toast('Could not send your reply. Please try again.', 'error') }
   }
+
+  // Owner: load reactions so they can float up Instagram-style.
+  useEffect(() => {
+    if (!isOwner || !story) { setReactions([]); return }
+    let alive = true
+    api.storyReactions(story.id)
+      .then((d) => { if (alive) { setReactions(d.items); setFloatKey((k) => k + 1) } })
+      .catch(() => {})
+    return () => { alive = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [story?.id, isOwner])
 
   const openViewers = async () => {
     if (!isOwner) return
@@ -241,6 +255,19 @@ export default function StoryViewer({ stories, index, onClose, onNavigate, onVie
         ) : (
           <img key={story.id} src={mediaUrl(story.media_url)} alt={story.caption ?? ''} className="h-full w-full object-contain" draggable={false} />
         )}
+        {isOwner && reactions.length > 0 && !showViewers && (
+          <div key={floatKey} className="pointer-events-none absolute inset-x-0 bottom-36 z-20 flex justify-center" aria-hidden="true">
+            <div className="relative h-0 w-56">
+              {reactions.slice(0, 12).map((r, i) => (
+                <span key={r.id}
+                  className="absolute bottom-0 animate-float-up text-[34px] leading-none drop-shadow-[0_2px_8px_rgb(0_0_0/0.45)]"
+                  style={{ left: `${8 + ((i * 37) % 78)}%`, animationDelay: `${i * 0.28}s` }}>
+                  {r.emoji}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
         {paused && (
           <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
             <span className="flex h-[72px] w-[72px] animate-pop-in items-center justify-center rounded-full bg-black/55 text-3xl text-white ring-1 ring-white/20 backdrop-blur-md">⏸</span>
@@ -281,8 +308,27 @@ export default function StoryViewer({ stories, index, onClose, onNavigate, onVie
                 <div className="mx-auto mb-2.5 h-1 w-11 rounded-full bg-zinc-300/80 dark:bg-zinc-700" />
                 <p className="section-title tabular-nums">👁 {fmtCount(viewCount)} {viewCount === 1 ? 'view' : 'views'}</p>
                 {expiryExact && <p className="mt-0.5 text-xs tabular-nums muted">Expires {expiryExact}</p>}
+                <div className="mt-3 flex gap-1 rounded-full bg-surface-2 p-1 dark:bg-zinc-800/70">
+                  <button onClick={() => setSheetTab('viewers')} className={`tab-btn ${sheetTab === 'viewers' ? 'tab-btn-active' : ''}`}>Viewers · المشاهدون</button>
+                  <button onClick={() => setSheetTab('reactions')} className={`tab-btn ${sheetTab === 'reactions' ? 'tab-btn-active' : ''}`}>Reactions · التفاعلات ({reactions.length})</button>
+                </div>
               </div>
               <div className="overflow-y-auto px-3 py-2" style={{ maxHeight: '50vh' }}>
+                {sheetTab === 'reactions' ? (
+                  reactions.length === 0 ? (
+                    <p className="py-8 text-center text-sm muted">No reactions yet · لا تفاعلات بعد.</p>
+                  ) : reactions.map((r) => (
+                    <div key={r.id} className="flex items-center gap-3 rounded-2xl px-2 py-2.5 transition-colors hover:bg-zinc-900/[0.03] dark:hover:bg-white/[0.04] animate-list-in">
+                      <Avatar user={r.user} size={36} link />
+                      <div className="min-w-0 flex-1">
+                        <Link to={`/profile/${r.user.username}`} className="block truncate text-sm font-semibold tracking-tight hover:underline hover:underline-offset-2"><NameWithBadge user={r.user} /></Link>
+                        <p className="mt-0.5 truncate text-[13px] muted">@{r.user.username}</p>
+                      </div>
+                      <span className="text-[26px] leading-none animate-reaction-pop">{r.emoji}</span>
+                      <span className="shrink-0 text-xs tabular-nums faint">{timeAgo(r.created_at)}</span>
+                    </div>
+                  ))
+                ) : (<>
                 {viewersLoading && <p className="animate-pulse py-8 text-center text-sm muted">Loading viewers…</p>}
                 {!viewersLoading && viewers.length === 0 && (
                   <p className="py-8 text-center text-sm muted">No one has seen this story yet.</p>
@@ -297,6 +343,7 @@ export default function StoryViewer({ stories, index, onClose, onNavigate, onVie
                     {v.viewed_at && <span className="shrink-0 text-xs tabular-nums faint">{timeAgo(v.viewed_at)}</span>}
                   </div>
                 ))}
+                </>)}
               </div>
               <button onClick={closeViewers} className="w-full border-t border-line/80 py-3.5 text-sm font-bold text-brand-600 transition-colors hover:bg-brand-50 active:bg-brand-100 dark:border-zinc-800 dark:text-brand-400 dark:hover:bg-brand-500/10 dark:active:bg-brand-500/15">Close</button>
             </div>

@@ -9,7 +9,7 @@ const ICONS: Record<string, typeof IconBell> = {
   like: IconHeartFilled, reaction: IconHeartFilled, comment: IconComment, mention: IconChat,
   message: IconChat, share: IconFileText,
   group: IconUsers, group_join: IconUsers, group_approved: IconUsers, group_announcement: IconUsers,
-  story: IconImage, story_reply: IconImage, story_reaction: IconHeartFilled, post: IconFileText,
+  story: IconImage, story_reply: IconImage, story_reaction: IconHeartFilled, post: IconFileText, missed_call: IconChat,
 }
 
 // New notification bodies are verb phrases ("liked your post") rendered
@@ -34,6 +34,7 @@ export default function NotificationItem({ n, onRead }: { n: AppNotification; on
     : (n.entity_type === 'post' || n.entity_type === 'comment') && n.entity_id ? `/post/${n.entity_id}`
     : (n.entity_type === 'group' || n.entity_type === 'group_post') && n.entity_id ? `/groups/${n.entity_id}`
     : n.entity_type === 'conversation' && n.entity_id ? `/messages?c=${n.entity_id}`
+    : n.entity_type === 'story' && n.entity_id ? `/story/${n.entity_id}`
     : n.actor ? `/profile/${n.actor.username}` : '/notifications'
   return (
     // Stretched-link pattern: the whole row opens the notification target,
@@ -72,6 +73,7 @@ function defaultBody(type: string): string {
       return 'activity in your group.'
     case 'story_reply': return 'replied to your story.'
     case 'story_reaction': return 'reacted to your story.'
+    case 'missed_call': return 'called you — missed call · مكالمة فائتة.'
     default: return 'sent you a notification.'
   }
 }

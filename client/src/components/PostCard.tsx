@@ -60,6 +60,21 @@ export default function PostCard({ post: initial, onDeleted, onReposted, trackVi
   const { toast } = useToast()
   const navigate = useNavigate()
   const longPressTimer = useRef<number | null>(null)
+  const reactBarRef = useRef<HTMLDivElement | null>(null)
+  const [reactShift, setReactShift] = useState(0)
+  // Facebook-style bar: centered above the reaction button, clamped so
+  // it never overflows the viewport on mobile.
+  useEffect(() => {
+    if (!showReact) { setReactShift(0); return }
+    const el = reactBarRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    const margin = 8
+    let shift = 0
+    if (rect.left < margin) shift = margin - rect.left
+    else if (rect.right > window.innerWidth - margin) shift = window.innerWidth - margin - rect.right
+    setReactShift(shift)
+  }, [showReact, showAllEmojis])
   const articleRef = useRef<HTMLElement | null>(null)
   const viewedRef = useRef(false)
   const isOwner = user?.id === post.user_id
@@ -313,13 +328,19 @@ export default function PostCard({ post: initial, onDeleted, onReposted, trackVi
               </button>
               {showReact && (
                 <div
-                  className="absolute bottom-full left-0 z-20 mb-2 animate-pop-in rounded-[1.75rem] border border-line/80 bg-surface/95 px-2.5 py-2 shadow-pop backdrop-blur-xl dark:border-zinc-700/80 dark:bg-zinc-800/95"
+                  ref={reactBarRef}
+                  style={{ transform: `translateX(calc(-50% + ${reactShift}px))` }}
+                  className="absolute bottom-full left-1/2 z-20 mb-2 max-w-[calc(100vw-1rem)] rounded-[1.75rem] border border-line/80 bg-surface/95 px-2.5 py-2 shadow-pop backdrop-blur-xl animate-pop-in dark:border-zinc-700/80 dark:bg-zinc-800/95"
                   onMouseLeave={() => { setShowReact(false); setShowAllEmojis(false) }}>
                   <div className="flex items-center gap-0.5">
-                    {REACTIONS.map((r) => (
+                    {REACTIONS.map((r, i) => (
                       <button key={r} onClick={() => react(r)} title={REACTION_LABEL[r]} aria-label={REACTION_LABEL[r]}
-                        className={`press rounded-full p-1 text-[22px] leading-none transition-all duration-150 hover:-translate-y-0.5 hover:scale-125 ${myReaction === r ? 'scale-125 bg-brand-50 drop-shadow dark:bg-brand-500/15' : ''}`}>
+                        style={{ animationDelay: `${i * 35}ms` }}
+                        className={`press group/emoji relative animate-reaction-pop rounded-full p-1 text-[22px] leading-none transition-all duration-150 hover:-translate-y-1 hover:scale-150 focus-visible:-translate-y-1 focus-visible:scale-150 ${myReaction === r ? 'scale-125 bg-brand-50 drop-shadow dark:bg-brand-500/15' : ''}`}>
                         {REACTION_EMOJI[r]}
+                        <span className="pointer-events-none absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-zinc-900/90 px-2 py-0.5 text-[10px] font-semibold text-white opacity-0 shadow-sm transition-all duration-150 group-hover/emoji:-translate-y-0.5 group-hover/emoji:opacity-100 dark:bg-white/90 dark:text-zinc-900">
+                          {REACTION_LABEL[r]}
+                        </span>
                       </button>
                     ))}
                     <button onClick={() => setShowAllEmojis((s) => !s)} title="More reactions" aria-label="More reactions"

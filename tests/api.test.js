@@ -1365,6 +1365,28 @@ describe('messenger chat — seen receipts, presence, call log', () => {
     await db.story.delete({ where: { id: story.id } });
   });
 
+  it('story reaction: notification carries story id; reactions list is owner-only', async () => {
+    const story = await db.story.create({
+      data: {
+        user_id: sara.id, media_url: 'https://example.com/s2.jpg', media_kind: 'image',
+        expires_at: new Date(Date.now() + 3600_000), close_friends_only: false, is_highlight: false,
+      },
+    });
+    const react = await request(app)
+      .post(`/api/stories/${story.id}/react`).set(auth(omarToken)).send({ type: '🔥' });
+    expect(react.status).toBe(200);
+    const notifs = await request(app).get('/api/notifications').set(auth(saraToken));
+    const n = notifs.body.items.find((x) => x.type === 'story_reaction' && x.entity_id === story.id);
+    expect(n).toBeTruthy();
+    expect(n.entity_type).toBe('story');
+    const list = await request(app).get(`/api/stories/${story.id}/reactions`).set(auth(saraToken));
+    expect(list.status).toBe(200);
+    expect(list.body.items.some((r) => r.user.id === omar.id && r.emoji === '🔥')).toBe(true);
+    const denied = await request(app).get(`/api/stories/${story.id}/reactions`).set(auth(omarToken));
+    expect(denied.status).toBe(403);
+    await db.story.delete({ where: { id: story.id } });
+  });
+
   it('answered call records duration', async () => {
     const callsSvc = requireCjs('../server/src/services/calls.js');
     const call = await callsSvc.createCallRecord(db, {
