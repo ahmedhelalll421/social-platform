@@ -87,6 +87,17 @@ function register(ioOrSocket, socketOrIo, ctx) {
     else socket.to(`user:${uid}`).emit(event, payload);
   }
 
+  // Ringing invitees are not in the call room yet, so terminal events
+  // must also go to every participant's personal room or the callee's
+  // incoming-call screen never dismisses on cancel/timeout.
+  async function emitToParticipants(callId, event, payload) {
+    emitToCall(callId, event, payload);
+    const parts = await db().callParticipant.findMany({
+      where: { call_id: Number(callId) }, select: { user_id: true },
+    }).catch(() => []);
+    for (const part of parts) emitToUser(part.user_id, event, payload);
+  }
+
   function emitToCall(callId, event, payload, exceptSocket) {
     if (io) {
       const target = io.to(callRoom(callId));
@@ -288,7 +299,7 @@ function register(ioOrSocket, socketOrIo, ctx) {
       if (row.status === 'ringing' && userId !== row.initiator_id && isDirect) {
         await callsSvc.markParticipantLeft(d, callId, userId);
         await callsSvc.endCallRecord(d, callId, 'rejected');
-        emitToCall(callId, 'call:ended', { callId, reason: 'rejected' });
+        await emitToParticipants(callId, 'call:ended', { callId, reason: 'rejected' });
         await callsSvc.finalizeCall(d, callId);
       } else {
         await callsSvc.markParticipantLeft(d, callId, userId);
@@ -296,7 +307,7 @@ function register(ioOrSocket, socketOrIo, ctx) {
           // Caller cancelled: if nobody had answered yet it's a missed
           // call for the callees; otherwise a normal end.
           await callsSvc.endCallRecord(d, callId, row.status === 'ringing' ? 'missed' : 'ended');
-          emitToCall(callId, 'call:ended', { callId, reason: 'rejected' });
+          await emitToParticipants(callId, 'call:ended', { callId, reason: 'rejected' });
           await callsSvc.finalizeCall(d, callId);
         }
       }
@@ -324,8 +335,7 @@ function register(ioOrSocket, socketOrIo, ctx) {
         if (typeof ack === 'function') ack({ callId: Number(callId), ended: true });
         return;
       }
-      emitToCall(callId, 'call:ended', { callId, endedBy: userId });
-      emitToUser(row.initiator_id, 'call:ended', { callId, endedBy: userId });
+      await emitToParticipants(callId, 'call:ended', { callId, endedBy: userId });
       // Hanging up while still ringing (nobody answered) = missed call
       // for the callees; after an answer it's a normal ended call.
       await callsSvc.endCallRecord(d, callId, row.status === 'ringing' && !row.answered_at ? 'missed' : 'ended');
@@ -410,7 +420,7 @@ function register(ioOrSocket, socketOrIo, ctx) {
       const initiatorGone = userId === row.initiator_id && row.status === 'ringing';
       if ((remaining === 0 || initiatorGone) && (row.status === 'active' || row.status === 'ringing')) {
         await callsSvc.endCallRecord(d, callId, row.status === 'ringing' && !row.answered_at ? 'missed' : 'ended');
-        emitToCall(callId, 'call:ended', { callId, reason: 'all-left' });
+        await emitToParticipants(callId, 'call:ended', { callId, reason: 'all-left' });
         await callsSvc.finalizeCall(d, callId);
       }
       if (typeof ack === 'function') ack({ callId: Number(callId), left: true });
