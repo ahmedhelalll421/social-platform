@@ -58,7 +58,18 @@ function renderBody(body: string) {
   )
 }
 
-export default function CommentThread({ postId, onCountChange }: { postId: number; onCountChange?: (n: number) => void }) {
+export default function CommentThread({ postId, onCountChange, layout = 'inline', autoFocus = false, sheetHeader }: {
+  postId: number
+  onCountChange?: (n: number) => void
+  /** Sheet mode only: rendered at the top of the scrollable area (post
+   * author/caption/reactions) so it scrolls away like Facebook mobile. */
+  sheetHeader?: React.ReactNode
+  /** 'sheet': Facebook photo-viewer panel — comments scroll, composer pinned
+   * at the bottom (above the mobile keyboard). 'inline': composer on top. */
+  layout?: 'inline' | 'sheet'
+  autoFocus?: boolean
+}) {
+  const sheet = layout === 'sheet'
   const [comments, setComments] = useState<Comment[]>([])
   const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -66,6 +77,7 @@ export default function CommentThread({ postId, onCountChange }: { postId: numbe
   const [replyTo, setReplyTo] = useState<ReplyTarget | null>(null)
   const [sending, setSending] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
   const { user } = useAuth()
   const { toast } = useToast()
 
@@ -113,7 +125,18 @@ export default function CommentThread({ postId, onCountChange }: { postId: numbe
     setValue: setBody,
     inputRef,
     contextUsers: mentionContext,
+    // In the sheet the composer sits at the panel bottom; widen the dropdown
+    // to the panel and shift it left so it is never clipped by the sheet edge.
+    dropdownClassName: sheet ? '!left-[-42px] !w-[calc(100vw-2rem)] !min-w-0 sm:!w-[380px]' : undefined,
   })
+
+  // "Write a comment" from the photo viewer: focus the composer once the
+  // sheet has slid in.
+  useEffect(() => {
+    if (!autoFocus) return
+    const t = window.setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 380)
+    return () => window.clearTimeout(t)
+  }, [autoFocus])
 
   const startReply = (c: Comment) => {
     mention.close()
@@ -124,9 +147,10 @@ export default function CommentThread({ postId, onCountChange }: { postId: numbe
     if (username) {
       setBody((b) => (!b.trim() || /^@[a-zA-Z0-9_]{3,30}\s*$/.test(b) ? `@${username} ` : b))
     }
-    // The composer sits at the top of the thread — bring it into view.
+    // Inline: composer sits at the top — bring it into view. Sheet: the
+    // composer is pinned at the panel bottom, already visible; just focus.
     requestAnimationFrame(() => {
-      inputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      if (!sheet) inputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
       inputRef.current?.focus({ preventScroll: true })
     })
   }
@@ -147,6 +171,14 @@ export default function CommentThread({ postId, onCountChange }: { postId: numbe
       setTotal((t) => t + 1)
       onCountChange?.(total + 1)
       setBody(''); setReplyTo(null); mention.close()
+      if (sheet) {
+        // Bring the just-posted comment/reply into view inside the sheet.
+        window.setTimeout(() => {
+          scrollRef.current
+            ?.querySelector(`[data-comment-id="${c.id}"]`)
+            ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        }, 60)
+      }
     } catch (err) { toast(err instanceof Error ? err.message : 'Could not post comment', 'error') }
     finally { setSending(false) }
   }
@@ -198,7 +230,7 @@ export default function CommentThread({ postId, onCountChange }: { postId: numbe
     const replies = countDescendants(node)
     const isTarget = replyTo?.id === c.id
     return (
-      <li key={c.id}>
+      <li key={c.id} data-comment-id={c.id}>
         <div className="flex items-start gap-2.5">
           <Avatar user={c.author} size={depth === 0 ? 32 : 28} link />
           <div className={`min-w-0 flex-1 rounded-2xl rounded-tl-md bg-surface-2/70 px-3.5 py-2.5 ring-1 ring-inset dark:bg-zinc-800/70 ${isTarget ? 'ring-brand-500/60 dark:ring-brand-400/50' : 'ring-zinc-900/[0.03] dark:ring-white/[0.04]'}`}>
@@ -235,23 +267,7 @@ export default function CommentThread({ postId, onCountChange }: { postId: numbe
     )
   }
 
-  if (loading) return (
-    <div className="animate-fade-in space-y-4">
-      <span className="sr-only">Loading comments…</span>
-      {[0, 1].map((i) => (
-        <div key={i} className="flex items-start gap-2.5">
-          <div className="skeleton h-8 w-8 shrink-0 !rounded-full" />
-          <div className="min-w-0 flex-1">
-            <div className="skeleton h-3.5 w-32 max-w-full" />
-            <div className="skeleton mt-2 h-3.5 w-3/4" />
-          </div>
-        </div>
-      ))}
-    </div>
-  )
-
-  return (
-    <div>
+  const composer = (
       <form onSubmit={submit} className="flex items-start gap-2.5">
         <Avatar user={user} size={32} />
         <div className="flex-1">
@@ -276,14 +292,45 @@ export default function CommentThread({ postId, onCountChange }: { postId: numbe
           {sending ? '…' : replyTo ? 'Reply' : 'Post'}
         </button>
       </form>
+  )
 
-      {tree.length === 0 ? (
-        <div className="mt-4"><EmptyState title="No comments yet" body="Be the first to share your thoughts." /></div>
+  const list = loading ? (
+    <div className="animate-fade-in space-y-4">
+      <span className="sr-only">Loading comments…</span>
+      {[0, 1].map((i) => (
+        <div key={i} className="flex items-start gap-2.5">
+          <div className="skeleton h-8 w-8 shrink-0 !rounded-full" />
+          <div className="min-w-0 flex-1">
+            <div className="skeleton h-3.5 w-32 max-w-full" />
+            <div className="skeleton mt-2 h-3.5 w-3/4" />
+          </div>
+        </div>
+      ))}
+    </div>
+  ) : tree.length === 0 ? (
+        <div><EmptyState title="No comments yet" body="Be the first to share your thoughts." /></div>
       ) : (
-        <ul className="mt-5 animate-fade-in space-y-4">
+        <ul className="animate-fade-in space-y-4">
           {tree.map((node) => renderNode(node, 0))}
         </ul>
-      )}
+      )
+
+  if (sheet) return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        {sheetHeader}
+        <div className="px-4 py-3">{list}</div>
+      </div>
+      <div className="shrink-0 border-t border-line/80 bg-surface px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 dark:border-zinc-800 dark:bg-zinc-900">
+        {composer}
+      </div>
+    </div>
+  )
+
+  return (
+    <div>
+      {composer}
+      <div className="mt-5">{list}</div>
     </div>
   )
 }

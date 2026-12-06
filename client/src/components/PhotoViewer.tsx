@@ -3,11 +3,12 @@ import {
   type PointerEvent as ReactPointerEvent, type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { api, displayName } from '../lib/api'
 import type { User } from '../lib/types'
 import { useToast } from '../context/ToastContext'
-import { Avatar, VerifiedBadge, fmtCount, timeAgo } from './ui'
+import { Avatar, NameWithBadge, VerifiedBadge, fmtCount, timeAgo } from './ui'
+import CommentThread from './CommentThread'
 import {
   IconChevronLeft, IconChevronRight, IconComment, IconDownload,
   IconHeart, IconHeartFilled, IconShare, IconX,
@@ -44,6 +45,14 @@ export interface PhotoViewerOptions {
    * provided the viewer calls the like API itself.
    */
   onToggleLike?: () => void
+  /** Reaction breakdown for the comments-panel summary (type -> count). */
+  reactions?: Record<string, number>
+  /** Called with the live comment count so the underlying card stays in sync. */
+  onCommentCountChange?: (n: number) => void
+}
+
+const REACTION_EMOJI: Record<string, string> = {
+  like: '👍', love: '❤️', haha: '😂', wow: '😮', sad: '😢', angry: '😡',
 }
 
 type OpenFn = (opts: PhotoViewerOptions) => void
@@ -60,6 +69,7 @@ export function PhotoViewerProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null)
   const sessionRef = useRef<Session | null>(null)
   const suppressPopRef = useRef(false)
+  const backHandlerRef = useRef<(() => boolean) | null>(null)
   const nextIdRef = useRef(1)
 
   const open = useCallback<OpenFn>((opts) => {
@@ -101,7 +111,15 @@ export function PhotoViewerProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const onPop = () => {
       if (suppressPopRef.current) { suppressPopRef.current = false; return }
-      if (sessionRef.current) close(true)
+      const sess = sessionRef.current
+      if (!sess) return
+      // Comments panel open: Back closes the panel first (Facebook-style),
+      // then re-arm the history entry so the next Back closes the viewer.
+      if (backHandlerRef.current?.()) {
+        try { window.history.pushState({ __photoViewer: sess.id }, '') } catch { /* ignore */ }
+        return
+      }
+      close(true)
     }
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
@@ -116,6 +134,7 @@ export function PhotoViewerProvider({ children }: { children: ReactNode }) {
           opts={session.opts}
           onClose={() => close(false)}
           onCloseForNavigation={closeForNavigation}
+          registerBackHandler={(fn) => { backHandlerRef.current = fn }}
         />
       )}
     </PhotoViewerContext.Provider>
@@ -127,10 +146,11 @@ const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(mi
 interface Transform { scale: number; x: number; y: number }
 const IDENTITY: Transform = { scale: 1, x: 0, y: 0 }
 
-function PhotoViewer({ opts, onClose, onCloseForNavigation }: {
+function PhotoViewer({ opts, onClose, onCloseForNavigation, registerBackHandler }: {
   opts: PhotoViewerOptions
   onClose: () => void
   onCloseForNavigation: () => void
+  registerBackHandler: (fn: (() => boolean) | null) => void
 }) {
   const { photos } = opts
   const [index, setIndex] = useState(() => clamp(opts.index ?? 0, 0, photos.length - 1))
@@ -142,6 +162,16 @@ function PhotoViewer({ opts, onClose, onCloseForNavigation }: {
   const [gesturing, setGesturing] = useState(false)
   const [liked, setLiked] = useState(!!opts.liked)
   const [likeCount, setLikeCount] = useState(opts.likeCount ?? 0)
+  const [commentCount, setCommentCount] = useState(opts.commentCount ?? 0)
+  const [commentsOpen, setCommentsOpen] = useState(false)
+  const [commentsClosing, setCommentsClosing] = useState(false)
+  const [sheetDragY, setSheetDragY] = useState(0)
+  const commentsOpenRef = useRef(false)
+  const sheetCloseTimer = useRef<number | null>(null)
+  const sheetDrag = useRef<{ startY: number; pointerId: number } | null>(null)
+  // Visual viewport tracking so the mobile sheet + composer stay above the
+  // on-screen keyboard instead of sliding underneath it.
+  const [viewport, setViewport] = useState<{ h: number; bottom: number; mobile: boolean } | null>(null)
   const navigate = useNavigate()
   const { toast } = useToast()
   const stageRef = useRef<HTMLDivElement | null>(null)
@@ -155,6 +185,18 @@ function PhotoViewer({ opts, onClose, onCloseForNavigation }: {
     setClosing(true)
     closeTimer.current = window.setTimeout(onClose, 180)
   }, [closing, onClose])
+
+  const closeComments = useCallback(() => {
+    if (!commentsOpenRef.current) return
+    commentsOpenRef.current = false
+    setCommentsClosing(true)
+    if (sheetCloseTimer.current) window.clearTimeout(sheetCloseTimer.current)
+    sheetCloseTimer.current = window.setTimeout(() => {
+      setCommentsOpen(false)
+      setCommentsClosing(false)
+      setSheetDragY(0)
+    }, 220)
+  }, [])
 
   const goTo = useCallback((next: number) => {
     setIndex((cur) => {
@@ -173,16 +215,56 @@ function PhotoViewer({ opts, onClose, onCloseForNavigation }: {
     return () => { document.body.style.overflow = prev }
   }, [])
 
-  // Keyboard: Esc closes, arrows navigate.
+  // Keyboard: Esc closes the comments panel first, then the viewer; arrows
+  // navigate only while the panel is closed and the user is not typing.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') requestClose()
-      else if (e.key === 'ArrowRight') goTo(index + 1)
-      else if (e.key === 'ArrowLeft') goTo(index - 1)
+      const t = e.target as HTMLElement | null
+      const typing = !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)
+      if (e.key === 'Escape') {
+        if (typing) return // Esc in the composer only closes the mention list
+        if (commentsOpenRef.current) closeComments()
+        else requestClose()
+      } else if (!typing && !commentsOpenRef.current) {
+        if (e.key === 'ArrowRight') goTo(index + 1)
+        else if (e.key === 'ArrowLeft') goTo(index - 1)
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [index, goTo, requestClose])
+  })
+
+  // Back button: close the comments panel before the viewer.
+  useEffect(() => {
+    registerBackHandler(() => {
+      if (!commentsOpenRef.current) return false
+      closeComments()
+      return true
+    })
+    return () => registerBackHandler(null)
+  })
+
+  // Track the visual viewport while the panel is open (mobile keyboard).
+  useEffect(() => {
+    if (!commentsOpen) { setViewport(null); return }
+    const update = () => {
+      const vv = window.visualViewport
+      setViewport({
+        h: vv?.height ?? window.innerHeight,
+        bottom: vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0,
+        mobile: window.innerWidth < 640,
+      })
+    }
+    update()
+    window.visualViewport?.addEventListener('resize', update)
+    window.visualViewport?.addEventListener('scroll', update)
+    window.addEventListener('resize', update)
+    return () => {
+      window.visualViewport?.removeEventListener('resize', update)
+      window.visualViewport?.removeEventListener('scroll', update)
+      window.removeEventListener('resize', update)
+    }
+  }, [commentsOpen])
 
   // Preload neighbours so swiping feels instant.
   useEffect(() => {
@@ -191,7 +273,10 @@ function PhotoViewer({ opts, onClose, onCloseForNavigation }: {
     }
   }, [index, photos])
 
-  useEffect(() => () => { if (closeTimer.current) window.clearTimeout(closeTimer.current) }, [])
+  useEffect(() => () => {
+    if (closeTimer.current) window.clearTimeout(closeTimer.current)
+    if (sheetCloseTimer.current) window.clearTimeout(sheetCloseTimer.current)
+  }, [])
 
   /* ---------------- gestures (pointer events) ---------------- */
   const pointers = useRef(new Map<number, { x: number; y: number }>())
@@ -213,6 +298,7 @@ function PhotoViewer({ opts, onClose, onCloseForNavigation }: {
   }, [])
 
   const onPointerDown = (e: ReactPointerEvent) => {
+    if (commentsOpenRef.current) return // no photo swipe/zoom behind the panel
     ;(e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId)
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
     const pts = [...pointers.current.values()]
@@ -343,10 +429,38 @@ function PhotoViewer({ opts, onClose, onCloseForNavigation }: {
     }
   }
 
+  // Facebook-style: comments open as a panel over/beside the photo — the
+  // viewer stays open underneath (mobile bottom sheet, desktop side panel).
   const openComments = () => {
-    if (!opts.postId) return
-    onCloseForNavigation()
-    navigate(`/post/${opts.postId}`)
+    if (!opts.postId || commentsOpen) return
+    if (sheetCloseTimer.current) window.clearTimeout(sheetCloseTimer.current)
+    setCommentsClosing(false)
+    setSheetDragY(0)
+    setChrome(true)
+    setTransform(IDENTITY)
+    setDrag(null)
+    commentsOpenRef.current = true
+    setCommentsOpen(true)
+  }
+
+  // Swipe the mobile sheet down by its header/handle to close it.
+  const onSheetHeaderPointerDown = (e: ReactPointerEvent) => {
+    if (window.innerWidth >= 640) return
+    if ((e.target as HTMLElement).closest('button, a')) return
+    sheetDrag.current = { startY: e.clientY, pointerId: e.pointerId }
+    ;(e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId)
+  }
+  const onSheetHeaderPointerMove = (e: ReactPointerEvent) => {
+    const d = sheetDrag.current
+    if (!d || d.pointerId !== e.pointerId) return
+    setSheetDragY(Math.max(0, e.clientY - d.startY))
+  }
+  const onSheetHeaderPointerUp = (e: ReactPointerEvent) => {
+    const d = sheetDrag.current
+    if (!d || d.pointerId !== e.pointerId) return
+    sheetDrag.current = null
+    if (sheetDragY > 90) closeComments()
+    else setSheetDragY(0)
   }
 
   const openAuthor = () => {
@@ -393,6 +507,10 @@ function PhotoViewer({ opts, onClose, onCloseForNavigation }: {
     ? `translate(${drag.x}px, ${drag.y}px) scale(${clamp(1 - Math.abs(dragY) / 1400, 0.85, 1)})`
     : `translate(${transform.x}px, ${transform.y}px) scale(${transform.scale})`
 
+  const reactionEntries = Object.entries(opts.reactions ?? {})
+    .filter(([, n]) => n > 0)
+    .sort((a, b) => b[1] - a[1])
+
   const chromeCls = `transition-opacity duration-200 ${chrome && !closing ? 'opacity-100' : 'pointer-events-none opacity-0'}`
   const roundBtn = 'flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10 text-white ring-1 ring-inset ring-white/15 backdrop-blur-md transition-all duration-150 hover:bg-white/20 active:scale-90'
 
@@ -405,7 +523,11 @@ function PhotoViewer({ opts, onClose, onCloseForNavigation }: {
       {/* Stage: full image, fitted (never cropped) */}
       <div
         ref={stageRef}
-        className="absolute inset-0 touch-none overflow-hidden"
+        className={`absolute left-0 top-0 touch-none overflow-hidden transition-[width,height] duration-300 ease-out ${
+          commentsOpen
+            ? 'h-[28dvh] w-full sm:h-full sm:w-[calc(100%-420px)]'
+            : 'h-full w-full'
+        }`}
         style={{ cursor: transform.scale > 1 ? 'grab' : 'zoom-in' }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
@@ -435,7 +557,7 @@ function PhotoViewer({ opts, onClose, onCloseForNavigation }: {
       </div>
 
       {/* Top bar: author · counter · download · close */}
-      <div className={`absolute inset-x-0 top-0 bg-gradient-to-b from-black/70 via-black/30 to-transparent px-3 pb-8 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-5 ${chromeCls}`}>
+      <div className={`absolute left-0 top-0 w-full bg-gradient-to-b from-black/70 via-black/30 to-transparent px-3 pb-8 pt-[max(0.75rem,env(safe-area-inset-top))] transition-[width] duration-300 ease-out sm:px-5 ${commentsOpen ? 'sm:w-[calc(100%-420px)]' : ''} ${chromeCls}`}>
         <div className="flex items-center gap-2">
           {opts.author ? (
             <button onClick={openAuthor} className="flex min-w-0 items-center gap-2.5 rounded-full py-1 pl-1 pr-3 text-left transition-colors hover:bg-white/10 active:scale-[0.98]">
@@ -462,20 +584,21 @@ function PhotoViewer({ opts, onClose, onCloseForNavigation }: {
       </div>
 
       {/* Prev / next arrows */}
-      {multi && index > 0 && (
+      {multi && !commentsOpen && index > 0 && (
         <button onClick={() => goTo(index - 1)} aria-label="Previous photo · الصورة السابقة"
           className={`absolute left-2 top-1/2 z-10 hidden h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-white ring-1 ring-inset ring-white/15 backdrop-blur-md transition-all hover:bg-white/20 active:scale-90 sm:flex ${chromeCls}`}>
           <IconChevronLeft size={22} />
         </button>
       )}
-      {multi && index < photos.length - 1 && (
+      {multi && !commentsOpen && index < photos.length - 1 && (
         <button onClick={() => goTo(index + 1)} aria-label="Next photo · الصورة التالية"
           className={`absolute right-2 top-1/2 z-10 hidden h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-white ring-1 ring-inset ring-white/15 backdrop-blur-md transition-all hover:bg-white/20 active:scale-90 sm:flex ${chromeCls}`}>
           <IconChevronRight size={22} />
         </button>
       )}
 
-      {/* Bottom: caption, thumbnails, actions */}
+      {/* Bottom: caption, thumbnails, actions (hidden while comments panel is open) */}
+      {!commentsOpen && (
       <div className={`absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/35 to-transparent px-4 pb-[max(0.9rem,env(safe-area-inset-bottom))] pt-10 sm:px-6 ${chromeCls}`}>
         {opts.caption && (
           <p className="mx-auto mb-3 line-clamp-3 max-w-2xl whitespace-pre-wrap break-words text-center text-[15px] leading-relaxed text-white/95">
@@ -502,7 +625,7 @@ function PhotoViewer({ opts, onClose, onCloseForNavigation }: {
             <button onClick={openComments} aria-label="Comments · التعليقات"
               className="flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold tabular-nums text-white transition-all duration-150 hover:bg-white/10 active:scale-90">
               <IconComment size={21} />
-              {(opts.commentCount ?? 0) > 0 ? fmtCount(opts.commentCount) : 'Comment'}
+              {commentCount > 0 ? fmtCount(commentCount) : 'Comment'}
             </button>
             <button onClick={share} aria-label="Share · مشاركة"
               className="flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold text-white transition-all duration-150 hover:bg-white/10 active:scale-90">
@@ -511,6 +634,113 @@ function PhotoViewer({ opts, onClose, onCloseForNavigation }: {
           </div>
         )}
       </div>
+      )}
+
+      {/* Comments panel: mobile bottom sheet (photo visible above), desktop
+          right-side panel — Facebook-style, viewer stays open underneath. */}
+      {commentsOpen && opts.postId && (
+        <section
+          role="dialog" aria-label="Comments · التعليقات"
+          onClickCapture={(e) => {
+            // Profile/mention links inside the panel navigate away — drop the
+            // viewer instead of leaving it floating over the destination.
+            if ((e.target as HTMLElement).closest('a')) onCloseForNavigation()
+          }}
+          className={`absolute bottom-0 left-0 z-20 flex h-[72dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-surface shadow-pop dark:bg-zinc-900 sm:left-auto sm:right-0 sm:top-0 sm:h-full sm:w-[420px] sm:rounded-none sm:border-l sm:border-line/80 sm:dark:border-zinc-800 ${
+            commentsClosing ? 'animate-sheet-down sm:animate-panel-out' : 'animate-sheet-up sm:animate-panel-right'
+          }`}
+          style={{
+            ...(viewport?.mobile
+              ? { height: `min(72dvh, ${viewport.h}px)`, bottom: viewport.bottom }
+              : { height: undefined }),
+            ...(sheetDragY > 0 && !commentsClosing
+              ? { transform: `translateY(${sheetDragY}px)`, animation: 'none' }
+              : {}),
+          }}
+        >
+          {/* Header (drag down on mobile to close) */}
+          <div
+            className="shrink-0 touch-none select-none px-4 pb-2 pt-2 sm:pt-4"
+            onPointerDown={onSheetHeaderPointerDown}
+            onPointerMove={onSheetHeaderPointerMove}
+            onPointerUp={onSheetHeaderPointerUp}
+            onPointerCancel={onSheetHeaderPointerUp}
+          >
+            <div className="mx-auto mb-2 h-1.5 w-11 rounded-full bg-zinc-300 dark:bg-zinc-700 sm:hidden" />
+            <div className="flex items-center gap-2">
+              <h2 className="flex-1 text-[17px] font-bold tracking-tight text-ink dark:text-zinc-50">
+                Comments · التعليقات
+                {commentCount > 0 && (
+                  <span className="ml-2 text-sm font-semibold tabular-nums text-ink-3 dark:text-zinc-500">{fmtCount(commentCount)}</span>
+                )}
+              </h2>
+              <button onClick={closeComments} aria-label="Close comments · إغلاق التعليقات"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-900/5 text-ink-2 transition-all hover:bg-zinc-900/10 active:scale-90 dark:bg-white/10 dark:text-zinc-300 dark:hover:bg-white/15">
+                <IconX size={18} />
+              </button>
+            </div>
+          </div>
+
+          <CommentThread
+            sheetHeader={(
+          <div className="border-b border-line/80 px-4 pb-3 pt-1 dark:border-zinc-800">
+            {opts.author && (
+              <div className="flex items-center gap-2.5">
+                <Avatar user={opts.author} size={38} link />
+                <div className="min-w-0">
+                  <Link to={`/profile/${opts.author.username}`}
+                    className="flex items-center gap-1 text-[15px] font-bold leading-tight text-ink hover:underline dark:text-zinc-50">
+                    <span className="truncate"><NameWithBadge user={opts.author} /></span>
+                  </Link>
+                  {opts.createdAt && (
+                    <span className="block text-xs tabular-nums text-ink-3 dark:text-zinc-500">{timeAgo(opts.createdAt)}</span>
+                  )}
+                </div>
+              </div>
+            )}
+            {opts.caption && (
+              <p className="mt-2 line-clamp-3 whitespace-pre-wrap break-words text-[15px] leading-relaxed text-ink/90 dark:text-zinc-100">
+                {opts.caption}
+              </p>
+            )}
+            {(likeCount > 0 || commentCount > 0) && (
+              <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] font-medium tabular-nums text-ink-3 dark:text-zinc-500">
+                {likeCount > 0 && (
+                  <span className="inline-flex items-center gap-1">
+                    {reactionEntries.slice(0, 3).map(([type]) => (
+                      <span key={type} className="text-sm leading-none">{REACTION_EMOJI[type] ?? type}</span>
+                    ))}
+                    {reactionEntries.length === 0 && <IconHeartFilled size={13} className="text-rose-500" />}
+                    {fmtCount(likeCount)}
+                  </span>
+                )}
+                {commentCount > 0 && <span>{fmtCount(commentCount)} comment{commentCount === 1 ? '' : 's'}</span>}
+              </div>
+            )}
+            <div className="mt-2 flex items-center gap-1 border-t border-line/60 pt-2 dark:border-zinc-800/70">
+              <button onClick={toggleLike} aria-label="Like · إعجاب"
+                className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2 text-sm font-semibold tabular-nums transition-all hover:bg-zinc-900/5 active:scale-95 dark:hover:bg-white/5 ${liked ? 'text-rose-500' : 'text-ink-2 dark:text-zinc-300'}`}>
+                {liked ? <IconHeartFilled size={19} /> : <IconHeart size={19} />}
+                {likeCount > 0 ? fmtCount(likeCount) : 'Like'}
+              </button>
+              <span className="flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2 text-sm font-semibold tabular-nums text-brand-600 dark:text-brand-400">
+                <IconComment size={19} />
+                {commentCount > 0 ? fmtCount(commentCount) : 'Comment'}
+              </span>
+              <button onClick={share} aria-label="Share · مشاركة"
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2 text-sm font-semibold text-ink-2 transition-all hover:bg-zinc-900/5 active:scale-95 dark:text-zinc-300 dark:hover:bg-white/5">
+                <IconShare size={18} /> Share
+              </button>
+            </div>
+          </div>
+            )}
+            postId={opts.postId}
+            layout="sheet"
+            autoFocus
+            onCountChange={(n) => { setCommentCount(n); opts.onCommentCountChange?.(n) }}
+          />
+        </section>
+      )}
     </div>,
     document.body,
   )

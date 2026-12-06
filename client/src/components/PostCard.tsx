@@ -292,7 +292,9 @@ export default function PostCard({ post: initial, onDeleted, onReposted, trackVi
                       liked: !!post.is_liked || !!post.my_reaction,
                       likeCount: (post.like_count || 0) + totalReactions,
                       commentCount: post.comment_count,
+                      reactions: post.reactions,
                       onToggleLike: () => { void toggleLike() },
+                      onCommentCountChange: (n) => setPost((p) => ({ ...p, comment_count: n })),
                     })
                   }}
                   className="block w-full cursor-zoom-in overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500">

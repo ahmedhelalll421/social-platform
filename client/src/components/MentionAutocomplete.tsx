@@ -55,6 +55,7 @@ export function useMentionAutocomplete({
   inputRef,
   contextUsers = [],
   onInsert,
+  dropdownClassName,
 }: {
   value: string
   setValue: (v: string) => void
@@ -63,6 +64,9 @@ export function useMentionAutocomplete({
   contextUsers?: (User | null | undefined)[]
   /** Called after a mention is inserted (e.g. textarea autogrow). */
   onInsert?: () => void
+  /** Extra dropdown classes (e.g. widen/shift inside a bottom sheet so the
+   * list is not clipped by the sheet edge). */
+  dropdownClassName?: string
 }) {
   const { user: me } = useAuth()
   const [query, setQuery] = useState<string | null>(null)
@@ -225,7 +229,7 @@ export function useMentionAutocomplete({
         aria-label="Mention suggestions"
         className={`absolute left-0 z-50 max-h-72 w-full min-w-[min(320px,calc(100vw-1.5rem))] animate-pop-in overflow-y-auto overscroll-contain rounded-2xl border border-line/80 bg-surface p-1.5 shadow-pop dark:border-zinc-700/80 dark:bg-zinc-900 ${
           above ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
-        }`}
+        } ${dropdownClassName ?? ''}`}
       >
         {results.length === 0 ? (
           <p className="px-3 py-3 text-sm muted">

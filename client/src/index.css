@@ -62,6 +62,10 @@
   --animate-photo-in: photo-in 0.24s cubic-bezier(0.22, 1, 0.36, 1);
   --animate-photo-next: photo-next 0.26s cubic-bezier(0.22, 1, 0.36, 1);
   --animate-photo-prev: photo-prev 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-sheet-up: sheet-up 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-sheet-down: sheet-down 0.22s cubic-bezier(0.55, 0, 0.55, 0.2) forwards;
+  --animate-panel-right: panel-right 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-panel-out: panel-out 0.22s cubic-bezier(0.55, 0, 0.55, 0.2) forwards;
 
   @keyframes fade-in { from { opacity: 0 } to { opacity: 1 } }
   @keyframes slide-up { from { opacity: 0; transform: translateY(14px) scale(0.99) } to { opacity: 1; transform: translateY(0) scale(1) } }
@@ -80,6 +84,10 @@
   @keyframes photo-in { from { opacity: 0; transform: scale(0.94) } to { opacity: 1; transform: scale(1) } }
   @keyframes photo-next { from { opacity: 0.4; transform: translateX(56px) } to { opacity: 1; transform: translateX(0) } }
   @keyframes photo-prev { from { opacity: 0.4; transform: translateX(-56px) } to { opacity: 1; transform: translateX(0) } }
+  @keyframes sheet-up { from { transform: translateY(100%) } to { transform: translateY(0) } }
+  @keyframes sheet-down { from { transform: translateY(0) } to { transform: translateY(100%) } }
+  @keyframes panel-right { from { transform: translateX(100%) } to { transform: translateX(0) } }
+  @keyframes panel-out { from { transform: translateX(0) } to { transform: translateX(100%) } }
   @keyframes float-up {
     0% { opacity: 0; transform: translateY(0) scale(0.6) rotate(0deg) }
     12% { opacity: 1; transform: translateY(-40px) scale(1.15) rotate(-6deg) }

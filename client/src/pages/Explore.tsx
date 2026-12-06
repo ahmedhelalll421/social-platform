@@ -81,6 +81,7 @@ export default function Explore() {
                       liked: !!p.is_liked || !!p.my_reaction,
                       likeCount: (p.like_count || 0) + Object.values(p.reactions ?? {}).reduce((n, c) => n + c, 0),
                       commentCount: p.comment_count,
+                      reactions: p.reactions,
                     })
                   } : undefined}
                   className="group press relative aspect-square overflow-hidden rounded-2xl bg-surface-2 shadow-card ring-1 ring-black/[0.04] dark:bg-zinc-800 dark:ring-white/[0.06]">
