@@ -13,7 +13,7 @@ export interface User {
   hometown?: string | null
   relationship?: string | null
   is_private?: boolean | number
-  is_verified?: number
+  is_verified?: boolean | number
   is_active?: number
   is_banned?: number
   role?: string
@@ -291,4 +291,22 @@ export interface UserSettings {
 
 export interface ApiErrorShape {
   error?: { code?: string; message?: string }
+}
+
+export interface VerificationInfo {
+  price: string
+  instructions: string
+  is_verified: boolean
+  request: VerificationRequest | null
+}
+
+export interface VerificationRequest {
+  id: number
+  user_id: number
+  status: 'pending' | 'approved' | 'rejected'
+  note?: string | null
+  reviewed_by?: number | null
+  reviewed_at?: string | null
+  created_at: string
+  user?: User & { email?: string }
 }

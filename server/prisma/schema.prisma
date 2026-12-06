@@ -106,6 +106,8 @@ model User {
   push_subscriptions       PushSubscription[]
   calls_initiated          Call[]            @relation("CallInitiator")
   call_participations      CallParticipant[]
+  verification_requests    VerificationRequest[] @relation("VerificationRequester")
+  verification_reviews     VerificationRequest[] @relation("VerificationReviewer")
 
   @@map("users")
 }
@@ -775,4 +777,36 @@ model CallParticipant {
   @@index([call_id])
   @@index([user_id])
   @@map("call_participants")
+}
+
+// Paid verification badge requests (manual payment to the owner; an admin
+// approves/rejects). One pending request per user is enforced in the route
+// and by a partial unique index in the migration.
+model VerificationRequest {
+  id          Int       @id @default(autoincrement())
+  user_id     Int
+  user        User      @relation("VerificationRequester", fields: [user_id], references: [id], onDelete: Cascade)
+  status      String    @default("pending") // pending | approved | rejected
+  note        String?
+  reviewed_by Int?
+  reviewer    User?     @relation("VerificationReviewer", fields: [reviewed_by], references: [id], onDelete: SetNull)
+  reviewed_at DateTime?
+  created_at  DateTime  @default(now())
+  updated_at  DateTime  @updatedAt
+
+  @@index([status, created_at])
+  @@index([user_id])
+  @@map("verification_requests")
+}
+
+// Key/value site settings editable by admins (e.g. verification price and
+// payment instructions shown on the Get Verified page).
+model AppSetting {
+  key        String   @id
+  value      String
+  updated_by Int?
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@map("app_settings")
 }

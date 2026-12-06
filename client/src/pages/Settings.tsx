@@ -6,6 +6,7 @@ import type { LoginAttempt, SessionInfo, UserSettings } from '../lib/types'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { EmptyState, Modal, Spinner, normalizePage, timeAgo } from '../components/ui'
+import GetVerified from '../components/GetVerified'
 
 const PRIVACY_OPTIONS = [
   { value: 'everyone', label: 'Everyone' },
@@ -101,6 +102,8 @@ export default function Settings() {
   return (
     <div className="mx-auto max-w-2xl space-y-4 px-3 py-4 animate-fade-in sm:px-4 sm:py-5">
       <h1 className="page-title">Settings {saving && <span className="ml-1 align-middle text-xs font-medium tabular-nums faint">Saving…</span>}</h1>
+
+      <GetVerified />
 
       <section className="card p-5 sm:p-6">
         <h2 className="section-title">Privacy</h2>

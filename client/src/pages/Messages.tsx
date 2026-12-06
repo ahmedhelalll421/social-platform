@@ -6,7 +6,7 @@ import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import ChatWindow from '../components/ChatWindow'
 import { onSocket } from '../lib/socket'
-import { Avatar, EmptyState, Modal, Spinner, normalizePage, timeAgo } from '../components/ui'
+import { NameWithBadge, Avatar, EmptyState, Modal, Spinner, normalizePage, timeAgo } from '../components/ui'
 import { IconBellOff, IconChat, IconCheck, IconPin } from '../components/icons'
 
 export default function Messages() {
@@ -86,7 +86,7 @@ export default function Messages() {
                       <Avatar user={other} size={44} />
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center justify-between gap-2">
-                          <span className="truncate text-sm font-semibold">{c.title || displayName(other)}</span>
+                          <span className="truncate text-sm font-semibold">{c.title || <NameWithBadge user={other} />}</span>
                           <span className="shrink-0 text-[11px] tabular-nums faint">{c.last_message ? timeAgo(c.last_message.created_at) : ''}</span>
                         </span>
                         <span className={`mt-0.5 block truncate text-sm ${(c.unread_count || 0) > 0 ? 'font-semibold text-ink dark:text-zinc-100' : 'muted'}`}>{c.last_message?.body || (c.last_message?.media_url ? 'Attachment' : 'No messages yet')}</span>
@@ -193,7 +193,7 @@ function NewChatModal({ onClose, onCreated }: { onClose: () => void; onCreated: 
             <button disabled={busy} onClick={() => create(u)} className="flex w-full items-center gap-3 rounded-2xl px-2.5 py-2 text-left transition-colors hover:bg-surface-2 active:scale-[0.99] dark:hover:bg-zinc-800/70">
               <Avatar user={u} size={40} />
               <span>
-                <span className="block text-sm font-semibold">{displayName(u)}</span>
+                <span className="block text-sm font-semibold"><NameWithBadge user={u} /></span>
                 <span className="block text-xs muted">@{u.username}</span>
               </span>
               {groupMode && picked.some((p) => p.id === u.id) && <span className="ml-auto flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-gradient-to-b from-brand-500 to-brand-600 text-white shadow-brand"><IconCheck size={13} /></span>}

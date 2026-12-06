@@ -5,7 +5,24 @@ import type { Page, User } from '../lib/types'
 import { IconVerified, IconX } from './icons'
 
 export function VerifiedBadge({ size = 16 }: { size?: number }) {
-  return <IconVerified size={size} className="shrink-0 text-brand-500" />
+  return (
+    <span title="Verified · حساب موثّق" aria-label="Verified" role="img" className="inline-flex shrink-0">
+      <IconVerified size={size} className="shrink-0 text-sky-500" />
+    </span>
+  )
+}
+
+/** Display name + blue check when verified — use wherever a name renders. */
+export function NameWithBadge({ user, badgeSize = 15 }: {
+  user?: { display_name?: string | null; username?: string; is_verified?: boolean | number } | null
+  badgeSize?: number
+}) {
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1">
+      <span className="truncate">{displayName(user as User | null)}</span>
+      {user?.is_verified ? <VerifiedBadge size={badgeSize} /> : null}
+    </span>
+  )
 }
 
 export function Avatar({ user, size = 40, className = '', link = false, onClick }: {

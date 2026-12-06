@@ -4,7 +4,7 @@ import { api, displayName } from '../lib/api'
 import type { Comment, User } from '../lib/types'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
-import { Avatar, EmptyState, timeAgo, normalizePage } from './ui'
+import { NameWithBadge, Avatar, EmptyState, timeAgo, normalizePage } from './ui'
 import { useMentionAutocomplete } from './MentionAutocomplete'
 
 interface ReplyTarget { id: number; username?: string; name: string }
@@ -189,7 +189,7 @@ export default function CommentThread({ postId, onCountChange }: { postId: numbe
         <div className="flex items-start gap-2.5">
           <Avatar user={c.author} size={depth === 0 ? 32 : 28} link />
           <div className={`min-w-0 flex-1 rounded-2xl rounded-tl-md bg-surface-2/70 px-3.5 py-2.5 ring-1 ring-inset dark:bg-zinc-800/70 ${isTarget ? 'ring-brand-500/60 dark:ring-brand-400/50' : 'ring-zinc-900/[0.03] dark:ring-white/[0.04]'}`}>
-            <Link to={`/profile/${c.author?.username}`} className="text-sm font-semibold tracking-tight text-ink hover:underline dark:text-zinc-50">{displayName(c.author)}</Link>
+            <Link to={`/profile/${c.author?.username}`} className="text-sm font-semibold tracking-tight text-ink hover:underline dark:text-zinc-50"><NameWithBadge user={c.author} /></Link>
             <p className="mt-0.5 text-sm leading-relaxed break-words text-ink/90 dark:text-zinc-200">{renderBody(c.body)}</p>
           </div>
         </div>

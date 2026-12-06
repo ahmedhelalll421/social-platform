@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import type { AppNotification } from '../lib/types'
 import { displayName } from '../lib/api'
-import { Avatar, timeAgo } from './ui'
+import { NameWithBadge, Avatar, timeAgo } from './ui'
 import { IconBell, IconChat, IconComment, IconFileText, IconHeartFilled, IconImage, IconUserPlus, IconUsers } from './icons'
 
 const ICONS: Record<string, typeof IconBell> = {
@@ -29,7 +29,9 @@ function cleanBody(n: AppNotification): string {
 
 export default function NotificationItem({ n, onRead }: { n: AppNotification; onRead?: (id: number) => void }) {
   const TypeIcon = ICONS[n.type] ?? IconBell
-  const target = (n.entity_type === 'post' || n.entity_type === 'comment') && n.entity_id ? `/post/${n.entity_id}`
+  const target = n.type === 'verification_request' ? '/admin'
+    : n.type.startsWith('verification_') ? '/settings'
+    : (n.entity_type === 'post' || n.entity_type === 'comment') && n.entity_id ? `/post/${n.entity_id}`
     : (n.entity_type === 'group' || n.entity_type === 'group_post') && n.entity_id ? `/groups/${n.entity_id}`
     : n.entity_type === 'conversation' && n.entity_id ? `/messages?c=${n.entity_id}`
     : n.actor ? `/profile/${n.actor.username}` : '/notifications'
@@ -45,7 +47,7 @@ export default function NotificationItem({ n, onRead }: { n: AppNotification; on
       </div>
       <div className="pointer-events-none min-w-0 flex-1">
         <p className="text-sm leading-snug">
-          <span className="font-semibold">{displayName(n.actor)}</span>{' '}
+          <span className="font-semibold"><NameWithBadge user={n.actor} /></span>{' '}
           <span className="text-ink-2 dark:text-zinc-300">{cleanBody(n)}</span>
         </p>
         <p className="mt-1 text-xs tabular-nums faint">{timeAgo(n.created_at)}</p>

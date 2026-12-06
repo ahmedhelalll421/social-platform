@@ -5,7 +5,7 @@ import { compressImage } from '../lib/image'
 import type { Group, GroupEvent, GroupMember, GroupRule, Post } from '../lib/types'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
-import { Avatar, EmptyState, ErrorState, Modal, Spinner, fmtCount, normalizePage, timeAgo } from '../components/ui'
+import { NameWithBadge, Avatar, EmptyState, ErrorState, Modal, Spinner, fmtCount, normalizePage, timeAgo } from '../components/ui'
 import PostCard from '../components/PostCard'
 import ComposerForm from '../components/ComposerForm'
 
@@ -266,7 +266,7 @@ export default function GroupDetail() {
               <div className="flex items-center gap-3 rounded-2xl px-2 py-2 transition-colors hover:bg-surface-2/70 dark:hover:bg-zinc-800/60">
                 <Avatar user={group.owner} size={40} link />
                 <div>
-                  <Link to={`/profile/${group.owner?.username}`} className="text-sm font-semibold hover:underline hover:underline-offset-2">{displayName(group.owner)}</Link>
+                  <Link to={`/profile/${group.owner?.username}`} className="text-sm font-semibold hover:underline hover:underline-offset-2"><NameWithBadge user={group.owner} /></Link>
                   <p className="mt-1"><span className="inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700 ring-1 ring-inset ring-amber-100 dark:bg-amber-950/50 dark:text-amber-300 dark:ring-amber-900/60">Group owner</span></p>
                 </div>
               </div>
@@ -274,7 +274,7 @@ export default function GroupDetail() {
                 <div key={m.id} className="flex items-center gap-3 rounded-2xl px-2 py-2 transition-colors hover:bg-surface-2/70 dark:hover:bg-zinc-800/60">
                   <Avatar user={m.user} size={40} link />
                   <div>
-                    <Link to={`/profile/${m.user?.username}`} className="text-sm font-semibold hover:underline hover:underline-offset-2">{displayName(m.user)}</Link>
+                    <Link to={`/profile/${m.user?.username}`} className="text-sm font-semibold hover:underline hover:underline-offset-2"><NameWithBadge user={m.user} /></Link>
                     <p className="mt-1"><span className="inline-flex items-center rounded-full bg-brand-50 px-2 py-0.5 text-[11px] font-semibold text-brand-700 ring-1 ring-inset ring-brand-100 dark:bg-brand-500/10 dark:text-brand-300 dark:ring-brand-500/20">Admin</span></p>
                   </div>
                 </div>
@@ -316,7 +316,7 @@ export default function GroupDetail() {
                     <div className="flex min-w-0 items-center gap-3">
                       <Avatar user={m.user} size={40} link />
                       <div>
-                        <Link to={`/profile/${m.user?.username}`} className="text-sm font-semibold hover:underline hover:underline-offset-2">{displayName(m.user)}</Link>
+                        <Link to={`/profile/${m.user?.username}`} className="text-sm font-semibold hover:underline hover:underline-offset-2"><NameWithBadge user={m.user} /></Link>
                         <p className="mt-0.5 text-xs font-medium faint">Requested to join</p>
                       </div>
                     </div>
@@ -335,7 +335,7 @@ export default function GroupDetail() {
                 <div className="flex min-w-0 items-center gap-3">
                   <Avatar user={m.user} size={40} link />
                   <div>
-                    <Link to={`/profile/${m.user?.username}`} className="text-sm font-semibold hover:underline hover:underline-offset-2">{displayName(m.user)}</Link>
+                    <Link to={`/profile/${m.user?.username}`} className="text-sm font-semibold hover:underline hover:underline-offset-2"><NameWithBadge user={m.user} /></Link>
                     <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
                       <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${m.role === 'admin' ? 'bg-brand-50 text-brand-700 ring-brand-100 dark:bg-brand-500/10 dark:text-brand-300 dark:ring-brand-500/20' : m.role === 'moderator' ? 'bg-accent-500/10 text-accent-600 ring-accent-500/20 dark:text-accent-300' : 'bg-surface-2 text-ink-2 ring-line dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700'}`}>
                         {m.role === 'admin' ? 'Admin' : m.role === 'moderator' ? 'Moderator' : 'Member'}

@@ -7,7 +7,8 @@ import { useToast } from '../context/ToastContext'
 import PostCard from '../components/PostCard'
 const ComposerModal = lazy(() => import('../components/ComposerModal'))
 const StoryViewer = lazy(() => import('../components/StoryViewer'))
-import { Avatar, EmptyState, ErrorState, Spinner, normalizePage } from '../components/ui'
+import { Avatar, EmptyState, ErrorState, Spinner, VerifiedBadge, normalizePage } from '../components/ui'
+import { onSocket } from '../lib/socket'
 import { IconHash, IconImage, IconPlus, IconSearch, IconSparkles, IconTrending } from '../components/icons'
 
 function StoryTray() {
@@ -17,7 +18,10 @@ function StoryTray() {
   const { user: me } = useAuth()
   const navigate = useNavigate()
 
-  useEffect(() => {
+  const viewerRef = useRef(viewer)
+  viewerRef.current = viewer
+
+  const loadTray = useCallback(() => {
     api.storiesFeed().then((data) => {
       // Server returns a page object {items, …}; older shapes (bare array /
       // grouped object) are still tolerated.
@@ -42,10 +46,41 @@ function StoryTray() {
         if (me && g.stories[0]?.user_id === me.id) return 0
         return g.stories.some((s) => s.author_has_unseen || !s.viewed) ? 1 : 2
       }
-      setGroups([...byUser.values()].sort((a, b) => rank(a) - rank(b)))
-    }).catch(() => toast('Could not load stories', 'error'))
+      const sorted = [...byUser.values()].sort((a, b) => rank(a) - rank(b))
+      setGroups((prev) => {
+        // Keep the open viewer's group/index stable across refetches: if a
+        // viewer is open, merge fresh seen-state into the existing order
+        // instead of replacing the list under it.
+        if (!viewerRef.current) return sorted
+        const freshByUser = new Map(sorted.map((g) => [g.stories[0]?.user_id, g]))
+        const merged = prev.map((g) => freshByUser.get(g.stories[0]?.user_id) ?? g)
+        for (const g of sorted) {
+          if (!merged.some((m) => m.stories[0]?.user_id === g.stories[0]?.user_id)) merged.push(g)
+        }
+        return merged
+      })
+    }).catch(() => { /* keep last good tray on transient failures */ })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [me?.id])
+
+  useEffect(() => { loadTray() }, [loadTray])
+
+  // A new story must flip its author's ring back to colorful on the home
+  // tray — the tray used to load once on mount and never refresh, so a
+  // seen author stayed gray until a full page reload. Refresh on:
+  // socket story:new (live), window focus, and tab becoming visible.
+  useEffect(() => {
+    const off = onSocket('story:new', () => loadTray())
+    const onFocus = () => loadTray()
+    const onVisible = () => { if (document.visibilityState === 'visible') loadTray() }
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      off()
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [loadTray])
 
   // Optimistic seen state: as the viewer opens each story, mark it viewed
   // locally so the author's ring turns gray the moment their last unseen
@@ -90,7 +125,7 @@ function StoryTray() {
             <span className={`${hasUnseen ? 'ring-story' : 'ring-story-seen'} rounded-full p-[2.5px] shadow-sm transition-transform duration-200 group-hover:scale-105 group-active:scale-95`}>
               <Avatar user={g.user} size={52} className="border-[3px] border-surface dark:border-zinc-950" />
             </span>
-            <span className={`w-full truncate text-center text-[11px] font-medium transition-colors group-hover:text-ink dark:group-hover:text-white ${hasUnseen ? 'text-ink-2 dark:text-zinc-300' : 'text-ink-3 dark:text-zinc-500'}`}>{isOwn ? 'Your story' : displayName(g.user)}</span>
+            <span className={`w-full truncate text-center text-[11px] font-medium transition-colors group-hover:text-ink dark:group-hover:text-white ${hasUnseen ? 'text-ink-2 dark:text-zinc-300' : 'text-ink-3 dark:text-zinc-500'}`}>{isOwn ? 'Your story' : <span className="inline-flex max-w-full items-center justify-center gap-0.5"><span className="truncate">{displayName(g.user)}</span>{g.user?.is_verified ? <VerifiedBadge size={12} /> : null}</span>}</span>
           </button>
           )
         })}

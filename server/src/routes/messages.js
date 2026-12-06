@@ -71,6 +71,10 @@ async function conversationJson(db, conv, viewerId) {
     members: members.map((m) => ({
       userId: m.user_id, username: m.user.username, displayName: m.user.display_name,
       avatarUrl: m.user.avatar_url, isVerified: !!m.user.is_verified, role: m.role,
+      // Snake-case aliases: the client User shape (displayName(), Avatar,
+      // verified badge, other-member detection) reads these.
+      id: m.user_id, display_name: m.user.display_name,
+      avatar_url: m.user.avatar_url, is_verified: !!m.user.is_verified,
     })),
     lastMessage: last ? await messageJson(db, last, viewerId) : null,
     unreadCount: unread,

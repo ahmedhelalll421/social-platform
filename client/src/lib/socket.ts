@@ -10,6 +10,7 @@ export type SocketEventMap = {
   presence: (payload: { userId: number; online: boolean }) => void
   'notification:new': (notif: AppNotification) => void
   'notification:count': (payload: { userId: number; unreadCount: number | null }) => void
+  'story:new': (payload: { storyId: number; authorId: number }) => void
   'call:incoming': (payload: unknown) => void
   'call:accepted': (payload: { callId: number; userId: number }) => void
   'call:rejected': (payload: { callId: number; userId: number }) => void

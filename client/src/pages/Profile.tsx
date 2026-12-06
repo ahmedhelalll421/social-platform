@@ -7,7 +7,7 @@ import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { useCall } from '../context/CallContext'
 import PostCard from '../components/PostCard'
-import { Avatar, EmptyState, ErrorState, Modal, Spinner, VerifiedBadge, fmtCount, normalizePage } from '../components/ui'
+import { Avatar, EmptyState, ErrorState, Modal, NameWithBadge, Spinner, VerifiedBadge, fmtCount, normalizePage } from '../components/ui'
 import { IconBriefcase, IconCheck, IconFlag, IconGraduation, IconHeart, IconHome, IconImage, IconLink, IconPhone, IconPin, IconVideo } from '../components/icons'
 
 type Tab = 'posts' | 'saved' | 'liked'
@@ -548,7 +548,7 @@ function FollowListModal({ userId, kind, onClose }: { userId: number; kind: 'fol
             <li key={u.id} className="flex items-center justify-between gap-3 rounded-2xl px-2 py-2 transition-colors hover:bg-surface-2/70 dark:hover:bg-zinc-800/60">
               <div className="flex min-w-0 items-center gap-3">
                 <Avatar user={u} size={40} link onClick={onClose} />
-                <Link to={`/profile/${u.username}`} onClick={onClose} className="truncate text-sm font-semibold hover:underline hover:underline-offset-2">{displayName(u)}</Link>
+                <Link to={`/profile/${u.username}`} onClick={onClose} className="truncate text-sm font-semibold hover:underline hover:underline-offset-2"><NameWithBadge user={u} /></Link>
               </div>
               <Link to={`/profile/${u.username}`} onClick={onClose} className="btn-secondary shrink-0 !px-3.5 !py-1.5 !text-xs">View</Link>
             </li>

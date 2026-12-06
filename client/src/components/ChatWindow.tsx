@@ -6,7 +6,7 @@ import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { getSocket, onSocket, sendMessage, sendTyping, markRead } from '../lib/socket'
 import { useCall } from '../context/CallContext'
-import { Avatar, Spinner, timeAgo, normalizePage } from './ui'
+import { NameWithBadge, Avatar, Spinner, timeAgo, normalizePage } from './ui'
 import { useMentionAutocomplete } from './MentionAutocomplete'
 import { IconArchive, IconBellOff, IconPaperclip, IconPhone, IconPin, IconVideo } from './icons'
 
@@ -162,9 +162,9 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
         <Avatar user={other} size={40} link />
         <div className="min-w-0 flex-1">
           {other?.username && conversation.type !== 'group' ? (
-            <Link to={`/profile/${other.username}`} className="block truncate text-[15px] font-semibold tracking-tight hover:underline hover:underline-offset-2">{conversation.title || displayName(other)}</Link>
+            <Link to={`/profile/${other.username}`} className="block truncate text-[15px] font-semibold tracking-tight hover:underline hover:underline-offset-2">{conversation.title || <NameWithBadge user={other} />}</Link>
           ) : (
-            <p className="truncate text-[15px] font-semibold tracking-tight">{conversation.title || displayName(other)}</p>
+            <p className="truncate text-[15px] font-semibold tracking-tight">{conversation.title || <NameWithBadge user={other} />}</p>
           )}
           <p className={`text-xs ${typingUsers.length > 0 ? 'font-medium text-brand-600 dark:text-brand-400' : 'muted'}`}>
             {typingUsers.length > 0 ? 'typing…' : conversation.type === 'group' ? `${conversation.members?.length ?? 0} members` : 'Direct message'}

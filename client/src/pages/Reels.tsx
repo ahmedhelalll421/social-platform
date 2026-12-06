@@ -4,7 +4,7 @@ import { api, mediaUrl, displayName } from '../lib/api'
 import type { Post } from '../lib/types'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
-import { Avatar, EmptyState, ErrorState, Spinner, VerifiedBadge, fmtCount, normalizePage, timeAgo } from '../components/ui'
+import { Avatar, EmptyState, ErrorState, NameWithBadge, Spinner, VerifiedBadge, fmtCount, normalizePage, timeAgo } from '../components/ui'
 import { IconBookmark, IconComment, IconHeart, IconHeartFilled, IconShare, IconVolume, IconVolumeOff, IconX } from '../components/icons'
 
 type Tab = 'foryou' | 'following' | 'trending'
@@ -238,7 +238,7 @@ function CommentPanel({ postId }: { postId: number }) {
       </form>
       <ul className="mt-3 space-y-2">
         {comments.map((c) => (
-          <li key={c.id} className="rounded-2xl bg-surface-2/70 px-3.5 py-2.5 text-sm leading-relaxed dark:bg-zinc-800/60"><span className="font-semibold">{c.author?.display_name || c.author?.username || 'Someone'}</span> {c.body}</li>
+          <li key={c.id} className="rounded-2xl bg-surface-2/70 px-3.5 py-2.5 text-sm leading-relaxed dark:bg-zinc-800/60"><span className="font-semibold"><NameWithBadge user={c.author} /></span> {c.body}</li>
         ))}
         {comments.length === 0 && <li className="text-sm muted">No comments yet.</li>}
       </ul>

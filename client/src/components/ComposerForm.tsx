@@ -5,7 +5,7 @@ import type { Post } from '../lib/types'
 import { compressImage, fmtBytes } from '../lib/image'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
-import { Avatar } from './ui'
+import { NameWithBadge, Avatar } from './ui'
 import { useMentionAutocomplete } from './MentionAutocomplete'
 import { IconFilm, IconGlobe, IconImage, IconLock, IconPin, IconUsers } from './icons'
 
@@ -230,7 +230,7 @@ export default function ComposerForm({
       <div className="flex items-center gap-3">
         <Avatar user={user} size={44} />
         <div className="min-w-0">
-          <p className="truncate text-[15px] font-bold tracking-tight text-ink dark:text-zinc-50">{displayName(user)}</p>
+          <p className="truncate text-[15px] font-bold tracking-tight text-ink dark:text-zinc-50"><NameWithBadge user={user} /></p>
           {groupId ? (
             <p className="mt-1 inline-flex max-w-full items-center gap-1.5 truncate rounded-full bg-zinc-900/5 px-2.5 py-1 text-xs font-semibold text-ink-2 ring-1 ring-inset ring-zinc-900/[0.04] dark:bg-white/10 dark:text-zinc-200 dark:ring-white/[0.06]">
               <IconUsers size={13} /> Posting in {groupName || 'this group'} · {groupPrivacy === 'public' ? 'Public' : groupPrivacy === 'private' ? 'Private' : 'Hidden'}
@@ -283,7 +283,7 @@ export default function ComposerForm({
         <div className="mt-3 rounded-2xl border border-line/90 bg-zinc-900/[0.015] p-3.5 dark:border-zinc-800 dark:bg-white/[0.02]">
           <div className="flex items-center gap-2.5">
             <Avatar user={quotePost.author} size={28} link />
-            <span className="min-w-0 truncate text-sm"><strong className="tracking-tight text-ink dark:text-zinc-50">{displayName(quotePost.author)}</strong> <span className="muted">@{quotePost.author?.username}</span></span>
+            <span className="min-w-0 truncate text-sm"><strong className="tracking-tight text-ink dark:text-zinc-50"><NameWithBadge user={quotePost.author} /></strong> <span className="muted">@{quotePost.author?.username}</span></span>
           </div>
           {quotePost.caption && <p className="mt-2 text-sm leading-relaxed whitespace-pre-wrap break-words text-ink/90 dark:text-zinc-200">{quotePost.caption}</p>}
           {quotePost.media?.[0] && (

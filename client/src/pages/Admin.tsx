@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, displayName } from '../lib/api'
-import type { AdminStats, AuditLog, Post, Report, User } from '../lib/types'
+import type { AdminStats, AuditLog, Post, Report, User, VerificationRequest } from '../lib/types'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
-import { Avatar, EmptyState, ErrorState, Spinner, fmtCount, normalizePage, timeAgo } from '../components/ui'
+import { Avatar, EmptyState, ErrorState, NameWithBadge, Spinner, VerifiedBadge, fmtCount, normalizePage, timeAgo } from '../components/ui'
 
-type Tab = 'overview' | 'users' | 'reports' | 'logs'
+type Tab = 'overview' | 'users' | 'verification' | 'reports' | 'logs'
 
 export default function Admin() {
   const { user } = useAuth()
@@ -15,6 +15,11 @@ export default function Admin() {
   const [users, setUsers] = useState<User[]>([])
   const [reports, setReports] = useState<Report[]>([])
   const [logs, setLogs] = useState<AuditLog[]>([])
+  const [verifRequests, setVerifRequests] = useState<VerificationRequest[]>([])
+  const [verifStatus, setVerifStatus] = useState<'pending' | 'approved' | 'rejected' | 'all'>('pending')
+  const [verifPrice, setVerifPrice] = useState('')
+  const [verifInstructions, setVerifInstructions] = useState('')
+  const [verifBusy, setVerifBusy] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const { toast } = useToast()
@@ -28,11 +33,20 @@ export default function Admin() {
       if (t === 'users') setUsers(normalizePage<User>(await api.adminUsers()).items)
       if (t === 'reports') setReports(normalizePage<Report>(await api.adminReports()).items)
       if (t === 'logs') setLogs(normalizePage<AuditLog>(await api.auditLogs()).items)
+      if (t === 'verification') {
+        const [reqs, settings] = await Promise.all([
+          api.adminVerificationRequests(verifStatus),
+          api.adminVerificationSettings(),
+        ])
+        setVerifRequests(normalizePage<VerificationRequest>(reqs).items)
+        setVerifPrice(settings.price)
+        setVerifInstructions(settings.instructions)
+      }
       setError('')
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not load admin data') }
     finally { setLoading(false) }
   }
-  useEffect(() => { if (isAdmin) loadTab(tab) }, [tab, isAdmin])
+  useEffect(() => { if (isAdmin) loadTab(tab) }, [tab, isAdmin, verifStatus])
 
   if (!isAdmin) {
     return (
@@ -43,12 +57,13 @@ export default function Admin() {
     )
   }
 
-  const userAction = async (u: User, action: 'suspend' | 'ban' | 'restore' | 'verify') => {
+  const userAction = async (u: User, action: 'suspend' | 'ban' | 'restore' | 'verify' | 'revoke') => {
     try {
       if (action === 'suspend') await api.suspendUser(u.id)
       if (action === 'ban') await api.banUser(u.id)
       if (action === 'restore') await api.restoreUser(u.id)
-      if (action === 'verify') await api.verifyUser(u.id)
+      if (action === 'verify') await api.grantVerification(u.id)
+      if (action === 'revoke') await api.revokeVerification(u.id)
       toast(`User ${action}ed`, 'success')
       loadTab('users')
     } catch (e) { toast(e instanceof Error ? e.message : 'Action failed', 'error') }
@@ -68,7 +83,7 @@ export default function Admin() {
       <p className="mt-1 text-sm muted">Signed in as {displayName(user)} ({user?.role})</p>
 
       <div className="card no-scrollbar mt-5 flex gap-1 overflow-x-auto p-1.5">
-        {(['overview', 'users', 'reports', 'logs'] as Tab[]).map((t) => (
+        {(['overview', 'users', 'verification', 'reports', 'logs'] as Tab[]).map((t) => (
           <button key={t} onClick={() => setTab(t)} className={`tab-btn whitespace-nowrap capitalize ${tab === t ? 'tab-btn-active' : ''}`}>{t}</button>
         ))}
       </div>
@@ -104,7 +119,7 @@ export default function Admin() {
                     <td className="px-4 py-3">
                       <Link to={`/profile/${u.username}`} className="group flex items-center gap-2.5">
                         <Avatar user={u} size={32} />
-                        <span className="min-w-0"><span className="block truncate font-semibold transition-colors group-hover:text-brand-700 dark:group-hover:text-brand-300">{displayName(u)}</span><span className="block text-xs muted">@{u.username} · {u.email}</span></span>
+                        <span className="min-w-0"><span className="block truncate font-semibold transition-colors group-hover:text-brand-700 dark:group-hover:text-brand-300"><NameWithBadge user={u} /></span><span className="block text-xs muted">@{u.username} · {u.email}</span></span>
                       </Link>
                     </td>
                     <td className="px-4 py-3"><span className="inline-flex items-center gap-1 rounded-full bg-brand-50 px-2.5 py-1 text-xs font-semibold capitalize text-brand-700 ring-1 ring-inset ring-brand-100 dark:bg-brand-500/10 dark:text-brand-300 dark:ring-brand-500/20">{u.role}{u.is_verified ? ' ✓' : ''}</span></td>
@@ -113,6 +128,7 @@ export default function Admin() {
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap gap-1.5">
                         {!u.is_verified && <button onClick={() => userAction(u, 'verify')} className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-100 transition-all hover:bg-emerald-100 active:scale-95 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-900/60 dark:hover:bg-emerald-950">Verify</button>}
+                        {!!u.is_verified && <button onClick={() => userAction(u, 'revoke')} className="rounded-full bg-sky-50 px-2.5 py-1 text-xs font-semibold text-sky-700 ring-1 ring-inset ring-sky-100 transition-all hover:bg-sky-100 active:scale-95 dark:bg-sky-950/60 dark:text-sky-300 dark:ring-sky-900/60 dark:hover:bg-sky-950">Revoke badge</button>}
                         {u.is_active && !u.is_banned && <button onClick={() => userAction(u, 'suspend')} className="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-700 ring-1 ring-inset ring-amber-100 transition-all hover:bg-amber-100 active:scale-95 dark:bg-amber-950/60 dark:text-amber-300 dark:ring-amber-900/60 dark:hover:bg-amber-950">Suspend</button>}
                         {!u.is_banned && <button onClick={() => userAction(u, 'ban')} className="rounded-full bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 ring-1 ring-inset ring-rose-100 transition-all hover:bg-rose-100 active:scale-95 dark:bg-rose-950/60 dark:text-rose-300 dark:ring-rose-900/60 dark:hover:bg-rose-950">Ban</button>}
                         {(u.is_banned || !u.is_active) && <button onClick={() => userAction(u, 'restore')} className="rounded-full bg-surface-2 px-2.5 py-1 text-xs font-semibold text-ink-2 ring-1 ring-inset ring-line transition-all hover:bg-zinc-200/70 active:scale-95 dark:bg-zinc-800 dark:text-zinc-200 dark:ring-zinc-700 dark:hover:bg-zinc-700">Restore</button>}
@@ -123,6 +139,84 @@ export default function Admin() {
               </tbody>
             </table>
             {users.length === 0 && <div className="p-4"><EmptyState title="No users" /></div>}
+          </div>
+        ) : tab === 'verification' ? (
+          <div className="mt-6 space-y-4">
+            <section className="card p-5">
+              <h2 className="section-title flex items-center gap-2"><VerifiedBadge size={20} /> Verification price & payment instructions</h2>
+              <p className="mt-1 text-sm muted">دي اللي هتظهر للمستخدمين في صفحة طلب التوثيق. حط السعر ورقم فودافون كاش / إنستاباي بتاعك هنا.</p>
+              <label className="mt-4 block text-sm">
+                <span className="font-medium">Price · السعر</span>
+                <input value={verifPrice} onChange={(e) => setVerifPrice(e.target.value)} maxLength={200}
+                  placeholder="مثال: 100 جنيه / شهر · e.g. 100 EGP" className="input mt-1.5 w-full" />
+              </label>
+              <label className="mt-3 block text-sm">
+                <span className="font-medium">Payment instructions · تعليمات الدفع</span>
+                <textarea value={verifInstructions} onChange={(e) => setVerifInstructions(e.target.value)} rows={4} maxLength={4000}
+                  placeholder={'حوّل على فودافون كاش / إنستاباي على الرقم: …\nوبعدين ابعت الطلب مع رقم العملية.'}
+                  className="input mt-1.5 w-full" />
+              </label>
+              <button
+                disabled={verifBusy}
+                onClick={async () => {
+                  setVerifBusy(true)
+                  try {
+                    await api.updateVerificationSettings({ price: verifPrice, instructions: verifInstructions })
+                    toast('Verification settings saved', 'success')
+                  } catch (e) { toast(e instanceof Error ? e.message : 'Save failed', 'error') }
+                  finally { setVerifBusy(false) }
+                }}
+                className="btn-primary mt-3 disabled:opacity-60">
+                {verifBusy ? 'Saving…' : 'Save settings'}
+              </button>
+            </section>
+
+            <div className="card flex gap-1 p-1.5">
+              {(['pending', 'approved', 'rejected', 'all'] as const).map((st) => (
+                <button key={st} onClick={() => setVerifStatus(st)}
+                  className={`tab-btn capitalize ${verifStatus === st ? 'tab-btn-active' : ''}`}>{st}</button>
+              ))}
+            </div>
+
+            {verifRequests.length === 0
+              ? <EmptyState title="No verification requests" body="Requests from users will queue here." />
+              : verifRequests.map((r) => (
+                <div key={r.id} className="card-hover p-5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <Avatar user={r.user} size={44} link />
+                      <div className="min-w-0">
+                        <Link to={`/profile/${r.user?.username}`} className="block truncate font-semibold hover:underline hover:underline-offset-2">
+                          <NameWithBadge user={r.user} />
+                        </Link>
+                        <p className="truncate text-xs muted">@{r.user?.username} · {r.user?.email} · {timeAgo(r.created_at)}</p>
+                      </div>
+                    </div>
+                    <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold capitalize ring-1 ring-inset ${r.status === 'pending' ? 'bg-amber-50 text-amber-700 ring-amber-100 dark:bg-amber-950/50 dark:text-amber-300 dark:ring-amber-900/60' : r.status === 'approved' ? 'bg-emerald-50 text-emerald-700 ring-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-900/60' : 'bg-rose-50 text-rose-700 ring-rose-100 dark:bg-rose-950/50 dark:text-rose-300 dark:ring-rose-900/60'}`}>{r.status}</span>
+                  </div>
+                  {r.note && (
+                    <p className="mt-3 whitespace-pre-line rounded-2xl bg-surface-2/70 px-4 py-3 text-sm leading-relaxed ring-1 ring-inset ring-line/60 dark:bg-white/[0.04] dark:ring-zinc-800">
+                      <span className="font-semibold">Payment reference / note:</span> {r.note}
+                    </p>
+                  )}
+                  {r.status === 'pending' && (
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <button
+                        onClick={async () => {
+                          try { await api.approveVerification(r.id); toast('Approved — badge granted ✓', 'success'); loadTab('verification') }
+                          catch (e) { toast(e instanceof Error ? e.message : 'Approve failed', 'error') }
+                        }}
+                        className="btn-primary !px-4 !py-2 !text-sm">Approve ✓</button>
+                      <button
+                        onClick={async () => {
+                          try { await api.rejectVerification(r.id); toast('Request rejected', 'success'); loadTab('verification') }
+                          catch (e) { toast(e instanceof Error ? e.message : 'Reject failed', 'error') }
+                        }}
+                        className="btn-danger !px-4 !py-2 !text-sm">Reject</button>
+                    </div>
+                  )}
+                </div>
+              ))}
           </div>
         ) : tab === 'reports' ? (
           <div className="mt-6 space-y-3">

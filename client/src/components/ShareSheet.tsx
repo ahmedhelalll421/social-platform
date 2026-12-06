@@ -3,7 +3,7 @@ import { api, displayName, mediaUrl } from '../lib/api'
 import type { Conversation, Post, User } from '../lib/types'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
-import { Avatar, Modal } from './ui'
+import { NameWithBadge, Avatar, Modal } from './ui'
 import { IconChat, IconCheck, IconComment, IconLink, IconRepeat, IconSearch, IconShare } from './icons'
 
 type View = 'main' | 'send' | 'quote'
@@ -215,7 +215,7 @@ export default function ShareSheet({
           <div className="mt-3 rounded-2xl border border-line/90 bg-zinc-900/[0.015] p-3.5 dark:border-zinc-800 dark:bg-white/[0.02]">
             <div className="flex items-center gap-2.5">
               <Avatar user={post.author} size={28} link />
-              <span className="min-w-0 truncate text-sm"><strong className="tracking-tight text-ink dark:text-zinc-50">{displayName(post.author)}</strong> <span className="muted">@{post.author?.username}</span></span>
+              <span className="min-w-0 truncate text-sm"><strong className="tracking-tight text-ink dark:text-zinc-50"><NameWithBadge user={post.author} /></strong> <span className="muted">@{post.author?.username}</span></span>
             </div>
             {post.caption && <p className="mt-2 text-sm leading-relaxed whitespace-pre-wrap break-words text-ink/90 dark:text-zinc-200">{post.caption}</p>}
             {post.media?.[0] && (
@@ -249,7 +249,7 @@ export default function ShareSheet({
                 <button key={u.id} disabled={!!sendingTo} onClick={() => sendToUser(u)} className={rowCls}>
                   <Avatar user={u} size={38} />
                   <span className="min-w-0 text-left">
-                    <span className="block truncate text-[15px] font-semibold tracking-tight text-ink dark:text-zinc-50">{displayName(u)}</span>
+                    <span className="block truncate text-[15px] font-semibold tracking-tight text-ink dark:text-zinc-50"><NameWithBadge user={u} /></span>
                     <span className="mt-0.5 block truncate text-[13px] muted">@{u.username}</span>
                   </span>
                   {sendingTo === displayName(u) && <span className="ml-auto shrink-0 animate-pulse text-xs font-semibold text-brand-600 dark:text-brand-400">Sending…</span>}

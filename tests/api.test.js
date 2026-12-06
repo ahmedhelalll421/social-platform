@@ -1508,3 +1508,142 @@ describe('calls — socket invite/accept/end + history; push unconfigured; media
     expect(hidden.status).toBe(404);
   });
 });
+
+// ============================================================ verification
+describe('verification badge — paid request flow', () => {
+  let payer; let admin; let second;
+
+  beforeAll(async () => {
+    payer = await register('payer', 'payer@test.local', 'Payer123!');
+    second = await register('secondpayer', 'second@test.local', 'Second123!');
+    admin = await register('verifadmin', 'verifadmin@test.local', 'Verif123!');
+    await db.user.update({ where: { id: admin.id }, data: { role: 'super_admin' } });
+  });
+
+  it('info shows defaults; submit works; duplicate pending blocked; non-admin cannot approve', async () => {
+    const info = await request(app).get('/api/verification').set(auth(payer.token));
+    expect(info.status).toBe(200);
+    expect(info.body.is_verified).toBe(false);
+    expect(info.body.request).toBeNull();
+    expect(typeof info.body.instructions).toBe('string');
+
+    const submit = await request(app).post('/api/verification/request')
+      .set(auth(payer.token)).send({ note: 'VF-CASH-12345' });
+    expect(submit.status).toBe(201);
+    expect(submit.body.status).toBe('pending');
+    expect(submit.body.note).toBe('VF-CASH-12345');
+
+    const dup = await request(app).post('/api/verification/request')
+      .set(auth(payer.token)).send({ note: 'again' });
+    expect(dup.status).toBe(409);
+
+    // Admin got notified; a plain user cannot list or approve.
+    const notif = await db.notification.findFirst({
+      where: { user_id: admin.id, type: 'verification_request', actor_id: payer.id },
+    });
+    expect(notif).toBeTruthy();
+    expect((await request(app).get('/api/verification/admin/requests').set(auth(payer.token))).status).toBe(403);
+    expect((await request(app).post(`/api/verification/admin/requests/${submit.body.id}/approve`).set(auth(payer.token))).status).toBe(403);
+    expect((await request(app).put('/api/verification/admin/settings').set(auth(payer.token)).send({ price: 'x' })).status).toBe(403);
+
+    const queue = await request(app).get('/api/verification/admin/requests?status=pending').set(auth(admin.token));
+    expect(queue.status).toBe(200);
+    const row = queue.body.items.find((r) => r.id === submit.body.id);
+    expect(row).toBeTruthy();
+    expect(row.user.username).toBe('payer');
+    expect(row.note).toBe('VF-CASH-12345');
+  });
+
+  it('admin settings round-trip; approve sets badge + notifies; re-review blocked', async () => {
+    const put = await request(app).put('/api/verification/admin/settings')
+      .set(auth(admin.token)).send({ price: '100 EGP', instructions: 'Pay then send reference' });
+    expect(put.status).toBe(200);
+    expect(put.body.price).toBe('100 EGP');
+    const info = await request(app).get('/api/verification').set(auth(second.token));
+    expect(info.body.price).toBe('100 EGP');
+    expect(info.body.instructions).toContain('Pay then');
+
+    const pending = await db.verificationRequest.findFirst({ where: { user_id: payer.id, status: 'pending' } });
+    const approve = await request(app)
+      .post(`/api/verification/admin/requests/${pending.id}/approve`).set(auth(admin.token));
+    expect(approve.status).toBe(200);
+    expect(approve.body.status).toBe('approved');
+    expect(approve.body.user.is_verified).toBe(true);
+
+    const profile = await request(app).get('/api/users/payer').set(auth(second.token));
+    expect(profile.body.is_verified).toBe(true);
+    const notif = await db.notification.findFirst({
+      where: { user_id: payer.id, type: 'verification_approved' },
+    });
+    expect(notif).toBeTruthy();
+
+    const again = await request(app)
+      .post(`/api/verification/admin/requests/${pending.id}/reject`).set(auth(admin.token));
+    expect(again.status).toBe(409);
+    // Already verified cannot apply again.
+    const reapply = await request(app).post('/api/verification/request')
+      .set(auth(payer.token)).send({ note: 'more' });
+    expect(reapply.status).toBe(400);
+  });
+
+  it('reject notifies and allows re-apply; revoke and grant work', async () => {
+    const submit = await request(app).post('/api/verification/request')
+      .set(auth(second.token)).send({ note: 'INSTAPAY-9' });
+    expect(submit.status).toBe(201);
+    const reject = await request(app)
+      .post(`/api/verification/admin/requests/${submit.body.id}/reject`).set(auth(admin.token));
+    expect(reject.status).toBe(200);
+    expect(reject.body.status).toBe('rejected');
+    const notif = await db.notification.findFirst({
+      where: { user_id: second.id, type: 'verification_rejected' },
+    });
+    expect(notif).toBeTruthy();
+    const info = await request(app).get('/api/verification').set(auth(second.token));
+    expect(info.body.request.status).toBe('rejected');
+    expect(info.body.is_verified).toBe(false);
+
+    // Re-apply after rejection is allowed.
+    const reapply = await request(app).post('/api/verification/request')
+      .set(auth(second.token)).send({ note: 'INSTAPAY-10' });
+    expect(reapply.status).toBe(201);
+
+    // Revoke payer's badge, then grant it back directly.
+    const revoke = await request(app)
+      .post(`/api/verification/admin/users/${payer.id}/revoke`).set(auth(admin.token));
+    expect(revoke.status).toBe(200);
+    expect(revoke.body.is_verified).toBe(false);
+    const grant = await request(app)
+      .post(`/api/verification/admin/users/${payer.id}/grant`).set(auth(admin.token));
+    expect(grant.status).toBe(200);
+    expect(grant.body.is_verified).toBe(true);
+    // Non-admin cannot revoke.
+    expect((await request(app)
+      .post(`/api/verification/admin/users/${payer.id}/revoke`).set(auth(second.token))).status).toBe(403);
+  });
+
+  it('tray unseen flips back when author posts a new story after being seen', async () => {
+    const author = await register('trayauthor', 'trayauthor@test.local', 'Tray123!');
+    const viewer = await register('trayviewer', 'trayviewer@test.local', 'Tray123!');
+    await request(app).post(`/api/users/${author.id}/follow`).set(auth(viewer.token));
+    const s1 = await request(app).post('/api/stories').set(auth(author.token))
+      .send({ media_url: '/uploads/images/tray1.png', media_kind: 'image' });
+    expect(s1.status).toBe(201);
+    await request(app).post(`/api/stories/${s1.body.id}/view`).set(auth(viewer.token));
+    let feed = await request(app).get('/api/stories/feed').set(auth(viewer.token));
+    let item = feed.body.items.find((x) => x.id === s1.body.id);
+    expect(item.author_has_unseen).toBe(false);
+    expect(item.author_all_viewed).toBe(true);
+
+    const s2 = await request(app).post('/api/stories').set(auth(author.token))
+      .send({ media_url: '/uploads/images/tray2.png', media_kind: 'image' });
+    expect(s2.status).toBe(201);
+    feed = await request(app).get('/api/stories/feed').set(auth(viewer.token));
+    item = feed.body.items.find((x) => x.id === s2.body.id);
+    expect(item.viewed).toBe(false);
+    expect(item.author_has_unseen).toBe(true);
+    expect(item.author_all_viewed).toBe(false);
+    // The older story's row also reports the author as having unseen.
+    const old = feed.body.items.find((x) => x.id === s1.body.id);
+    expect(old.author_has_unseen).toBe(true);
+  });
+});

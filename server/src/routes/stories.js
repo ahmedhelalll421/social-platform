@@ -17,7 +17,7 @@ const {
   getDb, fail, asyncHandler, pagination, paginated, parseId, nowIso,
   requireAuth, authorSummary, isBlocked, follows, uploadSingle, uploadedUrl,
 } = require('../services/_shims');
-const { createNotification } = require('../services/notifications');
+const { createNotification, getSocketIo } = require('../services/notifications');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -134,6 +134,20 @@ router.post('/', uploadSingle('media', 'media'), asyncHandler(async (req, res) =
       transcodeStoryAsync(story.id);
     } catch (e) { console.error('[stories] transcode hook failed:', e.message); }
   }
+  // Live tray refresh: tell followers (and the author) a new story landed
+  // so home trays flip the author's ring back to unseen without a reload.
+  try {
+    const io = getSocketIo();
+    if (io) {
+      const followers = await db.follow.findMany({
+        where: { following_id: req.user.id },
+        select: { follower_id: true },
+      });
+      const payload = { storyId: story.id, authorId: req.user.id };
+      io.to(`user:${req.user.id}`).emit('story:new', payload);
+      for (const f of followers) io.to(`user:${f.follower_id}`).emit('story:new', payload);
+    }
+  } catch (e) { console.error('[stories] story:new emit failed:', e.message); }
   return res.status(201).json(await storyJson(db, story, req.user.id));
 }));
 

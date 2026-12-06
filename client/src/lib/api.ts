@@ -1,7 +1,7 @@
 import type {
   AdminStats, AuditLog, CallHistoryItem, Comment, Conversation, Group, GroupEvent, GroupMember,
   GroupRule, LoginAttempt, MediaStatus, Message, AppNotification, Page, Post,
-  Report, SessionInfo, Story, User, UserSettings,
+  Report, SessionInfo, Story, User, UserSettings, VerificationInfo, VerificationRequest,
 } from './types'
 
 import { startUpload } from './uploadProgress'
@@ -511,6 +511,25 @@ export const api = {
   reviewReport: (id: number, status: string) =>
     request(`/api/admin/reports/${id}/review`, { method: 'POST', body: { status } }),
   auditLogs: (page = 1) => request<Page<AuditLog>>(`/api/admin/audit-logs${q({ page })}`),
+
+  // ---- Verification badge (paid, manual payment) ----
+  verificationInfo: () => request<VerificationInfo>('/api/verification'),
+  requestVerification: (note: string) =>
+    request<VerificationRequest>('/api/verification/request', { method: 'POST', body: { note } }),
+  adminVerificationRequests: (status = 'pending', page = 1) =>
+    request<Page<VerificationRequest>>(`/api/verification/admin/requests${q({ status, page })}`),
+  approveVerification: (id: number) =>
+    request<VerificationRequest>(`/api/verification/admin/requests/${id}/approve`, { method: 'POST' }),
+  rejectVerification: (id: number) =>
+    request<VerificationRequest>(`/api/verification/admin/requests/${id}/reject`, { method: 'POST' }),
+  adminVerificationSettings: () =>
+    request<{ price: string; instructions: string }>('/api/verification/admin/settings'),
+  updateVerificationSettings: (body: { price: string; instructions: string }) =>
+    request<{ price: string; instructions: string }>('/api/verification/admin/settings', { method: 'PUT', body }),
+  grantVerification: (userId: number) =>
+    request<User>(`/api/verification/admin/users/${userId}/grant`, { method: 'POST' }),
+  revokeVerification: (userId: number) =>
+    request<User>(`/api/verification/admin/users/${userId}/revoke`, { method: 'POST' }),
 }
 
 export function mediaUrl(url?: string | null): string | undefined {
