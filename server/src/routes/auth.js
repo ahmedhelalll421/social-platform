@@ -6,7 +6,7 @@ const jwt = require('jsonwebtoken');
 const prisma = require('../db/prisma');
 const { z, validateBody } = require('../middleware/validate');
 const { requireAuth, signAccessToken } = require('../middleware/auth');
-const { authLimiter, loginLimiter } = require('../middleware/rateLimit');
+const { authLimiter, loginLimiter, usernameCheckLimiter } = require('../middleware/rateLimit');
 const { writeAudit } = require('../middleware/audit');
 const { hashToken, randomToken, expiresIn, isExpired } = require('../utils/tokens');
 const { publicUser } = require('../utils/users');
@@ -93,6 +93,22 @@ async function createEmailVerification(user) {
   return token;
 }
 
+// ------------------------------------------------- public username check
+// Used by the register page (no account yet, so no requireAuth like
+// /api/users/check-username). Same rules/response shape as the authed one.
+router.get('/check-username', usernameCheckLimiter, async (req, res, next) => {
+  try {
+    const username = typeof req.query.username === 'string' ? req.query.username.trim() : '';
+    if (!/^[a-zA-Z0-9_]{3,30}$/.test(username)) {
+      return res.json({ available: false, reason: 'Username must be 3–30 letters, numbers or _' });
+    }
+    const taken = await prisma.user.findUnique({ where: { username }, select: { id: true } });
+    res.json({ available: !taken });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // ---------------------------------------------------------------- register
 router.post(
   '/register',
@@ -101,12 +117,12 @@ router.post(
     z.object({
       username: z
         .string()
-        .min(3)
-        .max(30)
-        .regex(/^[a-zA-Z0-9_]+$/, 'Username may only contain letters, numbers and _'),
-      email: z.string().email(),
+        .min(3, 'Username must be 3–30 letters, numbers or _')
+        .max(30, 'Username must be 3–30 letters, numbers or _')
+        .regex(/^[a-zA-Z0-9_]+$/, 'Username must be 3–30 letters, numbers or _'),
+      email: z.string().email('Enter a valid email address'),
       password: passwordSchema,
-      display_name: z.string().max(80).optional(),
+      display_name: z.string().max(80, 'Display name must be 80 characters or less').optional(),
     })
   ),
   async (req, res, next) => {

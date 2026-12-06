@@ -111,4 +111,11 @@ const apiLimiter = rateLimit(limiterOptions({
   },
 }, 'rl:api:'));
 
-module.exports = { authLimiter, loginLimiter, apiLimiter };
+/** Public username-availability check on the register page (debounced typing). */
+const usernameCheckLimiter = rateLimit(limiterOptions({
+  windowMs: 15 * 60 * 1000,
+  max: 120,
+  skip: skipInTest,
+}, 'rl:username-check:'));
+
+module.exports = { authLimiter, loginLimiter, apiLimiter, usernameCheckLimiter };

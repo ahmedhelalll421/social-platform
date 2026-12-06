@@ -250,6 +250,7 @@ describe('auth — validation, duplicates, lockout, refresh, verify, reset, 2FA'
       .send({ username: 'alice', email: 'other@test.local', password: 'Password1!' });
     expect(res.status).toBe(409);
     expect(res.body.error.code).toBe('USERNAME_TAKEN');
+    expect(res.body.error.message).toMatch(/username is already taken/i);
   });
 
   it('rejects a duplicate email', async () => {
@@ -258,6 +259,38 @@ describe('auth — validation, duplicates, lockout, refresh, verify, reset, 2FA'
       .send({ username: 'alice2', email: 'alice@test.local', password: 'Password1!' });
     expect(res.status).toBe(409);
     expect(res.body.error.code).toBe('EMAIL_TAKEN');
+    expect(res.body.error.message).toMatch(/email is already registered/i);
+  });
+
+  it('registration validation messages name the field and the rule', async () => {
+    const badEmail = await request(app)
+      .post('/api/auth/register')
+      .send({ username: 'okname2', email: 'not-an-email', password: 'Password1!' });
+    expect(badEmail.status).toBe(400);
+    expect(badEmail.body.error.message).toMatch(/email: Enter a valid email address/);
+    const badName = await request(app)
+      .post('/api/auth/register')
+      .send({ username: 'ab', email: 'ab@test.local', password: 'Password1!' });
+    expect(badName.status).toBe(400);
+    expect(badName.body.error.message).toMatch(/username: Username must be 3–30/);
+    const shortPw = await request(app)
+      .post('/api/auth/register')
+      .send({ username: 'okname3', email: 'ok3@test.local', password: 'abc' });
+    expect(shortPw.status).toBe(400);
+    expect(shortPw.body.error.message).toMatch(/password: Password must be at least 8/);
+  });
+
+  it('public username availability check works without auth', async () => {
+    const taken = await request(app).get('/api/auth/check-username?username=alice');
+    expect(taken.status).toBe(200);
+    expect(taken.body.available).toBe(false);
+    const free = await request(app).get('/api/auth/check-username?username=never_used_name_42');
+    expect(free.status).toBe(200);
+    expect(free.body.available).toBe(true);
+    const invalid = await request(app).get('/api/auth/check-username?username=a!');
+    expect(invalid.status).toBe(200);
+    expect(invalid.body.available).toBe(false);
+    expect(invalid.body.reason).toMatch(/3–30/);
   });
 
   it('locks an account after 5 failed logins', async () => {

@@ -298,6 +298,8 @@ export const api = {
   // ---- Auth ----
   register: (body: { username: string; email: string; password: string; display_name?: string }) =>
     request<{ user: User; accessToken?: string; token?: string }>('/api/auth/register', { method: 'POST', body }),
+  checkUsernamePublic: (username: string) =>
+    request<{ available: boolean; reason?: string }>(`/api/auth/check-username${q({ username })}`),
   login: (body: { email: string; password: string }) =>
     request<{ user: User; accessToken?: string; token?: string }>('/api/auth/login', { method: 'POST', body }),
   logout: () => request('/api/auth/logout', { method: 'POST' }),

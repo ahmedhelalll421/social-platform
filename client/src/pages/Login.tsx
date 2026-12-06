@@ -9,6 +9,7 @@ export default function Login() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
+  const [formError, setFormError] = useState('')
   const { login } = useAuth()
   const { toast } = useToast()
   const navigate = useNavigate()
@@ -23,7 +24,11 @@ export default function Login() {
       toast('Welcome back!', 'success')
       navigate(from, { replace: true })
     } catch (err) {
-      toast(err instanceof ApiError ? err.message : 'Login failed', 'error')
+      const message = err instanceof ApiError
+        ? err.message
+        : 'Connection problem — check your internet and try again · مشكلة في الاتصال، اتأكد من النت وجرّب تاني'
+      setFormError(message)
+      toast(message, 'error')
     } finally { setBusy(false) }
   }
 
@@ -46,6 +51,11 @@ export default function Login() {
             <input id="password" type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••" className="input mt-1.5" />
           </div>
+          {formError && (
+            <p className="rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm font-medium text-red-500" role="alert">
+              {formError}
+            </p>
+          )}
           <button disabled={busy} className="btn-primary w-full !py-3 text-[15px]">
             {busy ? 'Logging in…' : 'Log in'}
           </button>
@@ -54,12 +64,6 @@ export default function Login() {
           Don’t have an account?{' '}
           <Link to="/register" className="link">Create one</Link>
         </p>
-        <div className="mt-6 rounded-2xl border border-line/80 bg-surface-2/70 px-4 py-3 dark:border-zinc-800 dark:bg-zinc-800/50">
-          <p className="text-[11px] font-bold uppercase tracking-widest text-ink-3 dark:text-zinc-500">Demo accounts</p>
-          <p className="mt-1 text-[13px] leading-relaxed muted">
-            admin@demo.local / Admin123! · alice@demo.local / Alice123!
-          </p>
-        </div>
       </div>
     </AuthLayout>
   )

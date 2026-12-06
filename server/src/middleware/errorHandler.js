@@ -33,6 +33,15 @@ function errorHandler(err, req, res, _next) {
   // P2002 unique-constraint violation (e.g. duplicate username/email/follow)
   // is a 409, matching the old SQLite UNIQUE handling.
   if (err && err.code === 'P2002') {
+    // Name the conflicting field when Prisma tells us (register race:
+    // two signups with the same email/username at the same moment).
+    const target = err.meta && err.meta.target ? String(err.meta.target) : '';
+    if (target.includes('email')) {
+      return res.status(409).json({ error: { code: 'EMAIL_TAKEN', message: 'Email is already registered' } });
+    }
+    if (target.includes('username')) {
+      return res.status(409).json({ error: { code: 'USERNAME_TAKEN', message: 'Username is already taken' } });
+    }
     return res.status(409).json({ error: { code: 'CONFLICT', message: 'A record with these values already exists' } });
   }
   // P2025: the record a Prisma update/delete targeted does not exist.
