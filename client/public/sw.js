@@ -18,12 +18,16 @@ self.addEventListener('push', (event) => {
   const title = data.title || 'Social';
   const body = data.body || '';
   const url = data.url || '/';
+  const isCall = data.type === 'incoming_call';
   const options = {
     body,
     icon: '/vite.svg',
     badge: '/vite.svg',
     tag: data.tag || 'social-notification',
     data: { url },
+    // Incoming calls must actually ring: vibrate, stay until tapped,
+    // and re-alert even if a previous notification with the tag exists.
+    ...(isCall ? { vibrate: [300, 150, 300, 150, 300], requireInteraction: true, renotify: true } : {}),
   };
   event.waitUntil(self.registration.showNotification(title, options));
 });

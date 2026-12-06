@@ -740,6 +740,37 @@ describe('posts — like/comment/share/save/hide/report', () => {
     expect(view.body.view_count).toBeGreaterThanOrEqual(1);
   });
 
+  it('comment and reply like counters: like=1, reply like=1, unlike=0, liked_by_me', async () => {
+    const c = await request(app)
+      .post(`/api/posts/${davePost.id}/comments`)
+      .set(auth(aliceToken))
+      .send({ body: 'count my likes' });
+    expect(c.status).toBe(201);
+    expect(c.body.like_count ?? 0).toBe(0);
+    const reply = await request(app)
+      .post(`/api/posts/${davePost.id}/comments`)
+      .set(auth(bobToken))
+      .send({ body: 'reply here', parent_id: c.body.id });
+    expect(reply.status).toBe(201);
+
+    const likeC = await request(app).post(`/api/comments/${c.body.id}/like`).set(auth(bobToken));
+    expect(likeC.body).toMatchObject({ liked: true, liked_by_me: true, like_count: 1 });
+    const likeR = await request(app).post(`/api/comments/${reply.body.id}/like`).set(auth(aliceToken));
+    expect(likeR.body).toMatchObject({ liked: true, liked_by_me: true, like_count: 1 });
+
+    const list = await request(app).get(`/api/posts/${davePost.id}/comments`).set(auth(bobToken));
+    const cRow = list.body.items.find((x) => x.id === c.body.id);
+    const rRow = list.body.items.find((x) => x.id === reply.body.id);
+    expect(cRow.like_count).toBe(1);
+    expect(cRow.liked_by_me).toBe(true);
+    expect(rRow.like_count).toBe(1);
+    expect(rRow.liked_by_me).toBe(false);
+    expect(rRow.parent_id).toBe(c.body.id);
+
+    const unlike = await request(app).post(`/api/comments/${c.body.id}/like`).set(auth(bobToken));
+    expect(unlike.body).toMatchObject({ liked: false, liked_by_me: false, like_count: 0 });
+  });
+
   it('comment routes also answer on the legacy /api/posts/comments/:id path', async () => {
     const c = await request(app)
       .post(`/api/posts/${davePost.id}/comments`)
@@ -1221,6 +1252,42 @@ describe('messages — direct dedup, send/edit/delete/react, read, non-member 40
     const deleted = list.body.items.find((m) => m.id === msgId);
     expect(deleted.deleted).toBe(true);
     expect(deleted.body).toBeNull();
+  });
+
+  it('sticker and GIF messages send/fetch with allowlist validation', async () => {
+    const sticker = await request(app)
+      .post(`/api/conversations/${convId}/messages`)
+      .set(auth(ivanToken))
+      .send({ kind: 'sticker', body: 'fire' });
+    expect(sticker.status).toBe(201);
+    expect(sticker.body.kind).toBe('sticker');
+    expect(sticker.body.body).toBe('fire');
+
+    const badSticker = await request(app)
+      .post(`/api/conversations/${convId}/messages`)
+      .set(auth(ivanToken))
+      .send({ kind: 'sticker', body: 'not-a-sticker' });
+    expect(badSticker.status).toBe(400);
+
+    const gif = await request(app)
+      .post(`/api/conversations/${convId}/messages`)
+      .set(auth(ivanToken))
+      .send({ kind: 'gif', media_url: 'https://media.tenor.com/abc123/test.gif' });
+    expect(gif.status).toBe(201);
+    expect(gif.body.kind).toBe('gif');
+    expect(gif.body.media_kind).toBe('gif');
+
+    const badGif = await request(app)
+      .post(`/api/conversations/${convId}/messages`)
+      .set(auth(ivanToken))
+      .send({ kind: 'gif', media_url: 'https://evil.example.com/x.gif' });
+    expect(badGif.status).toBe(400);
+
+    const list = await request(app)
+      .get(`/api/conversations/${convId}/messages`)
+      .set(auth(judyToken));
+    expect(list.body.items.some((m) => m.kind === 'sticker' && m.body === 'fire')).toBe(true);
+    expect(list.body.items.some((m) => m.kind === 'gif')).toBe(true);
   });
 
   it('a non-member cannot read a conversation (404, existence not leaked)', async () => {
@@ -1783,6 +1850,46 @@ describe('calls — socket invite/accept/end + history; push unconfigured; media
     const row = await db.call.findUnique({ where: { id: ack.callId } });
     expect(row.status).toBe('missed');
     expect(row.ended_at).toBeTruthy();
+  }, 30000);
+
+  it('callee offline at invite: pending endpoint + reconnect re-emit, then accept works', async () => {
+    const url = `http://127.0.0.1:${port}`;
+    // Callee (bob) goes fully offline before the invite.
+    socketB.disconnect();
+    await new Promise((r) => setTimeout(r, 300));
+    const ack = await new Promise((resolve) => {
+      socketA.emit('call:invite', { conversationId: convId, kind: 'voice' }, resolve);
+    });
+    expect(ack.error).toBeUndefined();
+    expect(ack.callId).toBeTruthy();
+    // Honest caller status: callee has no live socket right now.
+    expect(ack.calleeOnline).toBe(false);
+    // Pending endpoint surfaces the ringing call for focus polling.
+    const pending = await request(app).get('/api/calls/pending').set(auth(bobToken));
+    expect(pending.status).toBe(200);
+    const inv = pending.body.items.find((c) => c.callId === ack.callId);
+    expect(inv).toBeTruthy();
+    expect(inv.initiatorId).toBe(aliceId);
+    expect(inv.conversationId).toBe(convId);
+    // History row exposes ringing status + conversation for row actions.
+    const hist = await request(app).get('/api/calls/history').set(auth(bobToken));
+    const row = hist.body.items.find((c) => c.id === ack.callId);
+    expect(row.status).toBe('ringing');
+    expect(row.direction).toBe('incoming');
+    expect(row.conversationId).toBe(convId);
+    // Callee reconnects within the ring window -> incoming re-emitted.
+    socketB = ioClient(url, { auth: { token: bobToken }, transports: ['websocket'] });
+    const incoming = await waitFor(socketB, 'call:incoming');
+    expect(incoming.callId).toBe(ack.callId);
+    const acceptAck = await new Promise((resolve) => {
+      socketB.emit('call:accept', { callId: ack.callId }, resolve);
+    });
+    expect(acceptAck.error).toBeUndefined();
+    expect(acceptAck.status).toBe('active');
+    const endAck = await new Promise((resolve) => {
+      socketA.emit('call:end', { callId: ack.callId }, resolve);
+    });
+    expect(endAck.ended).toBe(true);
   }, 30000);
 
   it('push is honestly unconfigured without VAPID keys (503, not a fake success)', async () => {

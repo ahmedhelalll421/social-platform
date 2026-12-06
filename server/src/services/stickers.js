@@ -1,0 +1,53 @@
+// Built-in chat stickers + GIF validation.
+// Stickers are original emoji-style stickers (no external assets): the
+// client renders the emoji large with a gradient blob, Messenger-style.
+// The allowlist is mirrored in client/src/lib/stickers.ts — keep in sync.
+'use strict';
+
+const STICKER_IDS = [
+  'heart', 'laugh', 'love-eyes', 'wow', 'cry', 'angry', 'thumbs-up',
+  'fire', 'party', 'clap', 'cool', 'sleepy', 'cat', 'dog', 'rocket',
+  'coffee', 'star', 'check', 'wave', 'pray', 'muscle', 'kiss',
+  'thinking', 'mind-blown',
+];
+
+// Hosts allowed for GIF-by-URL messages (also in CSP img-src).
+const GIF_HOSTS = ['res.cloudinary.com', 'media.tenor.com', 'media.giphy.com', 'i.giphy.com'];
+
+function isValidSticker(id) {
+  return typeof id === 'string' && STICKER_IDS.includes(id);
+}
+
+function isValidGifUrl(url) {
+  if (typeof url !== 'string' || url.length > 2048) return false;
+  // Device-uploaded GIFs land on Cloudinary (https) or local /uploads/.
+  if (url.startsWith('/uploads/')) return true;
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' && GIF_HOSTS.includes(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Validate/normalize a client-sent message kind.
+ * Returns { kind, body, mediaUrl, mediaKind } or { error }.
+ */
+function validateMessageKind({ kind, body, mediaUrl, mediaKind }) {
+  const k = kind || 'text';
+  if (k === 'text') return { kind: 'text', body, mediaUrl, mediaKind };
+  if (k === 'sticker') {
+    if (!isValidSticker(body)) return { error: 'Invalid sticker · ملصق غير صالح' };
+    return { kind: 'sticker', body, mediaUrl: null, mediaKind: null };
+  }
+  if (k === 'gif') {
+    if (!mediaUrl || !isValidGifUrl(mediaUrl)) {
+      return { error: 'GIF URL must be an https link from Tenor, Giphy or Cloudinary · لينك الـ GIF لازم يكون من Tenor أو Giphy' };
+    }
+    return { kind: 'gif', body: null, mediaUrl, mediaKind: 'gif' };
+  }
+  return { error: 'Invalid message kind' };
+}
+
+module.exports = { STICKER_IDS, GIF_HOSTS, isValidSticker, isValidGifUrl, validateMessageKind };

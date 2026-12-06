@@ -10,7 +10,7 @@ const express = require('express');
 const {
   getDb, fail, asyncHandler, pagination, paginated, parseId, requireAuth,
 } = require('../services/_shims');
-const { serializeCall, isMember } = require('../services/calls');
+const { serializeCall, isMember, pendingIncomingCalls } = require('../services/calls');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -29,6 +29,14 @@ router.get('/history', asyncHandler(async (req, res) => {
   });
   const items = await Promise.all(rows.map((r) => serializeCall(prisma, r, req.user.id)));
   return paginated(res, items, total, page, limit);
+}));
+
+// GET /calls/pending — calls ringing for me right now. The client polls
+// this on focus/visibility/route change so a missed socket emit (offline
+// or backgrounded callee) still surfaces the incoming-call overlay.
+router.get('/pending', asyncHandler(async (req, res) => {
+  const items = await pendingIncomingCalls(getDb(), req.user.id);
+  return res.json({ items });
 }));
 
 // GET /calls/:id

@@ -3,12 +3,14 @@ import { getToken, api } from './api'
 import type { AppNotification } from './types'
 
 export type SocketEventMap = {
+  connect: () => void
   'message:new': (msg: unknown) => void
   'message:updated': (msg: unknown) => void
   'message:deleted': (payload: { id: number; conversationId: number }) => void
   typing: (payload: { conversationId: number; userId: number; typing: boolean }) => void
   presence: (payload: { userId: number; online: boolean; lastSeenAt?: string | null }) => void
   'message:read': (payload: { conversationId: number; userId: number; readAt: string }) => void
+  'comment:like': (payload: { commentId: number; postId: number; like_count: number; userId: number; liked: boolean }) => void
   'message:reaction': (payload: { messageId: number; conversationId: number; userId: number; reactions: { type: string; count: number }[] }) => void
   'notification:new': (notif: AppNotification) => void
   'notification:count': (payload: { userId: number; unreadCount: number | null }) => void
@@ -121,7 +123,7 @@ function emit(event: string, payload: unknown) {
   else pendingEmits.push([event, payload])
 }
 
-export function sendMessage(payload: { conversationId: number; body?: string; mediaUrl?: string; replyToId?: number }) {
+export function sendMessage(payload: { conversationId: number; body?: string; mediaUrl?: string; replyToId?: number; kind?: 'text' | 'sticker' | 'gif' }) {
   emit('message:send', payload)
 }
 export function markRead(conversationId: number) {

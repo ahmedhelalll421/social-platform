@@ -16,6 +16,11 @@ const HANDLERS_DIR = path.join(__dirname, 'socketHandlers');
  */
 function initSocket(server) {
   const io = new Server(server, {
+    // Tighter heartbeat so presence (green dot) and call delivery reflect
+    // reality quickly when a mobile tab dies/throttles instead of the
+    // default ~45s of stale "online".
+    pingInterval: 10_000,
+    pingTimeout: 10_000,
     cors: {
       // See utils/origins.js: tunnel subdomains rotate.
       origin: (origin, cb) => cb(null, isAllowedOrigin(origin)),

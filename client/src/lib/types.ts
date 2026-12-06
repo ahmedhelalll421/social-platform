@@ -120,6 +120,7 @@ export interface Comment {
   is_liked?: boolean
   /** Server's name for the same flag (serializeComment returns this). */
   liked?: boolean
+  liked_by_me?: boolean
   replies?: Comment[]
   created_at: string
 }
@@ -215,7 +216,7 @@ export interface Message {
   sender_id: number
   sender?: User
   body?: string | null
-  kind?: 'text' | 'call'
+  kind?: 'text' | 'call' | 'sticker' | 'gif'
   call_id?: number | null
   call?: CallHistoryItem | null
   media_url?: string | null

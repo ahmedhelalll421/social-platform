@@ -147,6 +147,43 @@ async function getCallRow(db, callId) {
   return (await prisma.call.findUnique({ where: { id: Number(callId) } })) || null;
 }
 
+/**
+ * Calls currently ringing FOR this user (invited, not yet joined/left).
+ * Used to recover incoming calls whose socket emit was missed (callee
+ * offline/backgrounded at invite time): re-emitted on socket reconnect
+ * and served by GET /api/calls/pending for client focus polling.
+ * Returns invite payloads in the same shape as `call:incoming`.
+ */
+async function pendingIncomingCalls(db, userId) {
+  const prisma = db || getDb();
+  await expireStaleCalls(prisma, {});
+  const rows = await prisma.call.findMany({
+    where: {
+      status: 'ringing',
+      initiator_id: { not: Number(userId) },
+      participants: { some: { user_id: Number(userId), joined_at: null, left_at: null } },
+    },
+    orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+    take: 5,
+  });
+  const out = [];
+  for (const row of rows) {
+    const initiator = await prisma.user.findUnique({
+      where: { id: row.initiator_id },
+      select: { id: true, username: true, display_name: true, avatar_url: true, is_verified: true },
+    });
+    out.push({
+      callId: row.id,
+      conversationId: row.conversation_id,
+      initiatorId: row.initiator_id,
+      kind: row.kind,
+      initiator,
+      startedAt: row.started_at,
+    });
+  }
+  return out;
+}
+
 async function markParticipantJoined(db, callId, userId, socketId) {
   const prisma = db || getDb();
   const now = new Date(nowIso());
@@ -385,6 +422,7 @@ module.exports = {
   touchHeartbeat,
   removeSocket,
   expireStaleCalls,
+  pendingIncomingCalls,
   isStale,
   RING_TIMEOUT_MS,
 };

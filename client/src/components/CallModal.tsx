@@ -263,7 +263,7 @@ export default function CallModal() {
         <div className="flex items-center justify-between px-5 py-4">
           <div>
             <p className="text-[15px] font-semibold tracking-tight">{active.peerName || (isVideo ? 'Video call · مكالمة فيديو' : 'Voice call · مكالمة صوتية')}</p>
-            <p className="text-xs tabular-nums text-zinc-400">{active.answered ? `${mm}:${ss}` : (active.isInitiator ? 'Ringing… · بيرن…' : 'Connecting… · جارٍ التوصيل…')} · {peerIds.length + 1} in call</p>
+            <p className="text-xs tabular-nums text-zinc-400">{active.answered ? `${mm}:${ss}` : (active.isInitiator ? (active.calleeOffline ? 'Calling… they may be offline · جارٍ الاتصال… قد يكون غير متصل' : 'Ringing… · بيرن…') : 'Connecting… · جارٍ التوصيل…')} · {peerIds.length + 1} in call</p>
           </div>
           <button onClick={end} className="rounded-full bg-white/10 px-3.5 py-1.5 text-xs font-semibold text-white ring-1 ring-inset ring-white/10 transition-all hover:bg-white/15 active:scale-95">End</button>
         </div>

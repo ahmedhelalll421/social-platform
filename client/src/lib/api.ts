@@ -489,6 +489,7 @@ export const api = {
   conversationCalls: (conversationId: number, page = 1) =>
     request<Page<CallHistoryItem>>(`/api/conversations/${conversationId}/calls${q({ page })}`),
   getCall: (id: number) => request<CallHistoryItem>(`/api/calls/${id}`),
+  pendingCalls: () => request<{ items: { callId: number; conversationId: number | null; initiatorId: number; kind: 'voice' | 'video'; initiator?: { id: number; username: string; display_name?: string | null; avatar_url?: string | null } }[] }>('/api/calls/pending'),
 
   // ---- Media (ffmpeg transcode status) ----
   uploadMedia: (file: File, onProgress?: (pct: number) => void, label = 'Uploading photo…') => {

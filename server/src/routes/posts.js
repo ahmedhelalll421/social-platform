@@ -6,6 +6,7 @@ const { upload, checkImageMagic, enforceKindLimits, persistUploads, publicUrlFor
 const { writeAudit } = require('../middleware/audit');
 const { authorSummary, isBlockedBetween, follows } = require('../utils/users');
 const { notify } = require('../utils/notify');
+const { getSocketIo } = require('../services/notifications');
 const { parsePagination, pageResponse } = require('../utils/pagination');
 const { badRequest, notFound, forbidden, conflict } = require('../middleware/errorHandler');
 
@@ -526,7 +527,7 @@ async function serializeComment(row, viewerId) {
         select: { id: true },
       }))
     : false;
-  return { ...row, author: authorSummary(author), liked };
+  return { ...row, like_count: row.like_count ?? 0, author: authorSummary(author), liked, liked_by_me: liked, is_liked: liked };
 }
 
 router.get('/:id/comments', optionalAuth, validateQuery(paginationSchema), async (req, res, next) => {
@@ -664,19 +665,29 @@ commentsRouter.post('/:id/like', requireAuth, async (req, res, next) => {
       await prisma.comment.updateMany({ where: { id: comment.id }, data: { like_count: likeCount } });
       return likeCount;
     };
+    const emitLike = (liked, likeCount) => {
+      try {
+        const io = getSocketIo();
+        if (io) io.emit('comment:like', { commentId: comment.id, postId: comment.post_id, like_count: likeCount, userId: req.userId, liked });
+      } catch { /* live update is best-effort */ }
+    };
     if (existing) {
       await prisma.like.deleteMany({ where: { id: existing.id } });
-      return res.json({ liked: false, like_count: await setCount() });
+      const likeCount = await setCount();
+      emitLike(false, likeCount);
+      return res.json({ liked: false, liked_by_me: false, like_count: likeCount });
     }
     try {
       await prisma.like.create({ data: { user_id: req.userId, comment_id: comment.id } });
     } catch (e) {
       // Lost a create race with another tap: the like already exists.
-      if (e && e.code === 'P2002') return res.json({ liked: true, like_count: await setCount() });
+      if (e && e.code === 'P2002') return res.json({ liked: true, liked_by_me: true, like_count: await setCount() });
       throw e;
     }
     await notify({ userId: comment.user_id, actorId: req.userId, type: 'like', entityType: 'post', entityId: comment.post_id, body: 'liked your comment' });
-    res.json({ liked: true, like_count: await setCount() });
+    const likeCount = await setCount();
+    emitLike(true, likeCount);
+    res.json({ liked: true, liked_by_me: true, like_count: likeCount });
   } catch (err) {
     next(err);
   }

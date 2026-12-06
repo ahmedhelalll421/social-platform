@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { api, displayName } from '../lib/api'
 import type { CallHistoryItem, Conversation, User } from '../lib/types'
@@ -19,7 +19,7 @@ export default function Messages() {
   const [tab, setTab] = useState<'chats' | 'calls'>('chats')
   const [calls, setCalls] = useState<CallHistoryItem[]>([])
   const [callsLoading, setCallsLoading] = useState(false)
-  const { startCall } = useCall()
+  const { startCall, openIncomingCall, rejoinActiveCall, incoming, active } = useCall()
   const [selectedId, setSelectedId] = useState<number | null>(() => {
     const c = params.get('c')
     return c ? Number(c) : null
@@ -68,13 +68,46 @@ export default function Messages() {
     return () => { off(); offPresence(); offRead() }
   }, [selectedId, user?.id])
 
+  const loadCalls = useCallback(async (showSpinner = false) => {
+    if (showSpinner) setCallsLoading(true)
+    try { setCalls(normalizePage<CallHistoryItem>(await api.callHistory()).items) }
+    catch (e) { if (showSpinner) toast(e instanceof Error ? e.message : 'Could not load calls', 'error') }
+    finally { if (showSpinner) setCallsLoading(false) }
+  }, [toast])
+
   useEffect(() => {
     if (tab !== 'calls') return
-    setCallsLoading(true)
-    api.callHistory().then((d) => setCalls(normalizePage<CallHistoryItem>(d).items))
-      .catch((e) => toast(e instanceof Error ? e.message : 'Could not load calls', 'error'))
-      .finally(() => setCallsLoading(false))
-  }, [tab])
+    loadCalls(true)
+  }, [tab, loadCalls])
+
+  // Calls list stays live: socket call events, window focus, and tab
+  // visibility all refresh it, so a ringing row appears/disappears
+  // without a manual reload.
+  const tabRef = useRef(tab)
+  tabRef.current = tab
+  useEffect(() => {
+    let timer: number | undefined
+    const refresh = () => {
+      if (tabRef.current !== 'calls') return
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => loadCalls(false), 300)
+    }
+    const offs = [
+      onSocket('call:incoming', refresh),
+      onSocket('call:accepted', refresh),
+      onSocket('call:rejected', refresh),
+      onSocket('call:ended', refresh),
+    ]
+    const onVis = () => { if (document.visibilityState === 'visible') refresh() }
+    window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', onVis)
+    return () => {
+      offs.forEach((off) => off())
+      window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', onVis)
+      window.clearTimeout(timer)
+    }
+  }, [loadCalls])
 
   const selected = conversations.find((c) => c.id === selectedId) ?? null
   const filtered = useMemo(() => {
@@ -92,10 +125,62 @@ export default function Messages() {
     setConversations((cs) => cs.map((c) => c.id === id ? { ...c, unread_count: 0 } : c))
   }
 
+  // Calls-tab row tap (Messenger-like): ringing incoming opens the
+  // Accept/Decline overlay, an ongoing call returns to its screen, and
+  // past calls open the conversation. Never a silent no-op.
+  const onCallRowTap = async (c: CallHistoryItem, otherP?: { userId: number; username: string; displayName?: string | null; avatarUrl?: string | null }) => {
+    const peerName = otherP?.displayName || otherP?.username
+    try {
+      if (c.status === 'ringing' && c.direction === 'incoming') {
+        if (incoming?.callId === c.id) return // overlay already up
+        // Re-check fresh status: it may have ended since the list loaded.
+        const fresh = await api.getCall(c.id).catch(() => null)
+        if (!fresh || fresh.status !== 'ringing') {
+          toast('This call has already ended · المكالمة دي انتهت خلاص', 'info')
+          loadCalls(false)
+          return
+        }
+        openIncomingCall({
+          callId: c.id,
+          conversationId: c.conversationId,
+          initiatorId: c.initiatorId,
+          kind: c.kind,
+          initiator: c.initiator ?? (otherP ? { id: otherP.userId, username: otherP.username, display_name: otherP.displayName, avatar_url: otherP.avatarUrl } : undefined),
+        })
+        return
+      }
+      if (c.status === 'active' || c.status === 'ringing') {
+        if (active?.callId === c.id) return // in-call screen already up
+        rejoinActiveCall({
+          callId: c.id, conversationId: c.conversationId, kind: c.kind,
+          peerName, peerAvatar: otherP?.avatarUrl,
+          isInitiator: c.initiatorId === user?.id,
+        })
+        return
+      }
+      // Past call: open the conversation with that person.
+      let conversationId = c.conversationId
+      if (!conversationId && otherP) {
+        const conv = await api.createConversation({ userId: otherP.userId })
+        conversationId = conv.id
+        setConversations((cs) => (cs.some((x) => x.id === conv.id) ? cs : [conv, ...cs]))
+      }
+      if (!conversationId) {
+        toast('Conversation not found · المحادثة مش موجودة', 'error')
+        return
+      }
+      if (!conversations.some((x) => x.id === conversationId)) await load()
+      setTab('chats')
+      select(conversationId)
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Could not open this call · مش قادر أفتح المكالمة دي', 'error')
+    }
+  }
+
   return (
-    <div className="mx-auto flex max-w-6xl gap-4 px-3 py-4 animate-fade-in sm:px-4 sm:py-5">
-      <aside className={`w-full md:w-80 shrink-0 ${selected ? 'hidden md:block' : ''}`}>
-        <div className="card overflow-hidden">
+    <div className="mx-auto flex h-[calc(100dvh-9.75rem-env(safe-area-inset-bottom))] max-w-6xl gap-4 px-3 py-4 animate-fade-in sm:px-4 lg:h-[calc(100dvh-2.5rem)] lg:py-5">
+      <aside className={`h-full min-h-0 w-full md:w-80 shrink-0 ${selected ? 'hidden md:block' : ''}`}>
+        <div className="card flex h-full min-h-0 flex-col overflow-hidden">
           <div className="flex items-center justify-between px-4 pb-2 pt-4">
             <h1 className="section-title !text-lg">Messages</h1>
             <button onClick={() => setNewChat(true)} className="btn-primary !px-3.5 !py-1.5 !text-xs">+ New</button>
@@ -112,35 +197,54 @@ export default function Messages() {
             callsLoading ? <Spinner /> : calls.length === 0 ? (
               <div className="p-4"><EmptyState title="No calls yet" body="Voice and video calls will appear here." /></div>
             ) : (
-              <ul className="max-h-[70vh] space-y-0.5 overflow-y-auto pb-2">
+              <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto pb-2">
                 {calls.map((c) => {
                   const otherP = c.participants.find((x) => x.userId !== user?.id) ?? (c.initiator && c.initiator.id !== user?.id ? { userId: c.initiator.id, username: c.initiator.username, displayName: c.initiator.display_name, avatarUrl: c.initiator.avatar_url } : undefined)
                   const missed = c.status === 'missed' && c.direction === 'incoming'
-                  const label = c.status === 'missed'
+                  const ringing = c.status === 'ringing'
+                  const ringingIncoming = ringing && c.direction === 'incoming'
+                  const label = ringing
+                    ? (ringingIncoming ? 'Ringing… Tap to answer · بيرن دلوقتي — اضغط للرد' : 'Calling… · جارٍ الاتصال…')
+                    : c.status === 'active' ? 'Ongoing call · مكالمة شغالة — اضغط للرجوع'
+                    : c.status === 'missed'
                     ? (c.direction === 'outgoing' ? 'No answer' : 'Missed')
                     : c.status === 'rejected' ? 'Declined'
                     : c.direction === 'outgoing' ? 'Outgoing' : 'Incoming'
                   return (
                     <li key={c.id} className="animate-list-in">
-                      <div className="mx-2 flex w-[calc(100%-1rem)] items-center gap-3 rounded-2xl px-3 py-3 transition-colors hover:bg-surface-2 dark:hover:bg-zinc-800/70">
-                        <Avatar user={otherP ? { id: otherP.userId, username: otherP.username, display_name: otherP.displayName, avatar_url: otherP.avatarUrl } : undefined} size={44} link />
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => onCallRowTap(c, otherP)}
+                        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onCallRowTap(c, otherP) } }}
+                        className={`mx-2 flex w-[calc(100%-1rem)] cursor-pointer items-center gap-3 rounded-2xl px-3 py-3 text-left transition-colors hover:bg-surface-2 active:scale-[0.99] dark:hover:bg-zinc-800/70 ${ringingIncoming ? 'bg-brand-50 ring-1 ring-inset ring-brand-200 dark:bg-brand-500/10 dark:ring-brand-500/30' : ''}`}>
+                        <span className={`relative shrink-0 rounded-full ${ringingIncoming ? 'animate-pulse ring-2 ring-brand-500 ring-offset-2 ring-offset-transparent' : ''}`}>
+                          <Avatar user={otherP ? { id: otherP.userId, username: otherP.username, display_name: otherP.displayName, avatar_url: otherP.avatarUrl } : undefined} size={44} />
+                        </span>
                         <span className="min-w-0 flex-1">
                           <span className={`block truncate text-sm font-semibold ${missed ? 'text-rose-600 dark:text-rose-400' : ''}`}>
                             {otherP?.displayName || otherP?.username || 'Unknown'}
                           </span>
-                          <span className={`mt-0.5 flex items-center gap-1 text-sm ${missed ? 'font-medium text-rose-600 dark:text-rose-400' : 'muted'}`}>
+                          <span className={`mt-0.5 flex items-center gap-1 text-sm ${missed ? 'font-medium text-rose-600 dark:text-rose-400' : ringingIncoming ? 'font-semibold text-brand-600 dark:text-brand-400' : 'muted'}`}>
                             {c.kind === 'video' ? <IconVideo size={13} /> : <IconPhone size={13} className={missed ? 'rotate-[135deg]' : ''} />}
-                            {label} {c.kind} call{c.durationSec != null ? ` · ${Math.floor(c.durationSec / 60)}m ${c.durationSec % 60}s` : ''} · {timeAgo(c.startedAt)}
+                            {ringing || c.status === 'active'
+                              ? label
+                              : `${label} ${c.kind} call${c.durationSec != null ? ` · ${Math.floor(c.durationSec / 60)}m ${c.durationSec % 60}s` : ''} · ${timeAgo(c.startedAt)}`}
                           </span>
                         </span>
-                        <button
-                          onClick={() => c.conversationId
-                            ? startCall({ conversationId: c.conversationId, kind: c.kind, peerName: otherP?.displayName || otherP?.username, peerAvatar: otherP?.avatarUrl })
-                            : otherP && startCall({ userId: otherP.userId, kind: c.kind, peerName: otherP.displayName || otherP.username, peerAvatar: otherP.avatarUrl })}
-                          title="Call back · اتصال مرة أخرى"
-                          className="icon-btn shrink-0 text-brand-600 transition-transform hover:scale-110 active:scale-95 dark:text-brand-400">
-                          {c.kind === 'video' ? <IconVideo size={18} /> : <IconPhone size={18} />}
-                        </button>
+                        {!ringing && c.status !== 'active' && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              if (c.conversationId) startCall({ conversationId: c.conversationId, kind: c.kind, peerName: otherP?.displayName || otherP?.username, peerAvatar: otherP?.avatarUrl })
+                              else if (otherP) startCall({ userId: otherP.userId, kind: c.kind, peerName: otherP.displayName || otherP.username, peerAvatar: otherP.avatarUrl })
+                              else toast('Cannot call back · مش قادر أتصل تاني', 'error')
+                            }}
+                            title="Call back · اتصال مرة أخرى"
+                            className="icon-btn shrink-0 text-brand-600 transition-transform hover:scale-110 active:scale-95 dark:text-brand-400">
+                            {c.kind === 'video' ? <IconVideo size={18} /> : <IconPhone size={18} />}
+                          </button>
+                        )}
                       </div>
                     </li>
                   )
@@ -150,7 +254,7 @@ export default function Messages() {
           ) : loading ? <Spinner /> : filtered.length === 0 ? (
             <div className="p-4"><EmptyState title="No conversations" body="Start a new chat to get going." /></div>
           ) : (
-            <ul className="max-h-[70vh] space-y-0.5 overflow-y-auto pb-2">
+            <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto pb-2">
               {filtered.map((c) => {
                 const other = c.other_user ?? c.members?.find((m) => m.id !== user?.id)
                 return (
@@ -169,6 +273,8 @@ export default function Messages() {
                         <span className={`mt-0.5 block truncate text-sm ${(c.unread_count || 0) > 0 ? 'font-semibold text-ink dark:text-zinc-100' : 'muted'}`}>
                           {c.last_message?.kind === 'call'
                             ? (c.last_message.call?.status === 'missed' ? '📞 Missed call · مكالمة فائتة' : '📞 Call · مكالمة')
+                            : c.last_message?.kind === 'sticker' ? '🎨 Sticker · ملصق'
+                            : c.last_message?.kind === 'gif' ? 'GIF'
                             : c.last_message
                               ? `${c.last_message.sender_id === user?.id ? 'You: ' : ''}${c.last_message.body || (c.last_message.media_url ? 'Attachment' : '')}`
                               : 'No messages yet'}
@@ -193,12 +299,14 @@ export default function Messages() {
         </div>
       </aside>
 
-      <main className={`flex-1 min-w-0 ${selected ? '' : 'hidden md:block'}`}>
-        <div className="card h-[75vh] overflow-hidden">
+      <main className={`h-full min-h-0 flex-1 min-w-0 ${selected ? '' : 'hidden md:block'}`}>
+        <div className="card flex h-full min-h-0 flex-col overflow-hidden">
           {selected ? (
             <>
-              <button onClick={() => setSelectedId(null)} className="link px-4 pt-3 text-sm md:hidden">← Back to conversations</button>
-              <ChatWindow key={selected.id} conversation={selected} />
+              <button onClick={() => setSelectedId(null)} className="link shrink-0 px-4 pb-1 pt-3 text-start text-sm md:hidden">← Back to conversations</button>
+              <div className="min-h-0 flex-1">
+                <ChatWindow key={selected.id} conversation={selected} />
+              </div>
             </>
           ) : (
             <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">

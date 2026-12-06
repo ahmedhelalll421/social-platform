@@ -24,6 +24,7 @@ const {
 } = require('../services/_shims');
 const { createNotification, getSocketIo } = require('../services/notifications');
 const presence = require('../services/presence');
+const { validateMessageKind } = require('../services/stickers');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -330,15 +331,21 @@ router.post('/:id/messages', uploadSingle('media', 'media'), asyncHandler(async 
   if (!id) return fail(res, 400, 'validation_error', 'Invalid conversation id');
   const conv = await db.conversation.findUnique({ where: { id } });
   if (!conv || !(await requireMember(db, id, req.user.id, res))) return;
-  const body = typeof req.body.body === 'string' ? req.body.body.trim() : '';
+  let body = typeof req.body.body === 'string' ? req.body.body.trim() : '';
   const replyToId = req.body.reply_to_id ? parseId(req.body.reply_to_id) : null;
   let mediaUrl = typeof req.body.media_url === 'string' ? req.body.media_url : null;
   let mediaKind = typeof req.body.media_kind === 'string' ? req.body.media_kind : null;
+  let kind = typeof req.body.kind === 'string' ? req.body.kind : 'text';
   if (req.file) {
     const mime = req.file.mimetype || '';
-    mediaKind = mime.startsWith('video/') ? 'video' : mime.startsWith('audio/') ? 'audio' : mime.startsWith('image/') ? 'image' : 'file';
-    mediaUrl = uploadedUrl(req, mediaKind);
+    mediaKind = mime === 'image/gif' ? 'gif'
+      : mime.startsWith('video/') ? 'video' : mime.startsWith('audio/') ? 'audio' : mime.startsWith('image/') ? 'image' : 'file';
+    mediaUrl = uploadedUrl(req, mediaKind === 'gif' ? 'image' : mediaKind);
+    if (mediaKind === 'gif') kind = 'gif';
   }
+  const validated = validateMessageKind({ kind, body, mediaUrl, mediaKind });
+  if (validated.error) return fail(res, 400, 'validation_error', validated.error);
+  ({ kind, body, mediaUrl, mediaKind } = validated);
   if (!body && !mediaUrl) return fail(res, 400, 'validation_error', 'Message body or media is required');
   if (body && body.length > 5000) return fail(res, 400, 'validation_error', 'Message body too long (max 5000 chars)');
   if (replyToId) {
@@ -353,6 +360,7 @@ router.post('/:id/messages', uploadSingle('media', 'media'), asyncHandler(async 
       conversation_id: id,
       sender_id: req.user.id,
       body: body || null,
+      kind,
       media_url: mediaUrl,
       media_kind: mediaKind,
       reply_to_id: replyToId,
@@ -376,7 +384,7 @@ router.post('/:id/messages', uploadSingle('media', 'media'), asyncHandler(async 
     select: { user_id: true },
   });
   for (const o of others) {
-    await createNotification({ recipientId: o.user_id, actorId: req.user.id, type: 'message', entityType: 'conversation', entityId: id, body: body ? body.slice(0, 120) : 'sent you media', io: socketIo || undefined });
+    await createNotification({ recipientId: o.user_id, actorId: req.user.id, type: 'message', entityType: 'conversation', entityId: id, body: kind === 'sticker' ? 'sent a sticker · بعت ملصق' : kind === 'gif' ? 'sent a GIF · بعت GIF' : body ? body.slice(0, 120) : 'sent you media', io: socketIo || undefined });
   }
   return res.status(201).json(payload);
 }));

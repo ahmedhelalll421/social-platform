@@ -30,6 +30,7 @@
 
 const { getDb, nowIso, isBlocked } = require('../services/_shims');
 const callsSvc = require('../services/calls');
+const presence = require('../services/presence');
 
 function detect(ioOrSocket, socketOrIo, ctx) {
   const isSocket = (x) => x && typeof x.on === 'function' && typeof x.join === 'function' && typeof x.id === 'string';
@@ -74,6 +75,16 @@ function register(ioOrSocket, socketOrIo, ctx) {
   socket.data.userId = userId;
   startSweeper(io);
   const db = () => getDb();
+  // Incoming-call recovery: if this user was offline/backgrounded when a
+  // call started ringing, the original call:incoming emit went nowhere.
+  // On every (re)connect, re-emit any call still ringing for them so the
+  // overlay appears and they can still answer within the ring window.
+  (async () => {
+    try {
+      const pending = await callsSvc.pendingIncomingCalls(db(), userId);
+      for (const inv of pending) socket.emit('call:incoming', inv);
+    } catch (e) { console.error('[socket/calls] pending re-emit failed:', e.message); }
+  })();
   const err = (code, message, ack) => {
     // Ack XOR emit: doing both made the client toast the same error twice.
     if (typeof ack === 'function') ack({ error: { code, message } });
@@ -225,7 +236,22 @@ function register(ioOrSocket, socketOrIo, ctx) {
           }).catch(() => {});
         }
       } catch { /* push optional */ }
-      if (typeof ack === 'function') ack({ callId: call.id, conversationId: conversation.id, kind, status: 'ringing' });
+      // Honest caller status: is any callee actually reachable right now
+      // (live socket or push subscription)? The call keeps ringing either
+      // way — a reconnecting callee gets the invite re-emitted — but the
+      // caller UI shouldn't fake "ringing" into the void.
+      let calleeOnline = others.some((id) => presence.isOnline(id));
+      let pushReachable = false;
+      try {
+        const push = require('../services/push');
+        if (push.isPushConfigured()) {
+          for (const otherId of others) {
+            const subs = await push.listSubscriptions(null, otherId);
+            if (subs.length) { pushReachable = true; break; }
+          }
+        }
+      } catch { /* push optional */ }
+      if (typeof ack === 'function') ack({ callId: call.id, conversationId: conversation.id, kind, status: 'ringing', calleeOnline, pushReachable });
     } catch (e) {
       console.error('[socket/calls] invite failed:', e.message);
       err('server_error', 'Failed to start call', ack);

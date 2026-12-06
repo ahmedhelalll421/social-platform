@@ -15,6 +15,7 @@
 const { getDb, nowIso } = require('../services/_shims');
 const { createNotification } = require('../services/notifications');
 const presence = require('../services/presence');
+const { validateMessageKind } = require('../services/stickers');
 
 function detect(ioOrSocket, socketOrIo, ctx) {
   let io = null;
@@ -98,11 +99,20 @@ function register(ioOrSocket, socketOrIo, ctx) {
 
   socket.on('message:send', async (data, ack) => {
     const conversationId = data && (data.conversationId || data.conversation_id);
-    const body = typeof data.body === 'string' ? data.body.trim() : '';
-    const mediaUrl = typeof data.mediaUrl === 'string' ? data.mediaUrl : (typeof data.media_url === 'string' ? data.media_url : null);
+    let body = typeof data.body === 'string' ? data.body.trim() : '';
+    let mediaUrl = typeof data.mediaUrl === 'string' ? data.mediaUrl : (typeof data.media_url === 'string' ? data.media_url : null);
     const replyToId = data.replyToId || data.reply_to_id || null;
     const fail = (msg) => { if (typeof ack === 'function') ack({ error: { code: 'validation_error', message: msg } }); };
     if (!conversationId) return fail('conversationId is required');
+    const validated = validateMessageKind({
+      kind: typeof data.kind === 'string' ? data.kind : 'text',
+      body, mediaUrl, mediaKind: data.mediaKind || data.media_kind || null,
+    });
+    if (validated.error) return fail(validated.error);
+    const kind = validated.kind;
+    body = validated.body || '';
+    mediaUrl = validated.mediaUrl;
+    const mediaKind = validated.mediaKind;
     if (!body && !mediaUrl) return fail('Message body or media is required');
     if (body && body.length > 5000) return fail('Message body too long');
     try {
@@ -121,8 +131,9 @@ function register(ioOrSocket, socketOrIo, ctx) {
           conversation_id: conversationId,
           sender_id: userId,
           body: body || null,
+          kind,
           media_url: mediaUrl,
-          media_kind: null,
+          media_kind: mediaKind,
           reply_to_id: replyToId,
         },
       });
@@ -142,7 +153,7 @@ function register(ioOrSocket, socketOrIo, ctx) {
         select: { user_id: true },
       });
       for (const o of others) {
-        await createNotification({ recipientId: o.user_id, actorId: userId, type: 'message', entityType: 'conversation', entityId: conversationId, body: body ? body.slice(0, 120) : 'sent you media', io: io || undefined });
+        await createNotification({ recipientId: o.user_id, actorId: userId, type: 'message', entityType: 'conversation', entityId: conversationId, body: kind === 'sticker' ? 'sent a sticker · بعت ملصق' : kind === 'gif' ? 'sent a GIF · بعت GIF' : body ? body.slice(0, 120) : 'sent you media', io: io || undefined });
       }
       if (typeof ack === 'function') ack({ message: payload });
     } catch (e) {

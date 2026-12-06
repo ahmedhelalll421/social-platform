@@ -8,6 +8,7 @@ import {
   emitCallReject, type CallInvite, type CallKind,
 } from '../lib/calls'
 import { primeRingtone, startRingtone, stopRingtone } from '../lib/ringtone'
+import { api } from '../lib/api'
 import { useToast } from './ToastContext'
 
 export interface ActiveCall {
@@ -20,6 +21,9 @@ export interface ActiveCall {
   peerAvatar?: string | null
   /** True once the other side answered (ringback stops, timer runs). */
   answered: boolean
+  /** Callee had no live socket and no push subscription at invite time —
+   *  show honest "may be offline" instead of fake ringing. */
+  calleeOffline?: boolean
 }
 
 export interface OutgoingCall {
@@ -39,6 +43,11 @@ interface CallContextValue {
   /** True between tapping call and the server ack. */
   starting: boolean
   startCall: (opts: { conversationId?: number; userId?: number; kind: CallKind; peerName?: string; peerAvatar?: string | null }) => void
+  /** Open the incoming-call overlay for a ringing call discovered outside
+   *  the socket event (e.g. tapping its row in the Calls tab). */
+  openIncomingCall: (invite: CallInvite) => void
+  /** Return to an ongoing call's screen (Calls tab row tap / rejoin). */
+  rejoinActiveCall: (opts: { callId: number; conversationId: number | null; kind: CallKind; peerName?: string; peerAvatar?: string | null; isInitiator?: boolean }) => void
   cancelOutgoing: () => void
   acceptIncoming: () => void
   rejectIncoming: () => void
@@ -92,6 +101,32 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const outgoingCancelledRef = useRef(false)
 
   useEffect(() => { primeRingtone() }, [])
+
+  // Incoming-call recovery poll: if the socket emit was missed (offline /
+  // backgrounded / throttled tab), ask the server for ringing calls on
+  // mount, window focus, tab visibility, and socket reconnect.
+  useEffect(() => {
+    let cancelled = false
+    const check = async () => {
+      if (activeRef.current || incomingRef.current) return
+      try {
+        const { items } = await api.pendingCalls()
+        if (cancelled || !items?.length || activeRef.current || incomingRef.current) return
+        setIncoming(items[0])
+      } catch { /* not logged in / offline — socket path still works */ }
+    }
+    check()
+    const onVis = () => { if (document.visibilityState === 'visible') check() }
+    window.addEventListener('focus', check)
+    document.addEventListener('visibilitychange', onVis)
+    const offConnect = onSocket('connect', check)
+    return () => {
+      cancelled = true
+      window.removeEventListener('focus', check)
+      document.removeEventListener('visibilitychange', onVis)
+      offConnect()
+    }
+  }, [])
 
   // Ringtone / ringback follow call state.
   useEffect(() => {
@@ -190,7 +225,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
     connectSocket()
     emitCallInvite(opts, (res) => {
       setStarting(false)
-      const r = res as { callId?: number; conversationId?: number; kind?: CallKind; error?: { message: string } }
+      const r = res as { callId?: number; conversationId?: number; kind?: CallKind; calleeOnline?: boolean; pushReachable?: boolean; error?: { message: string } }
       if (outgoingCancelledRef.current) {
         // User cancelled while the invite was in flight — kill the call
         // server-side as soon as we learn its id.
@@ -208,6 +243,38 @@ export function CallProvider({ children }: { children: ReactNode }) {
         callId: r.callId, conversationId: r.conversationId ?? opts.conversationId ?? null,
         kind: r.kind ?? opts.kind, isInitiator: true, peers: [],
         peerName: opts.peerName, peerAvatar: opts.peerAvatar, answered: false,
+        calleeOffline: r.calleeOnline === false && !r.pushReachable,
+      })
+    })
+  }, [toast])
+
+  const openIncomingCall = useCallback((invite: CallInvite) => {
+    if (activeRef.current) {
+      toast('You are already in a call · انت في مكالمة أصلًا', 'error')
+      return
+    }
+    connectSocket()
+    setIncoming(invite)
+  }, [toast])
+
+  const rejoinActiveCall = useCallback((opts: { callId: number; conversationId: number | null; kind: CallKind; peerName?: string; peerAvatar?: string | null; isInitiator?: boolean }) => {
+    if (activeRef.current?.callId === opts.callId) return // already on screen
+    if (activeRef.current) {
+      toast('You are already in a call · انت في مكالمة أصلًا', 'error')
+      return
+    }
+    connectSocket()
+    emitCallJoinGroup(opts.callId, (res) => {
+      const r = res as { callId?: number; peers?: number[]; error?: { message: string } }
+      if (!r || r.error || !r.callId) {
+        toast(friendlyCallError(r?.error?.message), 'error')
+        return
+      }
+      setIncoming(null)
+      setActive({
+        callId: opts.callId, conversationId: opts.conversationId, kind: opts.kind,
+        isInitiator: !!opts.isInitiator, peers: r.peers ?? [],
+        peerName: opts.peerName, peerAvatar: opts.peerAvatar, answered: true,
       })
     })
   }, [toast])
@@ -288,7 +355,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
   }, [])
 
   return (
-    <CallContext.Provider value={{ incoming, active, outgoing, accepting, starting, startCall, cancelOutgoing, acceptIncoming, rejectIncoming, endActiveCall, clearActive, setActivePeers, markAnswered }}>
+    <CallContext.Provider value={{ incoming, active, outgoing, accepting, starting, startCall, openIncomingCall, rejoinActiveCall, cancelOutgoing, acceptIncoming, rejectIncoming, endActiveCall, clearActive, setActivePeers, markAnswered }}>
       {children}
     </CallContext.Provider>
   )

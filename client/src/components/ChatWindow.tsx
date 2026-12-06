@@ -9,6 +9,7 @@ import { useCall } from '../context/CallContext'
 import { NameWithBadge, Avatar, PresenceDot, activeLabel, Spinner, timeAgo, normalizePage } from './ui'
 import { useMentionAutocomplete } from './MentionAutocomplete'
 import { IconArchive, IconBellOff, IconDots, IconPaperclip, IconPhone, IconPin, IconVideo } from './icons'
+import { EMOJIS, STICKERS, stickerEmoji } from '../lib/stickers'
 
 const REACTIONS = ['❤️', '👍', '😂', '😮', '😢', '😡']
 
@@ -22,6 +23,8 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
   const [editing, setEditing] = useState<Message | null>(null)
   const [presence, setPresence] = useState<Record<number, { online: boolean; last_seen_at?: string | null }>>({})
   const [menuOpen, setMenuOpen] = useState(false)
+  const [panel, setPanel] = useState<'emoji' | 'stickers' | 'gif' | null>(null)
+  const [gifUrl, setGifUrl] = useState('')
   const knownIds = useRef<Set<number>>(new Set())
   const scrollRef = useRef<HTMLDivElement>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
@@ -222,6 +225,52 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
     }
   }
 
+  const sendSticker = async (stickerId: string) => {
+    setPanel(null)
+    const s = getSocket()
+    if (s?.connected) {
+      sendMessage({ conversationId: conversation.id, body: stickerId, kind: 'sticker' })
+      return
+    }
+    const fd = new FormData()
+    fd.append('body', stickerId)
+    fd.append('kind', 'sticker')
+    try {
+      const m = await api.sendMessage(conversation.id, fd)
+      setMessages((ms) => (ms.some((x) => x.id === m.id) ? ms : [...ms, m]))
+    } catch (err) { toast(err instanceof Error ? err.message : 'Could not send sticker · مش قادر أبعت الملصق', 'error') }
+  }
+
+  const sendGifUrl = async () => {
+    const url = gifUrl.trim()
+    if (!url) return
+    setGifUrl('')
+    setPanel(null)
+    const s = getSocket()
+    if (s?.connected) {
+      sendMessage({ conversationId: conversation.id, mediaUrl: url, kind: 'gif' })
+      return
+    }
+    const fd = new FormData()
+    fd.append('media_url', url)
+    fd.append('kind', 'gif')
+    try {
+      const m = await api.sendMessage(conversation.id, fd)
+      setMessages((ms) => (ms.some((x) => x.id === m.id) ? ms : [...ms, m]))
+    } catch (err) { toast(err instanceof Error ? err.message : 'Could not send GIF', 'error') }
+  }
+
+  const sendGifFile = async (f: File) => {
+    setPanel(null)
+    const fd = new FormData()
+    fd.append('media', f)
+    fd.append('kind', 'gif')
+    try {
+      const m = await api.sendMessage(conversation.id, fd)
+      setMessages((ms) => (ms.some((x) => x.id === m.id) ? ms : [...ms, m]))
+    } catch (err) { toast(err instanceof Error ? err.message : 'Could not send GIF', 'error') }
+  }
+
   const react = async (m: Message, type: string) => {
     try {
       const res = await api.reactMessage(m.id, type) as { reactions?: Message['reactions']; myReactions?: string[] }
@@ -283,7 +332,7 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
       </div>
 
       <div ref={scrollRef} onScroll={(e) => { if (e.currentTarget.scrollTop < 80) void loadOlder() }}
-        className="flex-1 space-y-3 overflow-y-auto scroll-smooth bg-surface-2/50 px-4 py-4 dark:bg-black/20">
+        className="min-h-0 flex-1 space-y-3 overflow-y-auto scroll-smooth bg-surface-2/50 px-4 py-4 dark:bg-black/20">
         {loading ? <Spinner /> : messages.length === 0 ? (
           <p className="py-14 text-center text-sm muted animate-fade-in">No messages yet — say hello.</p>
         ) : (() => {
@@ -346,6 +395,12 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
               <div className={`max-w-[70%]`}>
                 {m.deleted_at ? (
                   <p className={`rounded-2xl border border-dashed border-line px-3.5 py-2.5 text-sm italic faint dark:border-zinc-700 ${mine ? 'rounded-br-md' : 'rounded-bl-md'}`}>Message deleted</p>
+                ) : m.kind === 'sticker' ? (
+                  <div className="grid h-28 w-28 place-items-center rounded-[2rem] bg-gradient-to-br from-brand-500/15 via-accent-500/15 to-transparent text-7xl leading-none animate-reaction-pop" title={m.body ?? ''} aria-label="Sticker">
+                    {stickerEmoji(m.body)}
+                  </div>
+                ) : m.kind === 'gif' && m.media_url ? (
+                  <img src={mediaUrl(m.media_url)} alt="GIF" className="max-h-64 w-56 max-w-full rounded-2xl object-cover ring-1 ring-black/5 dark:ring-white/10" loading="lazy" />
                 ) : (
                   <div className={`break-words rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed ${mine ? 'rounded-br-md bg-gradient-to-br from-brand-500 to-brand-600 text-white shadow-brand' : 'rounded-bl-md bg-surface text-ink shadow-sm ring-1 ring-inset ring-line dark:bg-zinc-800 dark:text-zinc-100 dark:ring-zinc-700/60'}`}>
                     {m.reply_to_id && (
@@ -353,7 +408,7 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
                         ↩ {m.replyTo ? `${displayName(m.replyTo.sender)}: ${m.replyTo.body?.slice(0, 80) || 'Attachment'}` : 'Replying to a message'}
                       </p>
                     )}
-                    {m.media_url && (m.media_kind === 'image'
+                    {m.media_url && (m.media_kind === 'image' || m.media_kind === 'gif'
                       ? <img src={mediaUrl(m.media_url)} alt="" className="mb-1.5 max-h-64 rounded-xl ring-1 ring-black/5 dark:ring-white/10" />
                       : m.media_kind === 'video'
                         ? <video src={mediaUrl(m.media_url)} controls className="mb-1.5 max-h-64 rounded-xl ring-1 ring-black/5 dark:ring-white/10" />
@@ -437,7 +492,57 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
           <button onClick={() => setFile(null)} className="shrink-0 rounded-full px-1.5 text-sm leading-none opacity-60 transition-opacity hover:opacity-100">×</button>
         </div>
       )}
-      <form onSubmit={submit} className="glass flex items-center gap-2 border-t border-line p-3 dark:border-zinc-800">
+      {panel && (
+        <div className="border-t border-line bg-surface px-3 pb-3 pt-2 animate-slide-up dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="mb-2 flex gap-1 rounded-full bg-surface-2 p-1 dark:bg-zinc-800/70">
+            {([['emoji', '😀 Emoji'], ['stickers', '🎨 Stickers · ملصقات'], ['gif', 'GIF']] as const).map(([key, label]) => (
+              <button key={key} type="button" onClick={() => setPanel(key)}
+                className={`tab-btn ${panel === key ? 'tab-btn-active' : ''}`}>{label}</button>
+            ))}
+            <button type="button" onClick={() => setPanel(null)} aria-label="Close panel"
+              className="ml-auto grid h-8 w-8 shrink-0 place-items-center rounded-full text-lg leading-none opacity-60 transition-opacity hover:opacity-100">×</button>
+          </div>
+          {panel === 'emoji' && (
+            <div className="grid max-h-44 grid-cols-8 gap-1 overflow-y-auto sm:grid-cols-10">
+              {EMOJIS.map((e) => (
+                <button key={e} type="button" onClick={() => { onType(body + e); inputRef.current?.focus() }}
+                  className="grid h-10 place-items-center rounded-xl text-2xl transition-transform hover:scale-125 hover:bg-surface-2 active:scale-95 dark:hover:bg-zinc-800">{e}</button>
+              ))}
+            </div>
+          )}
+          {panel === 'stickers' && (
+            <div className="grid max-h-52 grid-cols-4 gap-2 overflow-y-auto sm:grid-cols-6">
+              {STICKERS.map((s) => (
+                <button key={s.id} type="button" title={s.label} aria-label={s.label}
+                  onClick={() => sendSticker(s.id)}
+                  className="grid aspect-square place-items-center rounded-3xl bg-gradient-to-br from-brand-500/10 via-accent-500/10 to-transparent text-5xl transition-transform hover:scale-110 active:scale-95">
+                  {s.emoji}
+                </button>
+              ))}
+            </div>
+          )}
+          {panel === 'gif' && (
+            <div className="space-y-2.5">
+              <div className="flex gap-2">
+                <input value={gifUrl} onChange={(e) => setGifUrl(e.target.value)}
+                  placeholder="Paste a Tenor/Giphy GIF link… · الصق لينك GIF"
+                  className="min-w-0 flex-1 rounded-full border border-transparent bg-surface-2 px-4 py-2.5 text-sm outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/15 dark:bg-zinc-800" />
+                <button type="button" onClick={sendGifUrl} disabled={!gifUrl.trim()} className="btn-primary shrink-0 !px-4 !py-2.5">Send GIF</button>
+              </div>
+              <label className="btn-secondary flex w-full cursor-pointer items-center justify-center !py-2.5">
+                Upload a GIF from your device · ارفع GIF من جهازك
+                <input type="file" className="hidden" accept="image/gif"
+                  onChange={(e) => { const f = e.target.files?.[0]; if (f) void sendGifFile(f); e.target.value = '' }} />
+              </label>
+              <p className="text-xs muted">GIF search needs a Tenor/Giphy API key — paste a GIF link or upload one for now. · بحث الـ GIF محتاج مفتاح Tenor/Giphy، الصق لينك أو ارفع ملف دلوقتي.</p>
+            </div>
+          )}
+        </div>
+      )}
+      <form onSubmit={submit} className="glass flex shrink-0 items-center gap-1.5 border-t border-line p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] dark:border-zinc-800 sm:gap-2">
+        <button type="button" onClick={() => setPanel(panel ? null : 'emoji')}
+          title="Emoji, stickers & GIFs · إيموجي وملصقات" aria-label="Emoji, stickers and GIFs"
+          className={`grid h-10 w-10 shrink-0 place-items-center rounded-full text-xl transition-all hover:bg-brand-50 active:scale-95 dark:hover:bg-brand-500/10 ${panel ? 'bg-brand-50 dark:bg-brand-500/10' : ''}`}>😀</button>
         <label className="icon-btn shrink-0 cursor-pointer hover:bg-brand-50 hover:text-brand-600 dark:hover:bg-brand-500/10 dark:hover:text-brand-400" title="Attach media">
           <IconPaperclip size={20} />
           <input type="file" className="hidden" accept="image/*,video/*,audio/*,.pdf,.txt,.zip"

@@ -6,13 +6,15 @@ import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { NameWithBadge, Avatar, EmptyState, timeAgo, normalizePage } from './ui'
 import { useMentionAutocomplete } from './MentionAutocomplete'
+import { IconHeart, IconHeartFilled } from './icons'
+import { onSocket } from '../lib/socket'
 
 interface ReplyTarget { id: number; username?: string; name: string }
 interface CommentNode { comment: Comment; children: CommentNode[] }
 
 /** Server returns `liked`; the UI reads `is_liked`. Normalize on the way in. */
 function normalizeComment(c: Comment): Comment {
-  return { ...c, is_liked: c.is_liked ?? c.liked ?? false }
+  return { ...c, like_count: c.like_count ?? 0, is_liked: c.is_liked ?? c.liked_by_me ?? c.liked ?? false }
 }
 
 /**
@@ -150,14 +152,25 @@ export default function CommentThread({ postId, onCountChange }: { postId: numbe
   }
 
   const like = async (c: Comment) => {
+    // Optimistic toggle with pop animation; server response reconciles.
+    const wasLiked = !!c.is_liked
+    setComments((cs) => cs.map((x) => x.id === c.id
+      ? { ...x, is_liked: !wasLiked, like_count: Math.max(0, (x.like_count || 0) + (wasLiked ? -1 : 1)) }
+      : x))
     try {
-      // The server toggles and returns the authoritative state; a rapid
-      // double-tap used to race the old singular delete into a bare
-      // "Record not found" toast.
       const res = await api.likeComment(c.id)
       setComments((cs) => cs.map((x) => x.id === c.id ? { ...x, like_count: res.like_count, is_liked: res.liked } : x))
-    } catch (err) { toast(err instanceof Error ? err.message : 'Could not like comment', 'error') }
+    } catch (err) {
+      setComments((cs) => cs.map((x) => x.id === c.id ? { ...x, is_liked: wasLiked, like_count: c.like_count || 0 } : x))
+      toast(err instanceof Error ? err.message : 'Could not like comment', 'error')
+    }
   }
+
+  // Live like counts from other viewers.
+  useEffect(() => onSocket('comment:like', (p) => {
+    if (p.postId !== postId || p.userId === user?.id) return
+    setComments((cs) => cs.map((x) => x.id === p.commentId ? { ...x, like_count: p.like_count } : x))
+  }), [postId, user?.id])
 
   const remove = async (c: Comment) => {
     try {
@@ -195,7 +208,13 @@ export default function CommentThread({ postId, onCountChange }: { postId: numbe
         </div>
         <div className={`${depth === 0 ? 'ml-[42px]' : 'ml-[38px]'} mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium muted`}>
           <span className="tabular-nums text-ink-3 dark:text-zinc-500">{timeAgo(c.created_at)}</span>
-          <button onClick={() => like(c)} className={`press py-0.5 tabular-nums transition-colors ${c.is_liked ? 'font-bold text-brand-600 dark:text-brand-400' : 'hover:text-brand-600 dark:hover:text-brand-400'}`}>Like ({c.like_count || 0})</button>
+          <button onClick={() => like(c)} aria-label={c.is_liked ? 'Unlike · إلغاء الإعجاب' : 'Like · إعجاب'}
+            className={`press inline-flex items-center gap-1 py-0.5 tabular-nums transition-colors ${c.is_liked ? 'font-bold text-rose-600 dark:text-rose-400' : 'hover:text-rose-600 dark:hover:text-rose-400'}`}>
+            <span key={String(!!c.is_liked)} className="inline-flex animate-reaction-pop">
+              {c.is_liked ? <IconHeartFilled size={14} /> : <IconHeart size={14} />}
+            </span>
+            Like{c.like_count ? ` · ${c.like_count}` : ''}
+          </button>
           <button onClick={() => startReply(c)} className="press py-0.5 transition-colors hover:text-brand-600 dark:hover:text-brand-400">Reply</button>
           {user?.id === c.user_id && <button onClick={() => remove(c)} className="press py-0.5 transition-colors hover:text-rose-600 dark:hover:text-rose-400">Delete</button>}
           {replies > 0 && <span className="tabular-nums text-ink-3 dark:text-zinc-500">{replies} {replies === 1 ? 'reply' : 'replies'}</span>}
