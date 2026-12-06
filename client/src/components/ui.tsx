@@ -127,6 +127,29 @@ export function UserChip({ user }: { user?: User | null }) {
   )
 }
 
+
+/** Messenger green dot, overlaid on an avatar's bottom-right. Parent must be relative. */
+export function PresenceDot({ online, size = 12 }: { online?: boolean; size?: number }) {
+  if (!online) return null
+  return (
+    <span aria-label="Active now" title="Active now · نشط الآن"
+      className="absolute bottom-0 right-0 block rounded-full bg-emerald-500 ring-2 ring-surface dark:ring-zinc-900 animate-seen-in"
+      style={{ width: size, height: size }} />
+  )
+}
+
+/** "Active now" / "Active 5m ago" label (Arabic + English), '' when unknown/hidden. */
+export function activeLabel(user?: { online?: boolean; last_seen_at?: string | null } | null): string {
+  if (!user) return ''
+  if (user.online) return 'Active now · نشط الآن'
+  if (!user.last_seen_at) return ''
+  const s = Math.floor((Date.now() - new Date(user.last_seen_at).getTime()) / 1000)
+  if (s < 60) return 'Active just now · نشط من لحظات'
+  if (s < 3600) return `Active ${Math.floor(s / 60)}m ago · نشط من ${Math.floor(s / 60)} د`
+  if (s < 86400) return `Active ${Math.floor(s / 3600)}h ago · نشط من ${Math.floor(s / 3600)} س`
+  return `Active ${Math.floor(s / 86400)}d ago · نشط من ${Math.floor(s / 86400)} يوم`
+}
+
 export function timeAgo(iso?: string | null): string {
   if (!iso) return ''
   const s = Math.floor((Date.now() - new Date(iso).getTime()) / 1000)

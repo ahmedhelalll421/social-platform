@@ -14,6 +14,7 @@
 
 const { getDb, nowIso } = require('../services/_shims');
 const { createNotification } = require('../services/notifications');
+const presence = require('../services/presence');
 
 function detect(ioOrSocket, socketOrIo, ctx) {
   let io = null;
@@ -68,25 +69,18 @@ function register(ioOrSocket, socketOrIo, ctx) {
   socket.join(`user:${userId}`);
   const db = () => getDb();
 
-  async function markOnline(online) {
-    try {
-      const d = db();
-      await d.user.update({ where: { id: userId }, data: { last_seen_at: new Date() } });
-      const followers = await d.follow.findMany({
-        where: { following_id: userId },
-        select: { follower_id: true },
-      });
-      const payload = { userId, online };
-      for (const f of followers) {
-        if (io) io.to(`user:${f.follower_id}`).emit('presence', payload);
-      }
-      socket.broadcast.emit('presence', payload);
-    } catch (e) {
-      console.error('[socket/chat] presence failed:', e.message);
-    }
+  // Presence: online while any socket for this user is connected
+  // (multi-tab safe). Broadcast to followers + conversation partners,
+  // respecting show_online_status. last_seen_at is stamped on the
+  // final disconnect (and on connect, so "active Xm ago" stays sane
+  // if the process dies without a disconnect event).
+  if (presence.register(userId, socket.id)) {
+    db().user.update({ where: { id: userId }, data: { last_seen_at: new Date() } }).catch(() => {});
+    presence.broadcastPresence(io, userId, true);
   }
-
-  socket.on('presence:online', () => markOnline(true));
+  socket.on('presence:online', () => {
+    if (presence.register(userId, socket.id)) presence.broadcastPresence(io, userId, true);
+  });
 
   socket.on('conversation:join', async (data) => {
     const conversationId = data && (data.conversationId || data.id);
@@ -133,7 +127,14 @@ function register(ioOrSocket, socketOrIo, ctx) {
         },
       });
       await d.conversation.update({ where: { id: conversationId }, data: { updated_at: now } });
-      const payload = { ...msg, senderId: msg.sender_id, conversationId: msg.conversation_id };
+      const sender = await d.user.findUnique({
+        where: { id: userId },
+        select: { id: true, username: true, display_name: true, avatar_url: true, is_verified: true },
+      });
+      const payload = {
+        ...msg, senderId: msg.sender_id, conversationId: msg.conversation_id,
+        sender, reactions: [], myReactions: [], readBy: [],
+      };
       if (io) io.to(`conversation:${conversationId}`).emit('message:new', payload);
       else socket.to(`conversation:${conversationId}`).emit('message:new', payload);
       const others = await d.conversationMember.findMany({
@@ -176,7 +177,15 @@ function register(ioOrSocket, socketOrIo, ctx) {
         where: { conversation_id_user_id: { conversation_id: conversationId, user_id: userId } },
         data: { last_read_at: now },
       });
-      if (io) io.to(`conversation:${conversationId}`).emit('message:read', { conversationId, userId, readAt: now.toISOString() });
+      if (io) {
+        const payload = { conversationId, userId, readAt: now.toISOString() };
+        io.to(`conversation:${conversationId}`).emit('message:read', payload);
+        const members = await d.conversationMember.findMany({
+          where: { conversation_id: conversationId, user_id: { not: userId } },
+          select: { user_id: true },
+        });
+        for (const m of members) io.to(`user:${m.user_id}`).emit('message:read', payload);
+      }
     } catch (e) { console.error('[socket/chat] message:read failed:', e.message); }
   });
 
@@ -191,7 +200,13 @@ function register(ioOrSocket, socketOrIo, ctx) {
   socket.on('typing:start', typing(true));
   socket.on('typing:stop', typing(false));
 
-  socket.on('disconnect', () => markOnline(false));
+  socket.on('disconnect', async () => {
+    if (!presence.unregister(userId, socket.id)) return; // other tabs still online
+    try {
+      await db().user.update({ where: { id: userId }, data: { last_seen_at: new Date() } });
+    } catch (e) { /* user row gone */ }
+    presence.broadcastPresence(io, userId, false);
+  });
 }
 
 module.exports = register;

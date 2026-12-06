@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, ApiError, displayName, mediaUrl, UploadTimeoutError } from '../lib/api'
-import type { Conversation, Message } from '../lib/types'
+import type { Conversation, Message, User } from '../lib/types'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { getSocket, onSocket, sendMessage, sendTyping, markRead } from '../lib/socket'
 import { useCall } from '../context/CallContext'
-import { NameWithBadge, Avatar, Spinner, timeAgo, normalizePage } from './ui'
+import { NameWithBadge, Avatar, PresenceDot, activeLabel, Spinner, timeAgo, normalizePage } from './ui'
 import { useMentionAutocomplete } from './MentionAutocomplete'
 import { IconArchive, IconBellOff, IconPaperclip, IconPhone, IconPin, IconVideo } from './icons'
 
@@ -20,6 +20,9 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
   const [typingUsers, setTypingUsers] = useState<number[]>([])
   const [replyTo, setReplyTo] = useState<Message | null>(null)
   const [editing, setEditing] = useState<Message | null>(null)
+  const [presence, setPresence] = useState<Record<number, { online: boolean; last_seen_at?: string | null }>>({})
+  const knownIds = useRef<Set<number>>(new Set())
+  const scrollRef = useRef<HTMLDivElement>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const typingTimer = useRef<number | null>(null)
@@ -29,13 +32,23 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
 
   const other = conversation.other_user
     ?? conversation.members?.find((m) => m.id !== user?.id)
+  const memberById = (id: number): User | undefined =>
+    conversation.members?.find((m) => m.id === id) ?? (other?.id === id ? other : undefined)
+  const withPresence = (u?: User | null): User | undefined => {
+    if (!u) return undefined
+    const p = presence[u.id]
+    return p ? { ...u, online: p.online, last_seen_at: p.last_seen_at } : u
+  }
+  const otherLive = withPresence(other)
 
   const load = async () => {
     setLoading(true)
     try {
       const data = await api.messages(conversation.id)
       const { items } = normalizePage<Message>(data)
-      setMessages([...items].reverse())
+      const ordered = [...items].reverse()
+      knownIds.current = new Set(ordered.map((m) => m.id))
+      setMessages(ordered)
       await api.markRead(conversation.id).catch(() => {})
       markRead(conversation.id)
     } catch (e) { toast(e instanceof Error ? e.message : 'Could not load messages', 'error') }
@@ -43,7 +56,22 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
   }
 
   useEffect(() => { load(); setTypingUsers([]); setReplyTo(null) }, [conversation.id])
-  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [messages])
+  const firstScroll = useRef(true)
+  useEffect(() => { firstScroll.current = true }, [conversation.id])
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    if (firstScroll.current) {
+      el.scrollTop = el.scrollHeight
+      firstScroll.current = false
+      return
+    }
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 240
+    const last = messages[messages.length - 1]
+    if (nearBottom || last?.sender_id === user?.id) {
+      bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+    }
+  }, [messages, typingUsers.length])
 
   useEffect(() => {
     const offNew = onSocket('message:new', (raw) => {
@@ -60,11 +88,26 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
     const offDel = onSocket('message:deleted', (p) => {
       if (p.conversationId === conversation.id) setMessages((ms) => ms.filter((x) => x.id !== p.id))
     })
+    const offRead = onSocket('message:read', (p) => {
+      if (p.conversationId !== conversation.id || p.userId === user?.id) return
+      setMessages((ms) => ms.map((m) => (
+        m.sender_id === user?.id && !(m.readBy ?? []).some((r) => r.user_id === p.userId)
+          ? { ...m, readBy: [...(m.readBy ?? []), { user_id: p.userId, read_at: p.readAt }] }
+          : m
+      )))
+    })
+    const offReaction = onSocket('message:reaction', (p) => {
+      if (p.conversationId !== conversation.id) return
+      setMessages((ms) => ms.map((m) => (m.id === p.messageId ? { ...m, reactions: p.reactions } : m)))
+    })
+    const offPresence = onSocket('presence', (p) => {
+      setPresence((cur) => ({ ...cur, [p.userId]: { online: p.online, last_seen_at: p.lastSeenAt ?? null } }))
+    })
     const offTyping = onSocket('typing', (p) => {
       if (p.conversationId !== conversation.id || p.userId === user?.id) return
       setTypingUsers((ts) => p.typing ? [...new Set([...ts, p.userId])] : ts.filter((id) => id !== p.userId))
     })
-    return () => { offNew(); offUpd(); offDel(); offTyping() }
+    return () => { offNew(); offUpd(); offDel(); offTyping(); offRead(); offReaction(); offPresence() }
   }, [conversation.id, user?.id])
 
   const onType = (v: string) => {
@@ -145,9 +188,9 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
 
   const react = async (m: Message, type: string) => {
     try {
-      await api.reactMessage(m.id, type)
+      const res = await api.reactMessage(m.id, type) as { reactions?: Message['reactions']; myReactions?: string[] }
       setMessages((ms) => ms.map((x) => x.id === m.id
-        ? { ...x, reactions: [...(x.reactions ?? []), { type, count: 1, mine: true }] } : x))
+        ? { ...x, reactions: res.reactions ?? x.reactions, myReactions: res.myReactions ?? x.myReactions } : x))
     } catch (err) { toast(err instanceof Error ? err.message : 'Reaction failed', 'error') }
   }
 
@@ -159,7 +202,10 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
   return (
     <div className="flex h-full flex-col">
       <div className="glass flex items-center gap-3 border-b border-line px-4 py-3 dark:border-zinc-800">
-        <Avatar user={other} size={40} link />
+        <span className="relative shrink-0">
+          <Avatar user={otherLive} size={40} link />
+          {conversation.type !== 'group' && <PresenceDot online={otherLive?.online} />}
+        </span>
         <div className="min-w-0 flex-1">
           {other?.username && conversation.type !== 'group' ? (
             <Link to={`/profile/${other.username}`} className="block truncate text-[15px] font-semibold tracking-tight hover:underline hover:underline-offset-2">{conversation.title || <NameWithBadge user={other} />}</Link>
@@ -167,7 +213,11 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
             <p className="truncate text-[15px] font-semibold tracking-tight">{conversation.title || <NameWithBadge user={other} />}</p>
           )}
           <p className={`text-xs ${typingUsers.length > 0 ? 'font-medium text-brand-600 dark:text-brand-400' : 'muted'}`}>
-            {typingUsers.length > 0 ? 'typing…' : conversation.type === 'group' ? `${conversation.members?.length ?? 0} members` : 'Direct message'}
+            {typingUsers.length > 0
+              ? `${typingUsers.map((id) => displayName(memberById(id))).join(', ')} typing… · بيكتب…`
+              : conversation.type === 'group'
+                ? `${conversation.members?.length ?? 0} members`
+                : activeLabel(otherLive) || 'Direct message'}
           </p>
         </div>
         <button onClick={() => startCall({ conversationId: conversation.id, kind: 'voice' })}
@@ -184,20 +234,61 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
           className="btn-ghost !px-3 !py-1.5 !text-xs"><IconArchive size={15} /> <span className="hidden sm:inline">Archive</span></button>
       </div>
 
-      <div className="flex-1 space-y-3 overflow-y-auto bg-surface-2/50 px-4 py-4 dark:bg-black/20">
+      <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto scroll-smooth bg-surface-2/50 px-4 py-4 dark:bg-black/20">
         {loading ? <Spinner /> : messages.length === 0 ? (
           <p className="py-14 text-center text-sm muted animate-fade-in">No messages yet — say hello.</p>
-        ) : messages.map((m) => {
+        ) : (() => {
+          // Messenger seen receipt: tiny avatar(s) under the last of my
+          // messages that the other side has seen.
+          const myMessages = messages.filter((m) => m.sender_id === user?.id && m.kind !== 'call')
+          const lastMine = myMessages[myMessages.length - 1]
+          const seenBy = (m: Message) => (m.readBy ?? []).filter((r) => r.user_id !== user?.id)
+          const lastSeenMine = [...myMessages].reverse().find((m) => seenBy(m).length > 0)
+          const fmtDuration = (sec?: number | null) => {
+            if (sec == null) return ''
+            const mm = Math.floor(sec / 60); const ss = sec % 60
+            return mm ? `${mm}m ${ss}s` : `${ss}s`
+          }
+          return messages.map((m) => {
           const mine = m.sender_id === user?.id
+          const isNew = !knownIds.current.has(m.id)
+          if (isNew) knownIds.current.add(m.id)
+          if (m.kind === 'call' && m.call) {
+            const c = m.call
+            const outgoing = c.initiatorId === user?.id
+            const missed = c.status === 'missed' && !outgoing
+            const label = c.status === 'missed'
+              ? (outgoing ? 'No answer · لا يوجد رد' : 'Missed call · مكالمة فائتة')
+              : c.status === 'rejected'
+                ? (outgoing ? 'Call declined · تم رفض المكالمة' : 'You declined · رفضت المكالمة')
+                : `${outgoing ? 'Outgoing' : 'Incoming'} ${c.kind} call${c.durationSec != null ? ` · ${fmtDuration(c.durationSec)}` : ''}`
+            return (
+              <div key={m.id} className={`flex justify-center ${isNew ? 'animate-msg-in' : ''}`}>
+                <button
+                  onClick={() => startCall({ conversationId: conversation.id, kind: c.kind })}
+                  title="Call back · اتصال مرة أخرى"
+                  className={`inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-medium shadow-sm ring-1 ring-inset transition-transform hover:scale-[1.03] active:scale-95 ${missed ? 'bg-rose-50 text-rose-600 ring-rose-100 dark:bg-rose-500/10 dark:text-rose-400 dark:ring-rose-500/20' : 'bg-surface text-ink-2 ring-line dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700/60'}`}>
+                  {c.kind === 'video' ? <IconVideo size={14} /> : <IconPhone size={14} className={missed ? 'rotate-[135deg]' : ''} />}
+                  <span>{label}</span>
+                  <span className="tabular-nums opacity-60">{timeAgo(m.created_at)}</span>
+                </button>
+              </div>
+            )
+          }
+          const seers = m === lastSeenMine ? seenBy(m) : []
           return (
-            <div key={m.id} className={`group flex ${mine ? 'justify-end' : 'justify-start'}`}>
+            <div key={m.id} className={`group flex ${mine ? 'justify-end' : 'justify-start'} ${isNew ? (mine ? 'animate-msg-in-mine' : 'animate-msg-in') : ''}`}>
               {!mine && <Avatar user={m.sender} size={28} className="mr-2 mt-1" link />}
               <div className={`max-w-[70%]`}>
                 {m.deleted_at ? (
                   <p className={`rounded-2xl border border-dashed border-line px-3.5 py-2.5 text-sm italic faint dark:border-zinc-700 ${mine ? 'rounded-br-md' : 'rounded-bl-md'}`}>Message deleted</p>
                 ) : (
                   <div className={`break-words rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed ${mine ? 'rounded-br-md bg-gradient-to-br from-brand-500 to-brand-600 text-white shadow-brand' : 'rounded-bl-md bg-surface text-ink shadow-sm ring-1 ring-inset ring-line dark:bg-zinc-800 dark:text-zinc-100 dark:ring-zinc-700/60'}`}>
-                    {m.reply_to_id && <p className="mb-1.5 rounded-lg bg-black/10 px-2 py-1 text-xs opacity-90 dark:bg-white/10">↩ Replying to a message</p>}
+                    {m.reply_to_id && (
+                      <p className="mb-1.5 rounded-lg bg-black/10 px-2 py-1 text-xs opacity-90 dark:bg-white/10">
+                        ↩ {m.replyTo ? `${displayName(m.replyTo.sender)}: ${m.replyTo.body?.slice(0, 80) || 'Attachment'}` : 'Replying to a message'}
+                      </p>
+                    )}
                     {m.media_url && (m.media_kind === 'image'
                       ? <img src={mediaUrl(m.media_url)} alt="" className="mb-1.5 max-h-64 rounded-xl ring-1 ring-black/5 dark:ring-white/10" />
                       : m.media_kind === 'video'
@@ -208,27 +299,50 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
                   </div>
                 )}
                 {(m.reactions ?? []).length > 0 && (
-                  <div className={`mt-1.5 flex flex-wrap gap-1 text-xs ${mine ? 'justify-end' : ''}`}>{m.reactions!.map((r, i) => <span key={i} className="rounded-full bg-surface px-1.5 py-0.5 shadow-sm ring-1 ring-inset ring-line dark:bg-zinc-800 dark:ring-zinc-700/60">{r.type}</span>)}</div>
+                  <div className={`mt-1.5 flex flex-wrap gap-1 text-xs ${mine ? 'justify-end' : ''}`}>
+                    {m.reactions!.map((r, i) => (
+                      <button key={`${r.type}-${i}`} onClick={() => react(m, r.type)}
+                        className={`rounded-full px-1.5 py-0.5 shadow-sm ring-1 ring-inset transition-transform hover:scale-110 active:scale-95 animate-reaction-pop ${(m.myReactions ?? []).includes(r.type) ? 'bg-brand-50 ring-brand-200 dark:bg-brand-500/15 dark:ring-brand-500/30' : 'bg-surface ring-line dark:bg-zinc-800 dark:ring-zinc-700/60'}`}>
+                        {r.type}{(r.count ?? r.c ?? 1) > 1 ? ` ${(r.count ?? r.c)}` : ''}
+                      </button>
+                    ))}
+                  </div>
                 )}
                 <div className={`mt-1 flex items-center gap-2 text-[11px] tabular-nums faint ${mine ? 'justify-end' : ''}`}>
                   <span>{timeAgo(m.created_at)}</span>
+                  {mine && m === lastMine && seers.length === 0 && (
+                    <span title={otherLive?.online ? 'Delivered · تم التسليم' : 'Sent · تم الإرسال'}>
+                      {otherLive?.online ? '✓✓ Delivered' : '✓ Sent'}
+                    </span>
+                  )}
                   {!m.deleted_at && (
-                    <>
-                      <span className="hidden items-center gap-1.5 rounded-full bg-surface px-2 py-0.5 shadow-sm ring-1 ring-inset ring-line group-hover:inline-flex dark:bg-zinc-800 dark:ring-zinc-700/60">
-                        {REACTIONS.slice(0, 3).map((r) => (
-                          <button key={r} onClick={() => react(m, r)} className="transition-transform hover:scale-125 active:scale-95">{r}</button>
-                        ))}
-                        <button onClick={() => setReplyTo(m)} className="font-medium transition-colors hover:text-brand-600 dark:hover:text-brand-400">Reply</button>
-                        {mine && <button onClick={() => { setEditing(m); setBody(m.body ?? '') }} className="font-medium transition-colors hover:text-brand-600 dark:hover:text-brand-400">Edit</button>}
-                        {mine && <button onClick={() => remove(m)} className="font-medium transition-colors hover:text-rose-600 dark:hover:text-rose-400">Delete</button>}
-                      </span>
-                    </>
+                    <span className="hidden items-center gap-1.5 rounded-full bg-surface px-2 py-0.5 shadow-sm ring-1 ring-inset ring-line group-hover:inline-flex dark:bg-zinc-800 dark:ring-zinc-700/60">
+                      {REACTIONS.map((r) => (
+                        <button key={r} onClick={() => react(m, r)} className="transition-transform hover:scale-125 active:scale-95">{r}</button>
+                      ))}
+                      <button onClick={() => setReplyTo(m)} className="font-medium transition-colors hover:text-brand-600 dark:hover:text-brand-400">Reply</button>
+                      {mine && <button onClick={() => { setEditing(m); setBody(m.body ?? '') }} className="font-medium transition-colors hover:text-brand-600 dark:hover:text-brand-400">Edit</button>}
+                      {mine && <button onClick={() => remove(m)} className="font-medium transition-colors hover:text-rose-600 dark:hover:text-rose-400">Delete</button>}
+                    </span>
                   )}
                 </div>
+                {seers.length > 0 && (
+                  <div className="mt-0.5 flex items-center justify-end gap-1 animate-seen-in"
+                    title={`Seen · تمت المشاهدة ${seers.map((r) => displayName(memberById(r.user_id))).join(', ')}`}>
+                    <span className="text-[10px] faint">Seen · شوهدت</span>
+                    <span className="flex -space-x-1.5">
+                      {seers.slice(0, 5).map((r) => (
+                        <Avatar key={r.user_id} user={memberById(r.user_id)} size={14} className="ring-1 ring-surface dark:ring-zinc-900" />
+                      ))}
+                    </span>
+                    <span className="text-[10px] tabular-nums faint">{timeAgo(seers[seers.length - 1].read_at)}</span>
+                  </div>
+                )}
               </div>
             </div>
           )
-        })}
+          })
+        })()}
         {typingUsers.length > 0 && (
           <div className="flex items-center animate-fade-in" aria-hidden="true">
             <div className="flex items-center gap-1 rounded-2xl rounded-bl-md bg-surface px-3.5 py-3 shadow-sm ring-1 ring-inset ring-line dark:bg-zinc-800 dark:ring-zinc-700/60">

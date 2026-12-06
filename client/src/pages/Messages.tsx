@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { api, displayName } from '../lib/api'
-import type { Conversation, User } from '../lib/types'
+import type { CallHistoryItem, Conversation, User } from '../lib/types'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import ChatWindow from '../components/ChatWindow'
 import { onSocket } from '../lib/socket'
-import { NameWithBadge, Avatar, EmptyState, Modal, Spinner, normalizePage, timeAgo } from '../components/ui'
-import { IconBellOff, IconChat, IconCheck, IconPin } from '../components/icons'
+import { NameWithBadge, Avatar, PresenceDot, EmptyState, Modal, Spinner, normalizePage, timeAgo } from '../components/ui'
+import { IconBellOff, IconChat, IconCheck, IconPhone, IconPin, IconVideo } from '../components/icons'
+import { useCall } from '../context/CallContext'
 
 export default function Messages() {
   const [params, setParams] = useSearchParams()
@@ -15,6 +16,10 @@ export default function Messages() {
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   const [newChat, setNewChat] = useState(false)
+  const [tab, setTab] = useState<'chats' | 'calls'>('chats')
+  const [calls, setCalls] = useState<CallHistoryItem[]>([])
+  const [callsLoading, setCallsLoading] = useState(false)
+  const { startCall } = useCall()
   const [selectedId, setSelectedId] = useState<number | null>(() => {
     const c = params.get('c')
     return c ? Number(c) : null
@@ -42,8 +47,34 @@ export default function Messages() {
         return copy
       })
     })
-    return off
-  }, [selectedId])
+    const offPresence = onSocket('presence', (p) => {
+      setConversations((cs) => cs.map((c) => ({
+        ...c,
+        members: c.members?.map((m) => (m.id === p.userId ? { ...m, online: p.online, last_seen_at: p.lastSeenAt ?? m.last_seen_at } : m)),
+        other_user: c.other_user?.id === p.userId
+          ? { ...c.other_user, online: p.online, last_seen_at: p.lastSeenAt ?? c.other_user.last_seen_at }
+          : c.other_user,
+      })))
+    })
+    const offRead = onSocket('message:read', (p) => {
+      if (p.userId === user?.id) return
+      setConversations((cs) => cs.map((c) => {
+        if (c.id !== p.conversationId || !c.last_message) return c
+        const readBy = c.last_message.readBy ?? []
+        if (readBy.some((r) => r.user_id === p.userId)) return c
+        return { ...c, last_message: { ...c.last_message, readBy: [...readBy, { user_id: p.userId, read_at: p.readAt }] } }
+      }))
+    })
+    return () => { off(); offPresence(); offRead() }
+  }, [selectedId, user?.id])
+
+  useEffect(() => {
+    if (tab !== 'calls') return
+    setCallsLoading(true)
+    api.callHistory().then((d) => setCalls(normalizePage<CallHistoryItem>(d).items))
+      .catch((e) => toast(e instanceof Error ? e.message : 'Could not load calls', 'error'))
+      .finally(() => setCallsLoading(false))
+  }, [tab])
 
   const selected = conversations.find((c) => c.id === selectedId) ?? null
   const filtered = useMemo(() => {
@@ -73,27 +104,84 @@ export default function Messages() {
             <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search conversations…"
               className="w-full rounded-full border border-transparent bg-surface-2 px-4 py-2.5 text-sm text-ink placeholder:text-ink-3 outline-none transition-all duration-150 focus:border-brand-500 focus:bg-surface focus:ring-4 focus:ring-brand-500/15 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:bg-zinc-900" />
           </div>
-          {loading ? <Spinner /> : filtered.length === 0 ? (
+          <div className="mx-4 mb-2 flex gap-1 rounded-full bg-surface-2 p-1 dark:bg-zinc-800/70">
+            <button onClick={() => setTab('chats')} className={`tab-btn ${tab === 'chats' ? 'tab-btn-active' : ''}`}>Chats · المحادثات</button>
+            <button onClick={() => setTab('calls')} className={`tab-btn ${tab === 'calls' ? 'tab-btn-active' : ''}`}>Calls · المكالمات</button>
+          </div>
+          {tab === 'calls' ? (
+            callsLoading ? <Spinner /> : calls.length === 0 ? (
+              <div className="p-4"><EmptyState title="No calls yet" body="Voice and video calls will appear here." /></div>
+            ) : (
+              <ul className="max-h-[70vh] space-y-0.5 overflow-y-auto pb-2">
+                {calls.map((c) => {
+                  const otherP = c.participants.find((x) => x.userId !== user?.id)
+                  const missed = c.status === 'missed' && c.direction === 'incoming'
+                  const label = c.status === 'missed'
+                    ? (c.direction === 'outgoing' ? 'No answer' : 'Missed')
+                    : c.status === 'rejected' ? 'Declined'
+                    : c.direction === 'outgoing' ? 'Outgoing' : 'Incoming'
+                  return (
+                    <li key={c.id} className="animate-list-in">
+                      <div className="mx-2 flex w-[calc(100%-1rem)] items-center gap-3 rounded-2xl px-3 py-3 transition-colors hover:bg-surface-2 dark:hover:bg-zinc-800/70">
+                        <Avatar user={otherP ? { id: otherP.userId, username: otherP.username, display_name: otherP.displayName, avatar_url: otherP.avatarUrl } : undefined} size={44} link />
+                        <span className="min-w-0 flex-1">
+                          <span className={`block truncate text-sm font-semibold ${missed ? 'text-rose-600 dark:text-rose-400' : ''}`}>
+                            {otherP?.displayName || otherP?.username || 'Unknown'}
+                          </span>
+                          <span className={`mt-0.5 flex items-center gap-1 text-sm ${missed ? 'font-medium text-rose-600 dark:text-rose-400' : 'muted'}`}>
+                            {c.kind === 'video' ? <IconVideo size={13} /> : <IconPhone size={13} className={missed ? 'rotate-[135deg]' : ''} />}
+                            {label} {c.kind} call{c.durationSec != null ? ` · ${Math.floor(c.durationSec / 60)}m ${c.durationSec % 60}s` : ''} · {timeAgo(c.startedAt)}
+                          </span>
+                        </span>
+                        <button
+                          onClick={() => c.conversationId
+                            ? startCall({ conversationId: c.conversationId, kind: c.kind })
+                            : otherP && startCall({ userId: otherP.userId, kind: c.kind })}
+                          title="Call back · اتصال مرة أخرى"
+                          className="icon-btn shrink-0 text-brand-600 transition-transform hover:scale-110 active:scale-95 dark:text-brand-400">
+                          {c.kind === 'video' ? <IconVideo size={18} /> : <IconPhone size={18} />}
+                        </button>
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            )
+          ) : loading ? <Spinner /> : filtered.length === 0 ? (
             <div className="p-4"><EmptyState title="No conversations" body="Start a new chat to get going." /></div>
           ) : (
             <ul className="max-h-[70vh] space-y-0.5 overflow-y-auto pb-2">
               {filtered.map((c) => {
                 const other = c.other_user ?? c.members?.find((m) => m.id !== user?.id)
                 return (
-                  <li key={c.id}>
+                  <li key={c.id} className="animate-list-in">
                     <button onClick={() => select(c.id)}
                       className={`mx-2 flex w-[calc(100%-1rem)] items-center gap-3 rounded-2xl px-3 py-3 text-left transition-colors hover:bg-surface-2 dark:hover:bg-zinc-800/70 ${selectedId === c.id ? 'bg-brand-50 ring-1 ring-inset ring-brand-100 hover:bg-brand-50 dark:bg-brand-500/10 dark:ring-brand-500/20 dark:hover:bg-brand-500/10' : ''}`}>
-                      <Avatar user={other} size={44} />
+                      <span className="relative shrink-0">
+                        <Avatar user={other} size={44} />
+                        {c.type !== 'group' && <PresenceDot online={other?.online} size={13} />}
+                      </span>
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center justify-between gap-2">
                           <span className="truncate text-sm font-semibold">{c.title || <NameWithBadge user={other} />}</span>
                           <span className="shrink-0 text-[11px] tabular-nums faint">{c.last_message ? timeAgo(c.last_message.created_at) : ''}</span>
                         </span>
-                        <span className={`mt-0.5 block truncate text-sm ${(c.unread_count || 0) > 0 ? 'font-semibold text-ink dark:text-zinc-100' : 'muted'}`}>{c.last_message?.body || (c.last_message?.media_url ? 'Attachment' : 'No messages yet')}</span>
+                        <span className={`mt-0.5 block truncate text-sm ${(c.unread_count || 0) > 0 ? 'font-semibold text-ink dark:text-zinc-100' : 'muted'}`}>
+                          {c.last_message?.kind === 'call'
+                            ? (c.last_message.call?.status === 'missed' ? '📞 Missed call · مكالمة فائتة' : '📞 Call · مكالمة')
+                            : c.last_message
+                              ? `${c.last_message.sender_id === user?.id ? 'You: ' : ''}${c.last_message.body || (c.last_message.media_url ? 'Attachment' : '')}`
+                              : 'No messages yet'}
+                        </span>
                       </span>
-                      {(c.unread_count || 0) > 0 && (
-                        <span className="badge-count shrink-0 tabular-nums">{c.unread_count}</span>
-                      )}
+                      {(c.unread_count || 0) > 0 ? (
+                        <span className="badge-count shrink-0 tabular-nums animate-reaction-pop">{c.unread_count}</span>
+                      ) : c.last_message?.sender_id === user?.id
+                        && (c.last_message?.readBy ?? []).some((r) => r.user_id !== user?.id) ? (
+                        <span title="Seen · شوهدت" className="shrink-0 animate-seen-in">
+                          <Avatar user={other} size={16} />
+                        </span>
+                      ) : null}
                       {c.pinned ? <IconPin size={13} className="shrink-0 faint" /> : null}
                       {c.muted ? <IconBellOff size={13} className="shrink-0 faint" /> : null}
                     </button>

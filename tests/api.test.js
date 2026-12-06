@@ -1247,6 +1247,141 @@ describe('messages — direct dedup, send/edit/delete/react, read, non-member 40
   });
 });
 
+
+// ================================================================ messenger chat
+describe('messenger chat — seen receipts, presence, call log', () => {
+  let sara; let saraToken; let omar; let omarToken; let convId;
+
+  beforeAll(async () => {
+    sara = await register('sara', 'sara@test.local', 'Sara1234!');
+    saraToken = sara.token;
+    omar = await register('omar', 'omar@test.local', 'Omar1234!');
+    omarToken = omar.token;
+    const conv = await request(app).post('/api/conversations').set(auth(saraToken)).send({ userId: omar.id });
+    convId = conv.body.id;
+  });
+
+  it('seen receipt: readBy appears on the message after the other side reads', async () => {
+    const send = await request(app)
+      .post(`/api/conversations/${convId}/messages`)
+      .set(auth(saraToken)).send({ body: 'seen test' });
+    expect(send.status).toBe(201);
+    expect(send.body.readBy).toEqual([]);
+    await request(app).post(`/api/conversations/${convId}/read`).set(auth(omarToken));
+    const list = await request(app)
+      .get(`/api/conversations/${convId}/messages`).set(auth(saraToken));
+    const msg = list.body.items.find((m) => m.id === send.body.id);
+    expect(msg.readBy.some((r) => r.user_id === omar.id && r.read_at)).toBe(true);
+    // Conversation list aliases the client reads.
+    const convs = await request(app).get('/api/conversations').set(auth(saraToken));
+    const mine = convs.body.items.find((c) => c.id === convId);
+    expect(mine.last_message.body).toBe('seen test');
+    expect(mine.unread_count).toBe(0);
+    expect(mine.other_user.id).toBe(omar.id);
+  });
+
+  it('message reactions accept emoji, replace, and toggle off', async () => {
+    const send = await request(app)
+      .post(`/api/conversations/${convId}/messages`)
+      .set(auth(saraToken)).send({ body: 'react test' });
+    const id = send.body.id;
+    const r1 = await request(app).post(`/api/messages/${id}/react`).set(auth(omarToken)).send({ type: '🔥' });
+    expect(r1.status).toBe(200);
+    expect(r1.body.myReactions).toEqual(['🔥']);
+    const r2 = await request(app).post(`/api/messages/${id}/react`).set(auth(omarToken)).send({ type: '❤️' });
+    expect(r2.body.myReactions).toEqual(['❤️']); // replaced, not stacked
+    const r3 = await request(app).post(`/api/messages/${id}/react`).set(auth(omarToken)).send({ type: '❤️' });
+    expect(r3.body.reacted).toBe(false); // toggled off
+    expect(r3.body.myReactions).toEqual([]);
+    const bad = await request(app).post(`/api/messages/${id}/react`).set(auth(omarToken)).send({ type: 'banana' });
+    expect(bad.status).toBe(400);
+  });
+
+  it('presence fields present; hiding online status masks online + last-seen', async () => {
+    await db.user.update({ where: { id: omar.id }, data: { last_seen_at: new Date() } });
+    const conv = await request(app).get(`/api/conversations/${convId}`).set(auth(saraToken));
+    const other = conv.body.members.find((m) => m.id === omar.id);
+    expect(other.online).toBe(false); // no socket in REST tests
+    expect(other.last_seen_at).toBeTruthy();
+    const patch = await request(app)
+      .patch('/api/users/me/settings').set(auth(omarToken)).send({ show_online_status: false });
+    expect(patch.status).toBe(200);
+    const conv2 = await request(app).get(`/api/conversations/${convId}`).set(auth(saraToken));
+    const hidden = conv2.body.members.find((m) => m.id === omar.id);
+    expect(hidden.online).toBe(false);
+    expect(hidden.last_seen_at).toBeNull();
+    await request(app)
+      .patch('/api/users/me/settings').set(auth(omarToken)).send({ show_online_status: true });
+  });
+
+  it('missed call: callee history, call-log row, and notification', async () => {
+    const callsSvc = requireCjs('../server/src/services/calls.js');
+    const call = await callsSvc.createCallRecord(db, {
+      conversationId: convId, initiatorId: sara.id, kind: 'voice', inviteeIds: [omar.id],
+    });
+    await callsSvc.endCallRecord(db, call.id, 'missed');
+    await callsSvc.finalizeCall(db, call.id);
+    // Callee sees it in history as incoming + missed.
+    const hist = await request(app).get('/api/calls/history').set(auth(omarToken));
+    const entry = hist.body.items.find((c) => c.id === call.id);
+    expect(entry).toBeTruthy();
+    expect(entry.direction).toBe('incoming');
+    expect(entry.missed).toBe(true);
+    // Call-log system row is in the conversation timeline.
+    const list = await request(app)
+      .get(`/api/conversations/${convId}/messages`).set(auth(omarToken));
+    const log = list.body.items.find((m) => m.kind === 'call' && m.call && m.call.id === call.id);
+    expect(log).toBeTruthy();
+    expect(log.call.status).toBe('missed');
+    // Missed-call notification delivered.
+    const notifs = await request(app).get('/api/notifications').set(auth(omarToken));
+    expect(notifs.body.items.some((n) => n.type === 'missed_call')).toBe(true);
+    // Idempotent finalize: no duplicate log row.
+    await callsSvc.finalizeCall(db, call.id);
+    const list2 = await request(app)
+      .get(`/api/conversations/${convId}/messages`).set(auth(omarToken));
+    expect(list2.body.items.filter((m) => m.kind === 'call' && m.call && m.call.id === call.id)).toHaveLength(1);
+  });
+
+  it('profile exposes active story state; user stories endpoint respects audience', async () => {
+    const story = await db.story.create({
+      data: {
+        user_id: omar.id, media_url: 'https://example.com/s.jpg', media_kind: 'image',
+        expires_at: new Date(Date.now() + 3600_000), close_friends_only: false, is_highlight: false,
+      },
+    });
+    const prof = await request(app).get('/api/users/omar').set(auth(saraToken));
+    expect(prof.body.active_story.has_active).toBe(true);
+    expect(prof.body.active_story.has_unseen).toBe(true);
+    expect(prof.body.active_story.count).toBe(1);
+    const mine = await request(app).get(`/api/stories/user/${omar.id}`).set(auth(saraToken));
+    expect(mine.status).toBe(200);
+    expect(mine.body.items.some((x) => x.id === story.id)).toBe(true);
+    // After viewing, ring state flips to seen.
+    await request(app).post(`/api/stories/${story.id}/view`).set(auth(saraToken));
+    const prof2 = await request(app).get('/api/users/omar').set(auth(saraToken));
+    expect(prof2.body.active_story.has_active).toBe(true);
+    expect(prof2.body.active_story.has_unseen).toBe(false);
+    await db.story.delete({ where: { id: story.id } });
+  });
+
+  it('answered call records duration', async () => {
+    const callsSvc = requireCjs('../server/src/services/calls.js');
+    const call = await callsSvc.createCallRecord(db, {
+      conversationId: convId, initiatorId: omar.id, kind: 'video', inviteeIds: [sara.id],
+    });
+    await callsSvc.markParticipantJoined(db, call.id, sara.id, null);
+    await new Promise((r) => setTimeout(r, 1100));
+    await callsSvc.endCallRecord(db, call.id, 'ended');
+    await callsSvc.finalizeCall(db, call.id);
+    const hist = await request(app).get('/api/calls/history').set(auth(saraToken));
+    const entry = hist.body.items.find((c) => c.id === call.id);
+    expect(entry.direction).toBe('incoming');
+    expect(entry.missed).toBe(false);
+    expect(entry.durationSec).toBeGreaterThanOrEqual(1);
+  });
+});
+
 // ================================================================ notifications
 describe('notifications — unread count drops after read-all', () => {
   it('like creates a notification; read-all clears the unread count', async () => {

@@ -201,6 +201,26 @@ router.get('/feed', asyncHandler(async (req, res) => {
   return paginated(res, items, total, page, limit);
 }));
 
+// GET /stories/user/:userId — one author's active stories (profile ring
+// tap opens these), chronological, audience rules applied per story.
+router.get('/user/:userId', asyncHandler(async (req, res) => {
+  const db = getDb();
+  const userId = parseId(req.params.userId);
+  if (!userId) return fail(res, 400, 'validation_error', 'Invalid user id');
+  const rows = await db.story.findMany({
+    where: { user_id: userId, expires_at: { gte: new Date() } },
+    orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
+    take: 100,
+  });
+  const items = [];
+  for (const story of rows) {
+    if (await canViewStory(db, story, req.user.id)) {
+      items.push(await storyJson(db, story, req.user.id));
+    }
+  }
+  return res.json({ items, total: items.length });
+}));
+
 // GET /stories/:id
 router.get('/:id', asyncHandler(async (req, res) => {
   const db = getDb();

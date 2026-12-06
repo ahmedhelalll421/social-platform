@@ -64,6 +64,7 @@ const TYPE_PREFERENCE = {
   comment: 'notify_comment',
   mention: 'notify_mention',
   message: 'notify_message',
+  missed_call: 'notify_message',
   group: 'notify_group',
   group_join: 'notify_group',
   group_approved: 'notify_group',

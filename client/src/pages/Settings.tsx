@@ -123,6 +123,14 @@ export default function Settings() {
               </select>
             </label>
           ))}
+          <label className="flex cursor-pointer items-center justify-between gap-3 py-3 text-sm">
+            <span className="font-medium">Show online status · إظهار حالة النشاط
+              <span className="block text-xs font-normal muted">Green dot and “Active now” in chat. Turning this off hides yours and others' from you is unaffected.</span>
+            </span>
+            <input type="checkbox" checked={settings?.show_online_status !== false && settings?.show_online_status !== 0}
+              onChange={(e) => update({ show_online_status: e.target.checked })}
+              className="relative h-6 w-11 shrink-0 cursor-pointer appearance-none rounded-full bg-zinc-300 transition-colors duration-200 checked:bg-brand-600 dark:bg-zinc-700 dark:checked:bg-brand-500 after:absolute after:left-0.5 after:top-0.5 after:h-5 after:w-5 after:rounded-full after:bg-white after:shadow after:transition-transform after:duration-200 checked:after:translate-x-5" />
+          </label>
         </div>
       </section>
 

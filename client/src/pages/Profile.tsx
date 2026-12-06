@@ -7,6 +7,7 @@ import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { useCall } from '../context/CallContext'
 import PostCard from '../components/PostCard'
+import StoryViewer from '../components/StoryViewer'
 import { Avatar, EmptyState, ErrorState, Modal, NameWithBadge, Spinner, VerifiedBadge, fmtCount, normalizePage } from '../components/ui'
 import { IconBriefcase, IconCheck, IconFlag, IconGraduation, IconHeart, IconHome, IconImage, IconLink, IconPhone, IconPin, IconVideo } from '../components/icons'
 
@@ -46,6 +47,7 @@ export default function Profile() {
   const [error, setError] = useState('')
   const [editing, setEditing] = useState(false)
   const [followersOpen, setFollowersOpen] = useState<'followers' | 'following' | null>(null)
+  const [storyView, setStoryView] = useState<{ stories: Story[]; index: number } | null>(null)
   const { toast } = useToast()
   const navigate = useNavigate()
   const { startCall } = useCall()
@@ -104,6 +106,16 @@ export default function Profile() {
     }
   }
 
+  const openStories = async () => {
+    if (!profile) return
+    try {
+      const { items } = await api.userStories(profile.id)
+      if (!items.length) { toast('No active story · لا توجد قصة نشطة', 'error'); return }
+      const firstUnseen = items.findIndex((x) => !x.viewed)
+      setStoryView({ stories: items, index: firstUnseen === -1 ? 0 : firstUnseen })
+    } catch (e) { toast(e instanceof Error ? e.message : 'Could not load story', 'error') }
+  }
+
   const message = async () => {
     if (!profile) return
     try {
@@ -124,7 +136,14 @@ export default function Profile() {
         </div>
         <div className="px-4 pb-5 sm:px-6 sm:pb-6">
           <div className="relative -mt-12 flex items-end justify-between gap-3">
-            <Avatar user={profile} size={96} className="border-4 border-surface shadow-lift dark:border-zinc-900" />
+            {profile.active_story?.has_active ? (
+              <button onClick={openStories} title="View story · عرض القصة" aria-label="View story"
+                className={`${profile.active_story.has_unseen ? 'ring-story' : 'ring-story-seen'} shrink-0 rounded-full p-[3px] shadow-lift transition-transform duration-200 hover:scale-[1.03] active:scale-95`}>
+                <Avatar user={profile} size={90} className="border-4 border-surface dark:border-zinc-900" />
+              </button>
+            ) : (
+              <Avatar user={profile} size={96} className="border-4 border-surface shadow-lift dark:border-zinc-900" />
+            )}
             <div className="flex flex-wrap justify-end gap-2 pb-1.5">
               {isOwn ? (
                 <>
@@ -191,12 +210,13 @@ export default function Profile() {
       {highlights.length > 0 && (
         <div className="card no-scrollbar mt-4 flex gap-4 overflow-x-auto p-4">
           {highlights.map((h) => (
-            <div key={h.id} className="w-20 shrink-0 text-center">
+            <button key={h.id} onClick={() => setStoryView({ stories: highlights, index: highlights.indexOf(h) })}
+              className="w-20 shrink-0 text-center transition-transform duration-200 hover:scale-[1.03] active:scale-95">
               <span className="ring-story mx-auto block h-16 w-16 rounded-full p-[2.5px]">
                 <img src={mediaUrl(h.media_url)} alt="" className="h-full w-full rounded-full object-cover ring-2 ring-surface dark:ring-zinc-900" />
               </span>
               <p className="mt-1.5 truncate text-xs font-medium muted">{h.caption || 'Highlight'}</p>
-            </div>
+            </button>
           ))}
         </div>
       )}
@@ -220,6 +240,14 @@ export default function Profile() {
 
       {editing && <EditProfileModal profile={profile} onClose={() => setEditing(false)} onPhotoSaved={(patch) => setProfile((prev) => (prev ? { ...prev, ...patch } : prev))} onSaved={async (u) => { setProfile(u); setEditing(false); await refreshUser() }} />}
       {followersOpen && <FollowListModal userId={profile.id} kind={followersOpen} onClose={() => setFollowersOpen(null)} />}
+      {storyView && (
+        <StoryViewer
+          stories={storyView.stories}
+          index={storyView.index}
+          onClose={() => { setStoryView(null); loadProfile() }}
+          onNavigate={(i) => setStoryView((cur) => (cur ? { ...cur, index: i } : cur))}
+        />
+      )}
     </div>
   )
 }

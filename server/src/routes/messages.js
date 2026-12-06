@@ -23,11 +23,29 @@ const {
   requireAuth, authorSummary, isBlocked, uploadSingle, uploadedUrl,
 } = require('../services/_shims');
 const { createNotification, getSocketIo } = require('../services/notifications');
+const presence = require('../services/presence');
 
 const router = express.Router();
 router.use(requireAuth);
 
 const REACTION_TYPES = ['like', 'love', 'haha', 'wow', 'sad', 'angry'];
+
+// Same rule as post/story reactions: a named type OR any single emoji
+// (one grapheme cluster containing a pictographic character).
+function isSingleEmoji(value) {
+  if (typeof value !== 'string' || !value) return false;
+  let graphemes = [value];
+  try {
+    if (typeof Intl !== 'undefined' && Intl.Segmenter) {
+      graphemes = [...new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(value)].map((x) => x.segment);
+    } else {
+      graphemes = [...value];
+    }
+  } catch (e) {
+    graphemes = [...value];
+  }
+  return graphemes.length === 1 && /\p{Extended_Pictographic}/u.test(graphemes[0]);
+}
 
 let _io = null;
 function setSocketIo(io) { _io = io || null; }
@@ -49,7 +67,7 @@ async function conversationJson(db, conv, viewerId) {
   const members = await db.conversationMember.findMany({
     where: { conversation_id: conv.id },
     include: {
-      user: { select: { username: true, display_name: true, avatar_url: true, is_verified: true } },
+      user: { select: { username: true, display_name: true, avatar_url: true, is_verified: true, last_seen_at: true } },
     },
     orderBy: { id: 'asc' },
   });
@@ -66,18 +84,29 @@ async function conversationJson(db, conv, viewerId) {
     },
   });
   const me = members.find((m) => m.user_id === viewerId) || {};
-  return {
-    ...conv,
-    members: members.map((m) => ({
+  const visible = await presence.visibilityFor(db, members.map((m) => m.user_id));
+  const memberJson = members.map((m) => {
+    const p = presence.presenceFor({ id: m.user_id, last_seen_at: m.user.last_seen_at }, viewerId, visible(m.user_id));
+    return {
       userId: m.user_id, username: m.user.username, displayName: m.user.display_name,
       avatarUrl: m.user.avatar_url, isVerified: !!m.user.is_verified, role: m.role,
+      online: p.online, lastSeenAt: p.last_seen_at,
       // Snake-case aliases: the client User shape (displayName(), Avatar,
       // verified badge, other-member detection) reads these.
       id: m.user_id, display_name: m.user.display_name,
       avatar_url: m.user.avatar_url, is_verified: !!m.user.is_verified,
-    })),
-    lastMessage: last ? await messageJson(db, last, viewerId) : null,
+      last_seen_at: p.last_seen_at,
+    };
+  });
+  const lastMessage = last ? await messageJson(db, last, viewerId) : null;
+  return {
+    ...conv,
+    members: memberJson,
+    other_user: conv.type === 'direct' ? (memberJson.find((m) => m.id !== viewerId) || null) : null,
+    lastMessage,
+    last_message: lastMessage,
     unreadCount: unread,
+    unread_count: unread,
     muted: !!me.muted, archived: !!me.archived, pinned: !!me.pinned,
     lastReadAt: me.last_read_at || null,
   };
@@ -97,7 +126,30 @@ async function messageJson(db, msg, viewerId) {
     where: { message_id: msg.id },
     select: { user_id: true, read_at: true },
   });
+  let call = null;
+  if (msg.kind === 'call' && msg.call_id) {
+    const row = await db.call.findUnique({ where: { id: msg.call_id } });
+    if (row) call = await require('../services/calls').serializeCall(db, row, viewerId);
+  }
+  let replyTo = null;
+  if (msg.reply_to_id) {
+    const target = await db.message.findUnique({
+      where: { id: msg.reply_to_id },
+      select: { id: true, body: true, media_kind: true, sender_id: true, deleted_at: true },
+    });
+    if (target) {
+      replyTo = {
+        id: target.id,
+        body: target.deleted_at ? null : target.body,
+        media_kind: target.media_kind,
+        sender: await authorSummary(db, target.sender_id),
+      };
+    }
+  }
   return {
+    kind: msg.kind || 'text',
+    call,
+    replyTo,
     ...msg,
     sender: await authorSummary(db, msg.sender_id),
     reactions: grouped.map((r) => ({ type: r.type, c: r._count._all })),
@@ -242,7 +294,7 @@ router.get('/:id/calls', asyncHandler(async (req, res) => {
     skip: offset,
   });
   const items = [];
-  for (const r of rows) items.push(await serializeCall(db, r));
+  for (const r of rows) items.push(await serializeCall(db, r, req.user.id));
   return paginated(res, items, total, page, limit);
 }));
 
@@ -378,19 +430,44 @@ messagesRouter.post('/:id/react', asyncHandler(async (req, res) => {
   const id = parseId(req.params.id);
   const type = req.body && req.body.type;
   if (!id) return fail(res, 400, 'validation_error', 'Invalid message id');
-  if (!REACTION_TYPES.includes(type)) {
-    return fail(res, 400, 'validation_error', `type must be one of ${REACTION_TYPES.join(', ')}`);
+  if (!REACTION_TYPES.includes(type) && !isSingleEmoji(type)) {
+    return fail(res, 400, 'validation_error', 'Invalid reaction');
   }
   const msg = await db.message.findUnique({ where: { id } });
   if (!msg) return fail(res, 404, 'not_found', 'Message not found');
   if (!(await requireMember(db, msg.conversation_id, req.user.id, res))) return;
   if (msg.deleted_at) return fail(res, 400, 'validation_error', 'Cannot react to a deleted message');
-  await db.messageReaction.upsert({
-    where: { message_id_user_id_type: { message_id: id, user_id: req.user.id, type } },
-    create: { message_id: id, user_id: req.user.id, type },
-    update: {},
+  // Messenger behavior: one reaction per user per message; tapping the
+  // same reaction again removes it, a different one replaces it.
+  const mine = await db.messageReaction.findMany({
+    where: { message_id: id, user_id: req.user.id },
+    select: { id: true, type: true },
   });
-  return res.json({ reacted: true, messageId: id, type });
+  const same = mine.find((r) => r.type === type);
+  await db.messageReaction.deleteMany({ where: { message_id: id, user_id: req.user.id } });
+  if (!same) {
+    await db.messageReaction.create({ data: { message_id: id, user_id: req.user.id, type } });
+  }
+  const grouped = await db.messageReaction.groupBy({
+    by: ['type'],
+    where: { message_id: id },
+    _count: { _all: true },
+  });
+  const myRows = await db.messageReaction.findMany({
+    where: { message_id: id, user_id: req.user.id },
+    select: { type: true },
+  });
+  const reactions = grouped.map((r) => ({ type: r.type, c: r._count._all, count: r._count._all }));
+  const socketIo = io();
+  if (socketIo) {
+    socketIo.to(`conversation:${msg.conversation_id}`).emit('message:reaction', {
+      messageId: id, conversationId: msg.conversation_id, userId: req.user.id, reactions,
+    });
+  }
+  return res.json({
+    reacted: !same, messageId: id, type: same ? null : type,
+    reactions, myReactions: myRows.map((r) => r.type),
+  });
 }));
 
 // POST /conversations/:id/read — mark all messages read (message_reads) + last_read_at.
@@ -423,7 +500,15 @@ router.post('/:id/read', asyncHandler(async (req, res) => {
     });
   });
   const socketIo = io();
-  if (socketIo) socketIo.to(`conversation:${id}`).emit('message:read', { conversationId: id, userId: req.user.id, readAt: now.toISOString() });
+  if (socketIo) {
+    const payload = { conversationId: id, userId: req.user.id, readAt: now.toISOString() };
+    socketIo.to(`conversation:${id}`).emit('message:read', payload);
+    const others = await db.conversationMember.findMany({
+      where: { conversation_id: id, user_id: { not: req.user.id } },
+      select: { user_id: true },
+    });
+    for (const o of others) socketIo.to(`user:${o.user_id}`).emit('message:read', payload);
+  }
   return res.json({ read: true, conversationId: id, readAt: now.toISOString() });
 }));
 

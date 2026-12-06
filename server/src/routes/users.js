@@ -163,6 +163,7 @@ router.patch(
       notify_mention: z.boolean().optional(),
       notify_message: z.boolean().optional(),
       notify_group: z.boolean().optional(),
+      show_online_status: z.boolean().optional(),
     })
   ),
   async (req, res, next) => {
@@ -415,6 +416,33 @@ router.get('/:username', optionalAuth, async (req, res, next) => {
         }))
       : false;
     const canSeePosts = !target.is_private || isFollowing || viewerId === target.id;
+    // Active-story state for the Instagram-style profile ring. Respects
+    // the same audience rules as the story feed: private accounts and
+    // close-friends-only stories are visible to followers (and self).
+    let activeStory = { has_active: false, has_unseen: false, count: 0, latest_id: null };
+    if (viewerId && canSeePosts) {
+      const rows = await prisma.story.findMany({
+        where: { user_id: target.id, expires_at: { gte: new Date() } },
+        orderBy: { created_at: 'asc' },
+        select: { id: true, close_friends_only: true },
+      });
+      const visibleRows = rows.filter(
+        (r) => viewerId === target.id || !r.close_friends_only || isFollowing
+      );
+      if (visibleRows.length) {
+        const viewed = viewerId === target.id
+          ? visibleRows.length
+          : await prisma.storyView.count({
+              where: { viewer_id: viewerId, story_id: { in: visibleRows.map((r) => r.id) } },
+            });
+        activeStory = {
+          has_active: true,
+          has_unseen: viewerId !== target.id && viewed < visibleRows.length,
+          count: visibleRows.length,
+          latest_id: visibleRows[visibleRows.length - 1].id,
+        };
+      }
+    }
     res.json({
       ...publicUser(target),
       counts: await userCounts(target.id),
@@ -422,6 +450,7 @@ router.get('/:username', optionalAuth, async (req, res, next) => {
       follow_request_pending: pendingRequest,
       is_private: !!target.is_private,
       posts_visible: canSeePosts,
+      active_story: activeStory,
     });
   } catch (err) {
     next(err);

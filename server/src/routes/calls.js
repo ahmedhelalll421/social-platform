@@ -27,7 +27,7 @@ router.get('/history', asyncHandler(async (req, res) => {
     take: limit,
     skip: offset,
   });
-  const items = await Promise.all(rows.map((r) => serializeCall(prisma, r)));
+  const items = await Promise.all(rows.map((r) => serializeCall(prisma, r, req.user.id)));
   return paginated(res, items, total, page, limit);
 }));
 
@@ -43,7 +43,7 @@ router.get('/:id', asyncHandler(async (req, res) => {
     select: { id: true },
   });
   if (!participant) return fail(res, 403, 'forbidden', 'You did not participate in this call');
-  return res.json(await serializeCall(prisma, row));
+  return res.json(await serializeCall(prisma, row, req.user.id));
 }));
 
 module.exports = router;
@@ -70,6 +70,6 @@ router.get('/by-conversation/:conversationId', asyncHandler(async (req, res) => 
     take: limit,
     skip: offset,
   });
-  const items = await Promise.all(rows.map((r) => serializeCall(prisma, r)));
+  const items = await Promise.all(rows.map((r) => serializeCall(prisma, r, req.user.id)));
   return paginated(res, items, total, page, limit);
 }));

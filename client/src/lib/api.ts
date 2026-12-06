@@ -412,6 +412,7 @@ export const api = {
   storyViewers: (id: number) => request<Page<User> | User[]>(`/api/stories/${id}/viewers`),
   highlightStory: (id: number) => request(`/api/stories/${id}/highlight`, { method: 'POST' }),
   highlights: (username: string) => request<Story[]>(`/api/users/${encodeURIComponent(username)}/highlights`),
+  userStories: (userId: number) => request<{ items: Story[]; total: number }>(`/api/stories/user/${userId}`),
 
   // ---- Groups ----
   createGroup: (body: { name: string; description?: string; privacy?: string; cover_url?: string }) =>

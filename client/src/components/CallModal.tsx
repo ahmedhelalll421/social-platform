@@ -240,8 +240,13 @@ export default function CallModal() {
           </div>
           {/* Remotes */}
           {peerIds.length === 0 && !error && (
-            <div className="flex aspect-video items-center justify-center rounded-2xl bg-zinc-800/80 px-4 text-center text-sm text-zinc-400 ring-1 ring-inset ring-white/5 animate-pulse">
-              Waiting for the other person to join…
+            <div className="flex aspect-video flex-col items-center justify-center gap-4 rounded-2xl bg-zinc-800/80 px-4 text-center text-sm text-zinc-400 ring-1 ring-inset ring-white/5">
+              <span className="relative flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-b from-brand-500 to-brand-600 shadow-brand" aria-hidden="true">
+                <span className="absolute inset-0 animate-ring-pulse rounded-full bg-brand-500/40" />
+                <span className="absolute inset-0 animate-ring-pulse rounded-full bg-brand-500/30 [animation-delay:0.5s]" />
+                <IconPhone size={26} className="relative text-white" />
+              </span>
+              <span>Calling… · جارٍ الاتصال — waiting for the other person to join</span>
             </div>
           )}
           {peerIds.map((pid) => (

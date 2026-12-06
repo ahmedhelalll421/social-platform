@@ -196,6 +196,7 @@ model UserSetting {
   notify_mention     Boolean @default(true)
   notify_message     Boolean @default(true)
   notify_group       Boolean @default(true)
+  show_online_status Boolean @default(true)
   created_at         DateTime @default(now())
   updated_at         DateTime @updatedAt
 
@@ -648,6 +649,8 @@ model Message {
   sender_id        Int
   sender           User     @relation("MessageSender", fields: [sender_id], references: [id], onDelete: Cascade)
   body             String?
+  kind             String   @default("text") // text | call (system call-log row)
+  call_id          Int?
   media_url        String?
   media_kind       String?
   reply_to_id      Int?
@@ -752,6 +755,7 @@ model Call {
   kind            String
   status          String   @default("ringing")
   started_at      DateTime @default(now())
+  answered_at     DateTime?
   ended_at        DateTime?
   created_at      DateTime @default(now())
   updated_at      DateTime @updatedAt

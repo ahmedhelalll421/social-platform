@@ -33,7 +33,12 @@ async function blockedBetween(db, aId, bId) {
   return isBlocked(db, aId, bId);
 }
 
-async function serializeCall(db, row) {
+function callDurationSec(row) {
+  if (!row.answered_at || !row.ended_at) return null;
+  return Math.max(0, Math.round((new Date(row.ended_at) - new Date(row.answered_at)) / 1000));
+}
+
+async function serializeCall(db, row, viewerId) {
   if (!row) return null;
   const prisma = db || getDb();
   const participants = await prisma.callParticipant.findMany({
@@ -49,7 +54,12 @@ async function serializeCall(db, row) {
     initiatorId: row.initiator_id,
     kind: row.kind,
     status: row.status,
+    // Messenger-style classification for the viewer.
+    direction: viewerId == null ? null : (row.initiator_id === Number(viewerId) ? 'outgoing' : 'incoming'),
+    missed: row.status === 'missed',
+    durationSec: callDurationSec(row),
     startedAt: row.started_at,
+    answeredAt: row.answered_at || null,
     endedAt: row.ended_at,
     createdAt: row.created_at,
     participants: participants.map((p) => ({
@@ -63,7 +73,7 @@ async function serializeCall(db, row) {
   };
 }
 
-async function createCallRecord(db, { conversationId, initiatorId, kind }) {
+async function createCallRecord(db, { conversationId, initiatorId, kind, inviteeIds }) {
   const prisma = db || getDb();
   const now = new Date(nowIso());
   const created = await prisma.call.create({
@@ -78,6 +88,16 @@ async function createCallRecord(db, { conversationId, initiatorId, kind }) {
   await prisma.callParticipant.create({
     data: { call_id: created.id, user_id: initiatorId, joined_at: now },
   });
+  // Invitees get participant rows up front (joined_at null) so the call
+  // shows in their history even if they never answer — that's what makes
+  // missed calls visible to the callee.
+  const invitees = [...new Set((inviteeIds || []).map(Number))].filter((id) => id && id !== initiatorId);
+  if (invitees.length) {
+    await prisma.callParticipant.createMany({
+      data: invitees.map((user_id) => ({ call_id: created.id, user_id, joined_at: null })),
+      skipDuplicates: true,
+    });
+  }
   const call = {
     id: created.id,
     conversationId: conversationId || null,
@@ -110,7 +130,7 @@ async function markParticipantJoined(db, callId, userId, socketId) {
   }
   await prisma.call.updateMany({
     where: { id: Number(callId), status: 'ringing' },
-    data: { status: 'active' },
+    data: { status: 'active', answered_at: now },
   });
 }
 
@@ -151,6 +171,78 @@ async function conversationMemberIds(db, conversationId, exceptUserId) {
   return rows.map((r) => r.user_id);
 }
 
+
+/**
+ * Finalize a call that just reached a terminal status: insert the
+ * Messenger-style call-log system row into the conversation (emitted
+ * live as message:new) and notify callees who never joined about a
+ * missed call. Idempotent — a second call for the same call is a no-op
+ * because the log row already exists.
+ */
+async function finalizeCall(db, callId) {
+  const prisma = db || getDb();
+  const row = await getCallRow(prisma, callId);
+  if (!row || !row.ended_at) return null;
+  if (row.conversation_id) {
+    const existing = await prisma.message.findFirst({
+      where: { conversation_id: row.conversation_id, kind: 'call', call_id: row.id },
+      select: { id: true },
+    });
+    if (existing) return row;
+    const logMsg = await prisma.message.create({
+      data: {
+        conversation_id: row.conversation_id,
+        sender_id: row.initiator_id,
+        kind: 'call',
+        call_id: row.id,
+        body: null,
+      },
+    });
+    await prisma.conversation.update({
+      where: { id: row.conversation_id },
+      data: { updated_at: new Date() },
+    }).catch(() => {});
+    try {
+      const { getSocketIo } = require('./notifications');
+      const io = getSocketIo();
+      if (io) {
+        const { serializeCall: ser } = module.exports;
+        io.to(`conversation:${row.conversation_id}`).emit('message:new', {
+          ...logMsg,
+          sender: await prisma.user.findUnique({
+            where: { id: row.initiator_id },
+            select: { id: true, username: true, display_name: true, avatar_url: true, is_verified: true },
+          }),
+          reactions: [], myReactions: [], readBy: [],
+          call: await ser(prisma, row),
+        });
+      }
+    } catch (e) { console.error('[calls] log emit failed:', e.message); }
+  }
+  if (row.status === 'missed') {
+    try {
+      const { createNotification } = require('./notifications');
+      const neverJoined = await prisma.callParticipant.findMany({
+        where: { call_id: row.id, joined_at: null, user_id: { not: row.initiator_id } },
+        select: { user_id: true },
+      });
+      for (const p of neverJoined) {
+        await createNotification({
+          recipientId: p.user_id,
+          actorId: row.initiator_id,
+          type: 'missed_call',
+          entityType: 'conversation',
+          entityId: row.conversation_id,
+          body: row.kind === 'video'
+            ? 'Missed video call · مكالمة فيديو فائتة'
+            : 'Missed voice call · مكالمة صوتية فائتة',
+        });
+      }
+    } catch (e) { console.error('[calls] missed notification failed:', e.message); }
+  }
+  return row;
+}
+
 module.exports = {
   activeCalls,
   isMember,
@@ -162,4 +254,6 @@ module.exports = {
   markParticipantLeft,
   endCallRecord,
   conversationMemberIds,
+  finalizeCall,
+  callDurationSec,
 };

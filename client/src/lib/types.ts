@@ -25,6 +25,8 @@ export interface User {
   follow_requested?: boolean
   created_at?: string
   last_seen_at?: string | null
+  online?: boolean
+  active_story?: { has_active: boolean; has_unseen: boolean; count: number; latest_id: number | null }
 }
 
 export interface MediaItem {
@@ -49,7 +51,11 @@ export interface CallHistoryItem {
   initiatorId: number
   kind: 'voice' | 'video'
   status: 'ringing' | 'active' | 'ended' | 'rejected' | 'missed'
+  direction?: 'incoming' | 'outgoing' | null
+  missed?: boolean
+  durationSec?: number | null
   startedAt: string
+  answeredAt?: string | null
   endedAt?: string | null
   createdAt: string
   participants: { userId: number; username: string; displayName?: string | null; avatarUrl?: string | null; joinedAt?: string | null; leftAt?: string | null }[]
@@ -208,10 +214,16 @@ export interface Message {
   sender_id: number
   sender?: User
   body?: string | null
+  kind?: 'text' | 'call'
+  call_id?: number | null
+  call?: CallHistoryItem | null
   media_url?: string | null
   media_kind?: string | null
   reply_to_id?: number | null
-  reactions?: { type: string; count: number; mine?: boolean }[]
+  replyTo?: { id: number; body?: string | null; media_kind?: string | null; sender?: User } | null
+  reactions?: { type: string; count?: number; c?: number; mine?: boolean }[]
+  myReactions?: string[]
+  readBy?: { user_id: number; read_at: string }[]
   edited_at?: string | null
   deleted_at?: string | null
   created_at: string
@@ -287,6 +299,7 @@ export interface UserSettings {
   notify_mention?: number
   notify_message?: number
   notify_group?: number
+  show_online_status?: boolean | number
 }
 
 export interface ApiErrorShape {

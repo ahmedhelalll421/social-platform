@@ -52,6 +52,12 @@
   --animate-shimmer: shimmer 1.6s linear infinite;
   --animate-toast-in: toast-in 0.3s cubic-bezier(0.22, 1, 0.36, 1);
   --animate-typing: typing 1.2s ease-in-out infinite;
+  --animate-msg-in: msg-in 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-msg-in-mine: msg-in-mine 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-reaction-pop: reaction-pop 0.32s cubic-bezier(0.34, 1.56, 0.64, 1);
+  --animate-seen-in: seen-in 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-ring-pulse: ring-pulse 1.6s ease-out infinite;
+  --animate-list-in: list-in 0.3s cubic-bezier(0.22, 1, 0.36, 1);
 
   @keyframes fade-in { from { opacity: 0 } to { opacity: 1 } }
   @keyframes slide-up { from { opacity: 0; transform: translateY(14px) scale(0.99) } to { opacity: 1; transform: translateY(0) scale(1) } }
@@ -61,6 +67,12 @@
   @keyframes shimmer { from { background-position: 200% 0 } to { background-position: -200% 0 } }
   @keyframes toast-in { from { opacity: 0; transform: translateY(10px) scale(0.97) } to { opacity: 1; transform: translateY(0) scale(1) } }
   @keyframes typing { 0%, 60%, 100% { transform: translateY(0); opacity: 0.4 } 30% { transform: translateY(-3px); opacity: 1 } }
+  @keyframes msg-in { from { opacity: 0; transform: translateY(10px) translateX(-6px) scale(0.97) } to { opacity: 1; transform: translateY(0) translateX(0) scale(1) } }
+  @keyframes msg-in-mine { from { opacity: 0; transform: translateY(10px) translateX(6px) scale(0.97) } to { opacity: 1; transform: translateY(0) translateX(0) scale(1) } }
+  @keyframes reaction-pop { 0% { transform: scale(0.4); opacity: 0 } 60% { transform: scale(1.25); opacity: 1 } 100% { transform: scale(1); opacity: 1 } }
+  @keyframes seen-in { from { opacity: 0; transform: translateY(-3px) scale(0.8) } to { opacity: 1; transform: translateY(0) scale(1) } }
+  @keyframes ring-pulse { 0% { transform: scale(1); opacity: 0.55 } 100% { transform: scale(1.9); opacity: 0 } }
+  @keyframes list-in { from { opacity: 0; transform: translateY(6px) } to { opacity: 1; transform: translateY(0) } }
 }
 
 html, body, #root { height: 100%; }
