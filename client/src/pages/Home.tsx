@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import PostCard from '../components/PostCard'
 const ComposerModal = lazy(() => import('../components/ComposerModal'))
+const VerifiedPromo = lazy(() => import('../components/VerifiedPromo'))
 const StoryViewer = lazy(() => import('../components/StoryViewer'))
 import { Avatar, EmptyState, ErrorState, Spinner, VerifiedBadge, normalizePage } from '../components/ui'
 import { onSocket } from '../lib/socket'
@@ -312,9 +313,13 @@ export default function Home() {
             </div>
           ) : (
             <>
-              {posts.map((p) => (
-                <PostCard key={p.id} post={p} onDeleted={(id) => setPosts((prev) => prev.filter((x) => x.id !== id))} onReposted={(p) => setPosts((prev) => [p, ...prev])} />
+              {posts.map((p, i) => (
+                <div key={p.id}>
+                  <PostCard post={p} onDeleted={(id) => setPosts((prev) => prev.filter((x) => x.id !== id))} onReposted={(p) => setPosts((prev) => [p, ...prev])} />
+                  {i === 1 && <Suspense fallback={null}><VerifiedPromo /></Suspense>}
+                </div>
               ))}
+              {posts.length <= 2 && <Suspense fallback={null}><VerifiedPromo /></Suspense>}
               <div ref={sentinel} />
               {loadingMore && <div className="py-1"><Spinner label="Loading more…" /></div>}
               {!hasMore && posts.length > 0 && (

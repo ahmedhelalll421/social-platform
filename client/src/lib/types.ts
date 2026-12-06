@@ -311,6 +311,7 @@ export interface ApiErrorShape {
 export interface VerificationInfo {
   price: string
   instructions: string
+  promo?: { enabled: boolean; headline: string }
   is_verified: boolean
   request: VerificationRequest | null
 }

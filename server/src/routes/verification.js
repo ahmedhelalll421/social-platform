@@ -42,12 +42,14 @@ const requestLimiter = rateLimit({
 
 async function getSettings(db) {
   const rows = await db.appSetting.findMany({
-    where: { key: { in: ['verification_price', 'verification_instructions'] } },
+    where: { key: { in: ['verification_price', 'verification_instructions', 'verification_promo_enabled', 'verification_promo_headline'] } },
   });
   const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
   return {
     price: map.verification_price ?? DEFAULT_PRICE,
     instructions: map.verification_instructions ?? DEFAULT_INSTRUCTIONS,
+    promo_enabled: map.verification_promo_enabled !== '0',
+    promo_headline: map.verification_promo_headline ?? '',
   };
 }
 
@@ -97,6 +99,7 @@ router.get('/', asyncHandler(async (req, res) => {
   return res.json({
     price: settings.price,
     instructions: settings.instructions,
+    promo: { enabled: settings.promo_enabled, headline: settings.promo_headline },
     is_verified: !!(me && me.is_verified),
     request: latest ? requestJson(latest) : null,
   });
@@ -215,10 +218,14 @@ router.put('/admin/settings', adminOnly, asyncHandler(async (req, res) => {
   const price = typeof req.body?.price === 'string' ? req.body.price.trim().slice(0, 200) : null;
   const instructions = typeof req.body?.instructions === 'string'
     ? req.body.instructions.trim().slice(0, 4000) : null;
-  if (price === null && instructions === null) {
-    return fail(res, 400, 'validation_error', 'Provide price and/or instructions');
+  const promoEnabled = typeof req.body?.promo_enabled === 'boolean'
+    ? (req.body.promo_enabled ? '1' : '0') : null;
+  const promoHeadline = typeof req.body?.promo_headline === 'string'
+    ? req.body.promo_headline.trim().slice(0, 200) : null;
+  if (price === null && instructions === null && promoEnabled === null && promoHeadline === null) {
+    return fail(res, 400, 'validation_error', 'Provide price, instructions, promo_enabled and/or promo_headline');
   }
-  for (const [key, value] of [['verification_price', price], ['verification_instructions', instructions]]) {
+  for (const [key, value] of [['verification_price', price], ['verification_instructions', instructions], ['verification_promo_enabled', promoEnabled], ['verification_promo_headline', promoHeadline]]) {
     if (value === null) continue;
     await db.appSetting.upsert({
       where: { key },

@@ -18,6 +18,8 @@ export default function Admin() {
   const [verifRequests, setVerifRequests] = useState<VerificationRequest[]>([])
   const [verifStatus, setVerifStatus] = useState<'pending' | 'approved' | 'rejected' | 'all'>('pending')
   const [verifPrice, setVerifPrice] = useState('')
+  const [promoEnabled, setPromoEnabled] = useState(true)
+  const [promoHeadline, setPromoHeadline] = useState('')
   const [verifInstructions, setVerifInstructions] = useState('')
   const [verifBusy, setVerifBusy] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -41,6 +43,8 @@ export default function Admin() {
         setVerifRequests(normalizePage<VerificationRequest>(reqs).items)
         setVerifPrice(settings.price)
         setVerifInstructions(settings.instructions)
+        setPromoEnabled(settings.promo_enabled !== false)
+        setPromoHeadline(settings.promo_headline || '')
       }
       setError('')
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not load admin data') }
@@ -156,12 +160,22 @@ export default function Admin() {
                   placeholder={'حوّل على فودافون كاش / إنستاباي على الرقم: …\nوبعدين ابعت الطلب مع رقم العملية.'}
                   className="input mt-1.5 w-full" />
               </label>
+              <label className="mt-4 flex cursor-pointer items-center justify-between gap-3 text-sm">
+                <span className="font-medium">Show verified-badge promo in feed · إظهار إعلان التوثيق في الصفحة الرئيسية</span>
+                <input type="checkbox" checked={promoEnabled} onChange={(e) => setPromoEnabled(e.target.checked)}
+                  className="relative h-6 w-11 shrink-0 cursor-pointer appearance-none rounded-full bg-zinc-300 transition-colors duration-200 checked:bg-brand-600 dark:bg-zinc-700 dark:checked:bg-brand-500 after:absolute after:left-0.5 after:top-0.5 after:h-5 after:w-5 after:rounded-full after:bg-white after:shadow after:transition-transform after:duration-200 checked:after:translate-x-5" />
+              </label>
+              <label className="mt-3 block text-sm">
+                <span className="font-medium">Promo headline (optional) · عنوان الإعلان (اختياري)</span>
+                <input value={promoHeadline} onChange={(e) => setPromoHeadline(e.target.value)} maxLength={200}
+                  placeholder="Get your verified badge · احصل على علامة التوثيق" className="input mt-1.5 w-full" />
+              </label>
               <button
                 disabled={verifBusy}
                 onClick={async () => {
                   setVerifBusy(true)
                   try {
-                    await api.updateVerificationSettings({ price: verifPrice, instructions: verifInstructions })
+                    await api.updateVerificationSettings({ price: verifPrice, instructions: verifInstructions, promo_enabled: promoEnabled, promo_headline: promoHeadline })
                     toast('Verification settings saved', 'success')
                   } catch (e) { toast(e instanceof Error ? e.message : 'Save failed', 'error') }
                   finally { setVerifBusy(false) }

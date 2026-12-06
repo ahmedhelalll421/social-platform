@@ -92,6 +92,13 @@ export default function Settings() {
 
   if (loading) return <div className="mx-auto max-w-2xl px-4 py-6"><Spinner label="Loading settings…" /></div>
 
+  useEffect(() => {
+    if (window.location.hash === '#get-verified') {
+      const t = setTimeout(() => document.getElementById('get-verified')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 150)
+      return () => clearTimeout(t)
+    }
+  }, [])
+
   const notifyRow = (key: keyof UserSettings, label: string) => (
     <label className="flex cursor-pointer items-center justify-between gap-3 py-3 text-sm">
       <span className="font-medium">{label}</span>
@@ -103,7 +110,9 @@ export default function Settings() {
     <div className="mx-auto max-w-2xl space-y-4 px-3 py-4 animate-fade-in sm:px-4 sm:py-5">
       <h1 className="page-title">Settings {saving && <span className="ml-1 align-middle text-xs font-medium tabular-nums faint">Saving…</span>}</h1>
 
-      <GetVerified />
+      <div id="get-verified" className="scroll-mt-20">
+        <GetVerified />
+      </div>
 
       <section className="card p-5 sm:p-6">
         <h2 className="section-title">Privacy</h2>

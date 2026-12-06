@@ -1982,6 +1982,17 @@ describe('verification badge — paid request flow', () => {
     const info = await request(app).get('/api/verification').set(auth(second.token));
     expect(info.body.price).toBe('100 EGP');
     expect(info.body.instructions).toContain('Pay then');
+    // Promo defaults on; admin can toggle + set headline; info exposes both.
+    expect(info.body.promo).toEqual({ enabled: true, headline: '' });
+    const promoPut = await request(app).put('/api/verification/admin/settings')
+      .set(auth(admin.token)).send({ promo_enabled: false, promo_headline: 'وثّق حسابك دلوقتي' });
+    expect(promoPut.body.promo_enabled).toBe(false);
+    expect(promoPut.body.promo_headline).toBe('وثّق حسابك دلوقتي');
+    expect(promoPut.body.price).toBe('100 EGP'); // untouched fields survive
+    const info2 = await request(app).get('/api/verification').set(auth(second.token));
+    expect(info2.body.promo).toEqual({ enabled: false, headline: 'وثّق حسابك دلوقتي' });
+    await request(app).put('/api/verification/admin/settings')
+      .set(auth(admin.token)).send({ promo_enabled: true, promo_headline: '' });
 
     const pending = await db.verificationRequest.findFirst({ where: { user_id: payer.id, status: 'pending' } });
     const approve = await request(app)

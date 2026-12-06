@@ -532,9 +532,9 @@ export const api = {
   rejectVerification: (id: number) =>
     request<VerificationRequest>(`/api/verification/admin/requests/${id}/reject`, { method: 'POST' }),
   adminVerificationSettings: () =>
-    request<{ price: string; instructions: string }>('/api/verification/admin/settings'),
-  updateVerificationSettings: (body: { price: string; instructions: string }) =>
-    request<{ price: string; instructions: string }>('/api/verification/admin/settings', { method: 'PUT', body }),
+    request<{ price: string; instructions: string; promo_enabled: boolean; promo_headline: string }>('/api/verification/admin/settings'),
+  updateVerificationSettings: (body: { price: string; instructions: string; promo_enabled?: boolean; promo_headline?: string }) =>
+    request<{ price: string; instructions: string; promo_enabled: boolean; promo_headline: string }>('/api/verification/admin/settings', { method: 'PUT', body }),
   grantVerification: (userId: number) =>
     request<User>(`/api/verification/admin/users/${userId}/grant`, { method: 'POST' }),
   revokeVerification: (userId: number) =>
