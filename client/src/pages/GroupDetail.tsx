@@ -8,6 +8,7 @@ import { useToast } from '../context/ToastContext'
 import { NameWithBadge, Avatar, EmptyState, ErrorState, Modal, Spinner, fmtCount, normalizePage, timeAgo } from '../components/ui'
 import PostCard from '../components/PostCard'
 import ComposerForm from '../components/ComposerForm'
+import { usePhotoViewer } from '../components/PhotoViewer'
 
 type Tab = 'posts' | 'about' | 'events' | 'members' | 'rules'
 
@@ -32,6 +33,7 @@ export default function GroupDetail() {
   const [busy, setBusy] = useState(false)
   const { user } = useAuth()
   const { toast } = useToast()
+  const openPhotoViewer = usePhotoViewer()
 
   const isMember = !!group?.membership && group.membership.status === 'active'
   const myRole = isMember ? group!.membership!.role : null
@@ -149,7 +151,13 @@ export default function GroupDetail() {
     <div className="mx-auto max-w-3xl animate-fade-in px-3 py-4 sm:px-4 sm:py-6">
       <div className="card overflow-hidden">
         <div className="relative h-40 bg-gradient-to-br from-brand-500 via-brand-600 to-accent-500 sm:h-48">
-          {group.cover_url && <img src={mediaUrl(group.cover_url)} alt="" className="h-full w-full object-cover" />}
+          {group.cover_url && (
+            <button type="button" aria-label="View group cover full screen · عرض غلاف المجموعة كامل"
+              onClick={() => openPhotoViewer({ photos: [{ src: mediaUrl(group.cover_url) ?? '' }], author: group.owner, caption: group.name })}
+              className="block h-full w-full cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500">
+              <img src={mediaUrl(group.cover_url)} alt="" className="h-full w-full object-cover" draggable={false} />
+            </button>
+          )}
           <span className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/25 via-transparent to-transparent" />
         </div>
         <div className="p-5 sm:p-6">

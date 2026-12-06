@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { api, mediaUrl } from '../lib/api'
 import type { Post } from '../lib/types'
 import { EmptyState, ErrorState, Spinner, normalizePage } from '../components/ui'
+import { usePhotoViewer } from '../components/PhotoViewer'
 import { IconComment, IconFilm, IconHeart, IconTrending } from '../components/icons'
 import { useToast } from '../context/ToastContext'
 
@@ -14,6 +15,7 @@ export default function Explore() {
   const [error, setError] = useState('')
   const { toast } = useToast()
   const navigate = useNavigate()
+  const openPhotoViewer = usePhotoViewer()
 
   const load = async () => {
     setLoading(true)
@@ -62,8 +64,26 @@ export default function Explore() {
               const img = p.media?.find((m) => m.kind === 'image')
               const vid = p.media?.find((m) => m.kind === 'video')
               const src = img ? mediaUrl(img.url) : vid ? mediaUrl(vid.thumbnail_url) : undefined
+              const postImages = (p.media ?? []).filter((m) => m.kind === 'image')
               return (
-                <Link key={p.id} to={`/post/${p.id}`} className="group press relative aspect-square overflow-hidden rounded-2xl bg-surface-2 shadow-card ring-1 ring-black/[0.04] dark:bg-zinc-800 dark:ring-white/[0.06]">
+                <Link key={p.id} to={`/post/${p.id}`}
+                  onClick={img ? (e) => {
+                    // Photo tile: open the full-screen viewer (Facebook-style);
+                    // comment/like actions inside lead to the post.
+                    e.preventDefault()
+                    openPhotoViewer({
+                      photos: postImages.map((m) => ({ src: mediaUrl(m.url) ?? '' })).filter((x) => x.src),
+                      index: Math.max(0, postImages.findIndex((m) => m.id === img.id)),
+                      author: p.author,
+                      caption: p.caption,
+                      createdAt: p.created_at,
+                      postId: p.id,
+                      liked: !!p.is_liked || !!p.my_reaction,
+                      likeCount: (p.like_count || 0) + Object.values(p.reactions ?? {}).reduce((n, c) => n + c, 0),
+                      commentCount: p.comment_count,
+                    })
+                  } : undefined}
+                  className="group press relative aspect-square overflow-hidden rounded-2xl bg-surface-2 shadow-card ring-1 ring-black/[0.04] dark:bg-zinc-800 dark:ring-white/[0.06]">
                   {src ? <img src={src} alt={p.caption ?? ''} loading="lazy" className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-105" />
                     : <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-brand-50 to-accent-500/10 p-4 dark:from-brand-500/10 dark:to-accent-500/5"><span className="line-clamp-4 text-sm font-medium leading-relaxed text-ink-2 dark:text-zinc-300">{p.caption}</span></div>}
                   {vid && <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-1 text-[11px] font-semibold text-white ring-1 ring-inset ring-white/20 backdrop-blur-md"><IconFilm size={12} /> Video</span>}

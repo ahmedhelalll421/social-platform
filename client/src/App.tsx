@@ -12,6 +12,7 @@ import CallModal from './components/CallModal'
 import IncomingCallBanner from './components/IncomingCallBanner'
 import OutgoingCallBanner from './components/OutgoingCallBanner'
 import Navbar from './components/Navbar'
+import { PhotoViewerProvider } from './components/PhotoViewer'
 import TopProgressBar from './components/TopProgressBar'
 import { Spinner } from './components/ui'
 import Home from './pages/Home'
@@ -104,7 +105,9 @@ export default function App() {
           <CallProvider>
             <TopProgressBar />
             <BrowserRouter>
-              <Shell />
+              <PhotoViewerProvider>
+                <Shell />
+              </PhotoViewerProvider>
             </BrowserRouter>
             <IncomingCallBanner />
             <OutgoingCallBanner />

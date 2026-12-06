@@ -8,6 +8,7 @@ import { useToast } from '../context/ToastContext'
 import { useCall } from '../context/CallContext'
 import PostCard from '../components/PostCard'
 import StoryViewer from '../components/StoryViewer'
+import { usePhotoViewer } from '../components/PhotoViewer'
 import { Avatar, EmptyState, ErrorState, Modal, NameWithBadge, Spinner, VerifiedBadge, fmtCount, normalizePage } from '../components/ui'
 import { IconBriefcase, IconCheck, IconFlag, IconGraduation, IconHeart, IconHome, IconImage, IconLink, IconPhone, IconPin, IconVideo } from '../components/icons'
 
@@ -51,6 +52,7 @@ export default function Profile() {
   const { toast } = useToast()
   const navigate = useNavigate()
   const { startCall } = useCall()
+  const openPhotoViewer = usePhotoViewer()
   const isOwn = me?.username === username
 
   const loadProfile = async () => {
@@ -131,7 +133,13 @@ export default function Profile() {
     <div className="mx-auto max-w-3xl animate-fade-in px-3 py-4 sm:px-4 sm:py-6">
       <div className="card overflow-hidden">
         <div className="relative h-44 bg-gradient-to-br from-brand-500 via-brand-600 to-accent-500 sm:h-56">
-          {profile.cover_url && <img src={mediaUrl(profile.cover_url)} alt="" className="h-full w-full object-cover" />}
+          {profile.cover_url && (
+            <button type="button" aria-label="View cover photo full screen · عرض صورة الغلاف كاملة"
+              onClick={() => openPhotoViewer({ photos: [{ src: mediaUrl(profile.cover_url) ?? '' }], author: profile, caption: 'Cover photo · صورة الغلاف' })}
+              className="block h-full w-full cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500">
+              <img src={mediaUrl(profile.cover_url)} alt="" className="h-full w-full object-cover" draggable={false} />
+            </button>
+          )}
           <span className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/25 via-transparent to-transparent" />
         </div>
         <div className="px-4 pb-5 sm:px-6 sm:pb-6">
@@ -140,6 +148,12 @@ export default function Profile() {
               <button onClick={openStories} title="View story · عرض القصة" aria-label="View story"
                 className={`${profile.active_story.has_unseen ? 'ring-story' : 'ring-story-seen'} shrink-0 rounded-full p-[3px] shadow-lift transition-transform duration-200 hover:scale-[1.03] active:scale-95`}>
                 <Avatar user={profile} size={90} className="border-4 border-surface dark:border-zinc-900" />
+              </button>
+            ) : profile.avatar_url ? (
+              <button type="button" aria-label="View profile photo full screen · عرض الصورة الشخصية كاملة"
+                onClick={() => openPhotoViewer({ photos: [{ src: mediaUrl(profile.avatar_url) ?? '' }], author: profile, caption: 'Profile photo · الصورة الشخصية' })}
+                className="shrink-0 cursor-zoom-in rounded-full transition-transform duration-200 hover:scale-[1.03] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+                <Avatar user={profile} size={96} className="border-4 border-surface shadow-lift dark:border-zinc-900" />
               </button>
             ) : (
               <Avatar user={profile} size={96} className="border-4 border-surface shadow-lift dark:border-zinc-900" />

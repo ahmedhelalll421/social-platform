@@ -59,6 +59,9 @@
   --animate-ring-pulse: ring-pulse 1.6s ease-out infinite;
   --animate-list-in: list-in 0.3s cubic-bezier(0.22, 1, 0.36, 1);
   --animate-float-up: float-up 2.6s ease-out forwards;
+  --animate-photo-in: photo-in 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-photo-next: photo-next 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-photo-prev: photo-prev 0.26s cubic-bezier(0.22, 1, 0.36, 1);
 
   @keyframes fade-in { from { opacity: 0 } to { opacity: 1 } }
   @keyframes slide-up { from { opacity: 0; transform: translateY(14px) scale(0.99) } to { opacity: 1; transform: translateY(0) scale(1) } }
@@ -74,6 +77,9 @@
   @keyframes seen-in { from { opacity: 0; transform: translateY(-3px) scale(0.8) } to { opacity: 1; transform: translateY(0) scale(1) } }
   @keyframes ring-pulse { 0% { transform: scale(1); opacity: 0.55 } 100% { transform: scale(1.9); opacity: 0 } }
   @keyframes list-in { from { opacity: 0; transform: translateY(6px) } to { opacity: 1; transform: translateY(0) } }
+  @keyframes photo-in { from { opacity: 0; transform: scale(0.94) } to { opacity: 1; transform: scale(1) } }
+  @keyframes photo-next { from { opacity: 0.4; transform: translateX(56px) } to { opacity: 1; transform: translateX(0) } }
+  @keyframes photo-prev { from { opacity: 0.4; transform: translateX(-56px) } to { opacity: 1; transform: translateX(0) } }
   @keyframes float-up {
     0% { opacity: 0; transform: translateY(0) scale(0.6) rotate(0deg) }
     12% { opacity: 1; transform: translateY(-40px) scale(1.15) rotate(-6deg) }

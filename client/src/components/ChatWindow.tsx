@@ -11,6 +11,7 @@ import { useMentionAutocomplete } from './MentionAutocomplete'
 import { IconArchive, IconBellOff, IconDots, IconPaperclip, IconPhone, IconPin, IconVideo } from './icons'
 import { EMOJIS, STICKERS, stickerEmoji } from '../lib/stickers'
 import GifPicker from './GifPicker'
+import { usePhotoViewer } from './PhotoViewer'
 
 const REACTIONS = ['❤️', '👍', '😂', '😮', '😢', '😡']
 
@@ -34,6 +35,22 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
   const { user } = useAuth()
   const { toast } = useToast()
   const { startCall } = useCall()
+  const openPhotoViewer = usePhotoViewer()
+
+  /** Tap a chat photo/GIF: full-screen viewer, swipe through every photo
+   * shared in this conversation (Messenger-style). */
+  const openChatPhoto = (msg: Message) => {
+    const photoMsgs = messages.filter((x) =>
+      !x.deleted_at && x.media_url && (x.media_kind === 'image' || x.media_kind === 'gif' || x.kind === 'gif'))
+    const idx = photoMsgs.findIndex((x) => x.id === msg.id)
+    openPhotoViewer({
+      photos: photoMsgs.map((x) => ({ src: mediaUrl(x.media_url) ?? '' })).filter((p) => p.src),
+      index: Math.max(0, idx),
+      author: msg.sender ?? memberById(msg.sender_id),
+      caption: msg.body,
+      createdAt: msg.created_at,
+    })
+  }
 
   const other = conversation.other_user
     ?? conversation.members?.find((m) => m.id !== user?.id)
@@ -401,7 +418,10 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
                     {stickerEmoji(m.body)}
                   </div>
                 ) : m.kind === 'gif' && m.media_url ? (
-                  <img src={mediaUrl(m.media_url)} alt="GIF" className="max-h-64 w-56 max-w-full rounded-2xl object-cover ring-1 ring-black/5 dark:ring-white/10" loading="lazy" />
+                  <button type="button" onClick={() => openChatPhoto(m)} aria-label="View GIF full screen · عرض كامل"
+                    className="block cursor-zoom-in overflow-hidden rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+                    <img src={mediaUrl(m.media_url)} alt="GIF" className="max-h-64 w-56 max-w-full rounded-2xl object-cover ring-1 ring-black/5 dark:ring-white/10" loading="lazy" draggable={false} />
+                  </button>
                 ) : (
                   <div className={`break-words rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed ${mine ? 'rounded-br-md bg-gradient-to-br from-brand-500 to-brand-600 text-white shadow-brand' : 'rounded-bl-md bg-surface text-ink shadow-sm ring-1 ring-inset ring-line dark:bg-zinc-800 dark:text-zinc-100 dark:ring-zinc-700/60'}`}>
                     {m.reply_to_id && (
@@ -410,7 +430,10 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
                       </p>
                     )}
                     {m.media_url && (m.media_kind === 'image' || m.media_kind === 'gif'
-                      ? <img src={mediaUrl(m.media_url)} alt="" className="mb-1.5 max-h-64 rounded-xl ring-1 ring-black/5 dark:ring-white/10" />
+                      ? <button type="button" onClick={() => openChatPhoto(m)} aria-label="View photo full screen · عرض الصورة كاملة"
+                          className="mb-1.5 block cursor-zoom-in overflow-hidden rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70">
+                          <img src={mediaUrl(m.media_url)} alt="" className="max-h-64 rounded-xl ring-1 ring-black/5 dark:ring-white/10" draggable={false} />
+                        </button>
                       : m.media_kind === 'video'
                         ? <video src={mediaUrl(m.media_url)} controls className="mb-1.5 max-h-64 rounded-xl ring-1 ring-black/5 dark:ring-white/10" />
                         : <a href={mediaUrl(m.media_url)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 font-medium underline underline-offset-2"><IconPaperclip size={14} /> Attachment</a>)}

@@ -5,6 +5,7 @@ import type { Post } from '../lib/types'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { Avatar, VerifiedBadge, fmtCount, timeAgo } from './ui'
+import { usePhotoViewer } from './PhotoViewer'
 import {
   IconBookmark, IconBookmarkFilled, IconComment, IconDots, IconEye, IconEyeOff,
   IconFlag, IconHeart, IconHeartFilled, IconRepeat, IconTrash,
@@ -59,6 +60,7 @@ export default function PostCard({ post: initial, onDeleted, onReposted, trackVi
   const { user } = useAuth()
   const { toast } = useToast()
   const navigate = useNavigate()
+  const openPhotoViewer = usePhotoViewer()
   const longPressTimer = useRef<number | null>(null)
   const reactBarRef = useRef<HTMLDivElement | null>(null)
   const [reactShift, setReactShift] = useState(0)
@@ -276,9 +278,27 @@ export default function PostCard({ post: initial, onDeleted, onReposted, trackVi
           )}
           {images.length > 0 && (
             <div className={`mt-3 grid gap-[3px] overflow-hidden rounded-2xl border border-line/80 bg-surface-2 shadow-sm ring-1 ring-black/5 dark:border-zinc-800 dark:bg-zinc-800 dark:ring-white/10 ${images.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
-              {images.map((m) => (
-                <img key={m.id} src={mediaUrl(m.url)} alt="" loading="lazy"
-                  className="w-full max-h-[540px] select-none object-cover bg-zinc-100 dark:bg-zinc-800" />
+              {images.map((m, i) => (
+                <button key={m.id} type="button" aria-label="View photo full screen · عرض الصورة كاملة"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    openPhotoViewer({
+                      photos: images.map((x) => ({ src: mediaUrl(x.url) ?? '' })).filter((p) => p.src),
+                      index: i,
+                      author: post.author,
+                      caption: post.caption,
+                      createdAt: post.created_at,
+                      postId: post.id,
+                      liked: !!post.is_liked || !!post.my_reaction,
+                      likeCount: (post.like_count || 0) + totalReactions,
+                      commentCount: post.comment_count,
+                      onToggleLike: () => { void toggleLike() },
+                    })
+                  }}
+                  className="block w-full cursor-zoom-in overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500">
+                  <img src={mediaUrl(m.url)} alt="" loading="lazy" draggable={false}
+                    className="w-full max-h-[540px] select-none object-cover bg-zinc-100 transition-transform duration-300 ease-out hover:scale-[1.015] dark:bg-zinc-800" />
+                </button>
               ))}
             </div>
           )}

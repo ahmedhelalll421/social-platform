@@ -101,6 +101,12 @@ export const IconVerified = (p: P) => (
 export const IconChevronLeft = (p: P) => (
   <svg {...base(p)}><path d="m14.5 5.5-7 6.5 7 6.5" /></svg>
 )
+export const IconChevronRight = (p: P) => (
+  <svg {...base(p)}><path d="m9.5 5.5 7 6.5-7 6.5" /></svg>
+)
+export const IconDownload = (p: P) => (
+  <svg {...base(p)}><path d="M12 3.5v11M7.5 10.5 12 15l4.5-4.5" /><path d="M4.5 16.5v2A2.5 2.5 0 0 0 7 21h10a2.5 2.5 0 0 0 2.5-2.5v-2" /></svg>
+)
 export const IconFlag = (p: P) => (
   <svg {...base(p)}><path d="M5 21V4" /><path d="M5 4.5c4-2.2 7 2 12 0v9c-5 2-8-2.2-12 0" /></svg>
 )
