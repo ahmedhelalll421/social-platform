@@ -10,7 +10,7 @@ const { authLimiter, loginLimiter, usernameCheckLimiter } = require('../middlewa
 const { writeAudit } = require('../middleware/audit');
 const { hashToken, randomToken, expiresIn, isExpired } = require('../utils/tokens');
 const { publicUser } = require('../utils/users');
-const { sendVerificationEmail, sendPasswordResetEmail } = require('../services/mail');
+const { sendVerificationCodeEmail, sendPasswordResetEmail } = require('../services/mail');
 const { ApiError, badRequest, unauthorized, forbidden, notFound, conflict } = require('../middleware/errorHandler');
 const { parsePagination, pageResponse } = require('../utils/pagination');
 
@@ -80,17 +80,37 @@ async function failedAttemptsInWindow(email) {
   });
 }
 
-async function createEmailVerification(user) {
-  const token = randomToken();
+const VERIFY_CODE_TTL_MIN = 15;
+const VERIFY_RESEND_COOLDOWN_SEC = 60;
+
+/** Sends a fresh 6-digit verification code (invalidates earlier unused ones). */
+async function createEmailVerificationCode(user) {
+  const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+  await prisma.emailVerification.updateMany({
+    where: { user_id: user.id, used: false },
+    data: { used: true },
+  });
   await prisma.emailVerification.create({
     data: {
       user_id: user.id,
-      token_hash: hashToken(token),
-      expires_at: new Date(expiresIn(24 * 60)),
+      token_hash: hashToken(`${user.id}:verify:${code}`),
+      expires_at: new Date(expiresIn(VERIFY_CODE_TTL_MIN)),
     },
   });
-  await sendVerificationEmail(user, token);
-  return token;
+  await sendVerificationCodeEmail(user, code);
+  return code;
+}
+
+/** Seconds until a new code may be sent (0 = allowed now). */
+async function verificationResendWaitSec(userId) {
+  const last = await prisma.emailVerification.findFirst({
+    where: { user_id: userId },
+    orderBy: { created_at: 'desc' },
+    select: { created_at: true },
+  });
+  if (!last) return 0;
+  const elapsed = (Date.now() - new Date(last.created_at).getTime()) / 1000;
+  return Math.max(0, Math.ceil(VERIFY_RESEND_COOLDOWN_SEC - elapsed));
 }
 
 // ------------------------------------------------- public username check
@@ -148,13 +168,15 @@ router.post(
         update: {},
         create: { user_id: user.id },
       });
-      await createEmailVerification(user);
+      await createEmailVerificationCode(user);
       writeAudit(user.id, 'auth.register', { username }, req.ip);
-      const { accessToken } = await issueTokens(user, req, res);
+      // No session until the email code is verified.
       res.status(201).json({
         user: publicUser(user),
-        accessToken,
-        message: 'Account created. Check your email to verify your address.',
+        verificationRequired: true,
+        email: user.email,
+        message:
+          'Account created. Enter the 6-digit code sent to your email to activate it. · تم إنشاء الحساب، أدخل الكود المرسل إلى إيميلك لتفعيله',
       });
     } catch (err) {
       next(err);
@@ -201,6 +223,20 @@ router.post(
         throw forbidden('Account is banned', 'ACCOUNT_BANNED');
       }
 
+      if (!user.email_verified) {
+        // Correct password but email not verified yet: no session.
+        // Send a fresh code if the cooldown allows, then tell the
+        // client to show the code-entry screen.
+        if ((await verificationResendWaitSec(user.id)) === 0) {
+          await createEmailVerificationCode(user);
+        }
+        writeAudit(user.id, 'auth.login_unverified', {}, req.ip);
+        throw forbidden(
+          'Please verify your email first — enter the code sent to your email. · أكّد إيميلك الأول، أدخل الكود المرسل إليك',
+          'EMAIL_NOT_VERIFIED'
+        );
+      }
+
       if (user.totp_enabled) {
         if (!totpCode) {
           return res.status(401).json({
@@ -242,7 +278,7 @@ router.post('/refresh', async (req, res, next) => {
       throw unauthorized('Invalid or expired refresh token');
     }
     const user = await prisma.user.findUnique({ where: { id: session.user_id } });
-    if (!user || !user.is_active || user.deleted_at || user.is_banned) {
+    if (!user || !user.is_active || user.deleted_at || user.is_banned || !user.email_verified) {
       throw unauthorized('Account unavailable');
     }
     // Rotation: revoke the old session, issue a new one.
@@ -310,11 +346,83 @@ router.post(
   }
 );
 
+router.post(
+  '/verify-email-code',
+  authLimiter,
+  validateBody(z.object({ email: z.string().email(), code: z.string().regex(/^\d{6}$/) })),
+  async (req, res, next) => {
+    try {
+      const user = await prisma.user.findUnique({
+        where: { email: req.body.email.toLowerCase() },
+      });
+      const invalid = () =>
+        badRequest(
+          'Invalid or expired verification code · الكود غير صحيح أو منتهي الصلاحية',
+          'INVALID_VERIFICATION_CODE'
+        );
+      if (!user || user.deleted_at) throw invalid();
+      if (user.email_verified) {
+        throw badRequest('Email is already verified — please log in. · الإيميل مؤكد بالفعل، سجّل دخولك', 'EMAIL_ALREADY_VERIFIED');
+      }
+      const candidate = await prisma.emailVerification.findFirst({
+        where: { user_id: user.id, used: false },
+        orderBy: { created_at: 'desc' },
+      });
+      if (!candidate || isExpired(candidate.expires_at)) throw invalid();
+      if (candidate.token_hash !== hashToken(`${user.id}:verify:${req.body.code}`)) {
+        await prisma.$executeRaw`UPDATE "email_verifications" SET "attempts" = "attempts" + 1, "used" = ("attempts" + 1 >= 5) WHERE "id" = ${candidate.id}`;
+        throw invalid();
+      }
+      const verified = await prisma.$transaction(async (tx) => {
+        await tx.emailVerification.update({ where: { id: candidate.id }, data: { used: true } });
+        return tx.user.update({ where: { id: user.id }, data: { email_verified: true } });
+      });
+      writeAudit(user.id, 'auth.email_verified', {}, req.ip);
+      const { accessToken } = await issueTokens(verified, req, res);
+      res.json({ ok: true, user: publicUser(verified), accessToken, message: 'Email verified' });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.post(
+  '/resend-verification-code',
+  authLimiter,
+  validateBody(z.object({ email: z.string().email() })),
+  async (req, res, next) => {
+    try {
+      const user = await prisma.user.findUnique({
+        where: { email: req.body.email.toLowerCase() },
+      });
+      if (user && !user.email_verified && !user.deleted_at) {
+        const wait = await verificationResendWaitSec(user.id);
+        if (wait > 0) {
+          return res.status(429).json({
+            error: {
+              code: 'RESEND_COOLDOWN',
+              message: `Please wait ${wait} seconds before requesting a new code · استنى ${wait} ثانية قبل طلب كود جديد`,
+            },
+            retryAfterSeconds: wait,
+          });
+        }
+        await createEmailVerificationCode(user);
+      }
+      // Generic response either way (no account-existence leak beyond
+      // the cooldown case above, which only triggers for a real
+      // unverified account that just received a code).
+      res.json({ ok: true, message: 'If that email needs verification, a code was sent.' });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 router.post('/resend-verification', requireAuth, async (req, res, next) => {
   try {
     if (req.user.email_verified) return res.json({ ok: true, message: 'Email already verified' });
-    await createEmailVerification(req.user);
-    res.json({ ok: true, message: 'Verification email sent' });
+    await createEmailVerificationCode(req.user);
+    res.json({ ok: true, message: 'Verification code sent' });
   } catch (err) {
     next(err);
   }

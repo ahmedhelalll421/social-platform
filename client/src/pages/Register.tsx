@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { ApiError, api } from '../lib/api'
 import AuthLayout from '../components/AuthLayout'
+import VerifyCode from '../components/VerifyCode'
 
 type FieldErrors = Partial<Record<'username' | 'email' | 'password' | 'display_name' | 'form', string>>
 
@@ -23,6 +24,7 @@ export default function Register() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
+  const [verifyEmail, setVerifyEmail] = useState('')
   const [errors, setErrors] = useState<FieldErrors>({})
   const [usernameState, setUsernameState] = useState<'idle' | 'checking' | 'ok' | 'taken' | 'invalid'>('idle')
   const { register } = useAuth()
@@ -61,7 +63,12 @@ export default function Register() {
     }
     setBusy(true)
     try {
-      await register(username.trim(), email.trim(), password, displayName.trim() || undefined)
+      const res = await register(username.trim(), email.trim(), password, displayName.trim() || undefined)
+      if (res.verificationRequired) {
+        toast('Account created — enter the code sent to your email · تم إنشاء الحساب، أدخل الكود المرسل لإيميلك', 'success')
+        setVerifyEmail(res.email || email.trim())
+        return
+      }
       toast('Account created — welcome!', 'success')
       navigate('/', { replace: true })
     } catch (err) {
@@ -97,6 +104,16 @@ export default function Register() {
 
   const fieldError = (field: keyof FieldErrors) =>
     errors[field] ? <p className="mt-1.5 text-sm font-medium text-red-500" role="alert">{errors[field]}</p> : null
+
+  if (verifyEmail) {
+    return (
+      <AuthLayout>
+        <div className="card !rounded-[1.75rem] p-6 shadow-lift sm:p-8">
+          <VerifyCode email={verifyEmail} onVerified={() => navigate('/', { replace: true })} />
+        </div>
+      </AuthLayout>
+    )
+  }
 
   return (
     <AuthLayout>

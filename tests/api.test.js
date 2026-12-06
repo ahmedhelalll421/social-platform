@@ -64,17 +64,40 @@ function tokenFromLogs(seen, kind) {
   return null;
 }
 
-async function register(username, email, password, extra = {}) {
+function codeFromLogs(seen) {
+  for (const line of seen) {
+    const m = line.match(/verification code is:\s*(\d{6})/i);
+    if (m) return m[1];
+  }
+  return null;
+}
+
+/** Raw registration (no verification) — returns response + captured code. */
+async function registerRaw(username, email, password, extra = {}) {
   const { out, seen } = await withMailCapture(() =>
     request(app).post('/api/auth/register').send({ username, email, password, ...extra })
   );
+  return { res: out, code: codeFromLogs(seen), seen };
+}
+
+/** Register + verify the emailed code, yielding a logged-in session. */
+async function register(username, email, password, extra = {}) {
+  const { res: out, code } = await registerRaw(username, email, password, extra);
   expect(out.status).toBe(201);
-  const cookie = (out.headers['set-cookie'] || []).find((c) => c.startsWith('refresh_token='));
+  expect(out.body.verificationRequired).toBe(true);
+  expect(out.body.accessToken).toBeFalsy();
+  expect(code).toBeTruthy();
+  const verified = await request(app)
+    .post('/api/auth/verify-email-code')
+    .send({ email, code });
+  expect(verified.status).toBe(200);
+  expect(verified.body.accessToken).toBeTruthy();
+  const cookie = (verified.headers['set-cookie'] || []).find((c) => c.startsWith('refresh_token='));
   return {
-    token: out.body.accessToken,
+    token: verified.body.accessToken,
     id: out.body.user.id,
     cookie: cookie ? cookie.split(';')[0] : null,
-    verifyToken: tokenFromLogs(seen, 'verify-email'),
+    code,
     res: out,
   };
 }
@@ -114,24 +137,17 @@ async function createVideoPost(token, caption) {
 
 // ================================================================ original suite
 describe('auth → posts → follow flow', () => {
-  it('registers alice', async () => {
-    const res = await request(app)
-      .post('/api/auth/register')
-      .send({ username: 'alice', email: 'alice@test.local', password: 'Alice123!' });
-    expect(res.status).toBe(201);
-    expect(res.body.user.username).toBe('alice');
-    expect(res.body.accessToken).toBeTruthy();
-    aliceToken = res.body.accessToken;
-    aliceId = res.body.user.id;
+  it('registers alice (code verification required, then logged in)', async () => {
+    const u = await register('alice', 'alice@test.local', 'Alice123!');
+    expect(u.res.body.user.username).toBe('alice');
+    aliceToken = u.token;
+    aliceId = u.id;
   });
 
   it('registers bob', async () => {
-    const res = await request(app)
-      .post('/api/auth/register')
-      .send({ username: 'bob', email: 'bob@test.local', password: 'Bob12345!' });
-    expect(res.status).toBe(201);
-    bobToken = res.body.accessToken;
-    bobId = res.body.user.id;
+    const u = await register('bob', 'bob@test.local', 'Bob12345!');
+    bobToken = u.token;
+    bobId = u.id;
   });
 
   it('logs in alice', async () => {
@@ -334,25 +350,75 @@ describe('auth — validation, duplicates, lockout, refresh, verify, reset, 2FA'
     expect(after.status).toBe(401);
   });
 
-  it('email verification flow marks the account verified', async () => {
-    const u = await register('verifyme', 'verify@test.local', 'Verify12!');
-    expect(u.verifyToken).toBeTruthy();
+  it('mandatory verification: unverified cannot log in, wrong code rejected, correct code activates', async () => {
+    const { res, code } = await registerRaw('verifyme', 'verify@test.local', 'Verify12!');
+    expect(res.status).toBe(201);
+    expect(res.body.verificationRequired).toBe(true);
+    expect(res.body.accessToken).toBeFalsy();
+    expect(code).toMatch(/^\d{6}$/);
+
+    // Login with the correct password is blocked until verified.
+    const blocked = await login('verify@test.local', 'Verify12!');
+    expect(blocked.status).toBe(403);
+    expect(blocked.body.error.code).toBe('EMAIL_NOT_VERIFIED');
+    expect(blocked.body.accessToken).toBeFalsy();
+
+    // Wrong password stays generic (no verification leak).
+    const wrongPw = await login('verify@test.local', 'wrong-password');
+    expect(wrongPw.status).toBe(401);
+
+    // Resend is cooldown-limited right after registration.
+    const resend = await request(app)
+      .post('/api/auth/resend-verification-code')
+      .send({ email: 'verify@test.local' });
+    expect(resend.status).toBe(429);
+    expect(resend.body.error.code).toBe('RESEND_COOLDOWN');
+
+    // Wrong code rejected.
+    const wrongCode = code === '000000' ? '000001' : '000000';
     const bad = await request(app)
-      .post('/api/auth/verify-email')
-      .send({ token: '0'.repeat(64) });
+      .post('/api/auth/verify-email-code')
+      .send({ email: 'verify@test.local', code: wrongCode });
     expect(bad.status).toBe(400);
+    expect(bad.body.error.code).toBe('INVALID_VERIFICATION_CODE');
+
+    // Correct code verifies and logs in.
     const ok = await request(app)
-      .post('/api/auth/verify-email')
-      .send({ token: u.verifyToken });
+      .post('/api/auth/verify-email-code')
+      .send({ email: 'verify@test.local', code });
     expect(ok.status).toBe(200);
-    expect(ok.body.ok).toBe(true);
-    const me = await request(app).get('/api/users/me').set(auth(u.token));
+    expect(ok.body.accessToken).toBeTruthy();
+    expect(ok.body.user.email_verified).toBe(true);
+    const me = await request(app).get('/api/users/me').set(auth(ok.body.accessToken));
     expect(me.body.email_verified).toBe(true);
-    // Token is single-use.
+
+    // Code is single-use; login now works normally.
     const reuse = await request(app)
-      .post('/api/auth/verify-email')
-      .send({ token: u.verifyToken });
+      .post('/api/auth/verify-email-code')
+      .send({ email: 'verify@test.local', code });
     expect(reuse.status).toBe(400);
+    const loggedIn = await login('verify@test.local', 'Verify12!');
+    expect(loggedIn.status).toBe(200);
+    expect(loggedIn.body.accessToken).toBeTruthy();
+  });
+
+  it('legacy verify-email link token still works', async () => {
+    const { res } = await registerRaw('linkverify', 'linkverify@test.local', 'Verify12!');
+    expect(res.status).toBe(201);
+    const crypto = await import('node:crypto');
+    const token = crypto.randomBytes(32).toString('hex');
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    await db.emailVerification.create({
+      data: {
+        user_id: res.body.user.id,
+        token_hash: tokenHash,
+        expires_at: new Date(Date.now() + 60 * 60 * 1000),
+      },
+    });
+    const ok = await request(app).post('/api/auth/verify-email').send({ token });
+    expect(ok.status).toBe(200);
+    const loggedIn = await login('linkverify@test.local', 'Verify12!');
+    expect(loggedIn.status).toBe(200);
   });
 
   it('forgot/reset code flow changes the password and revokes sessions', async () => {

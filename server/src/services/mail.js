@@ -85,6 +85,14 @@ async function sendVerificationEmail(user, token) {
   });
 }
 
+async function sendVerificationCodeEmail(user, code) {
+  return sendMail({
+    to: user.email,
+    subject: 'Your verification code / كود تأكيد الحساب',
+    text: `Hi ${user.display_name || user.username},\n\nYour email verification code is:\n\n${code}\n\nEnter this code in the app to activate your account. It is valid for 15 minutes.\n\nكود تأكيد حسابك هو: ${code}\nأدخل الكود في التطبيق لتفعيل حسابك. الكود صالح لمدة 15 دقيقة.\n\nIf you did not create this account, ignore this email.`,
+  });
+}
+
 async function sendPasswordResetEmail(user, code) {
   return sendMail({
     to: user.email,
@@ -93,4 +101,4 @@ async function sendPasswordResetEmail(user, code) {
   });
 }
 
-module.exports = { sendMail, sendVerificationEmail, sendPasswordResetEmail, isMailConfigured, verifySmtpConnection };
+module.exports = { sendMail, sendVerificationEmail, sendVerificationCodeEmail, sendPasswordResetEmail, isMailConfigured, verifySmtpConnection };

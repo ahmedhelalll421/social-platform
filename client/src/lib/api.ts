@@ -297,7 +297,11 @@ const q = (params: Record<string, string | number | undefined>) => {
 export const api = {
   // ---- Auth ----
   register: (body: { username: string; email: string; password: string; display_name?: string }) =>
-    request<{ user: User; accessToken?: string; token?: string }>('/api/auth/register', { method: 'POST', body }),
+    request<{ user: User; verificationRequired?: boolean; email?: string }>('/api/auth/register', { method: 'POST', body }),
+  verifyEmailCode: (email: string, code: string) =>
+    request<{ ok: boolean; user: User; accessToken?: string; token?: string }>('/api/auth/verify-email-code', { method: 'POST', body: { email, code } }),
+  resendVerificationCode: (email: string) =>
+    request('/api/auth/resend-verification-code', { method: 'POST', body: { email } }),
   checkUsernamePublic: (username: string) =>
     request<{ available: boolean; reason?: string }>(`/api/auth/check-username${q({ username })}`),
   login: (body: { email: string; password: string }) =>

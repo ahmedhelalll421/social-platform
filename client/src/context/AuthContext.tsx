@@ -7,14 +7,15 @@ interface AuthCtx {
   user: User | null
   loading: boolean
   login: (email: string, password: string) => Promise<void>
-  register: (username: string, email: string, password: string, displayName?: string) => Promise<void>
+  register: (username: string, email: string, password: string, displayName?: string) => Promise<{ verificationRequired?: boolean; email?: string }>
+  verifyEmailCode: (email: string, code: string) => Promise<void>
   logout: () => Promise<void>
   refreshUser: () => Promise<void>
 }
 
 const Ctx = createContext<AuthCtx>({
   user: null, loading: true,
-  login: async () => {}, register: async () => {}, logout: async () => {}, refreshUser: async () => {},
+  login: async () => {}, register: async () => ({}), verifyEmailCode: async () => {}, logout: async () => {}, refreshUser: async () => {},
 })
 export const useAuth = () => useContext(Ctx)
 
@@ -57,9 +58,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   const register = async (username: string, email: string, password: string, displayName?: string) => {
+    // No session yet: the account activates only after the emailed
+    // 6-digit code is verified (verifyEmailCode below logs the user in).
     const data = await api.register({ username, email, password, display_name: displayName })
+    return { verificationRequired: data.verificationRequired, email: data.email }
+  }
+
+  const verifyEmailCode = async (email: string, code: string) => {
+    const data = await api.verifyEmailCode(email, code)
     storeAuth(data)
-    if (data.user) { setUser(data.user); connectSocket() }
+    setUser(data.user)
+    connectSocket()
   }
 
   const logout = async () => {
@@ -69,7 +78,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     disconnectSocket()
   }
 
-  return <Ctx.Provider value={{ user, loading, login, register, logout, refreshUser }}>{children}</Ctx.Provider>
+  return <Ctx.Provider value={{ user, loading, login, register, verifyEmailCode, logout, refreshUser }}>{children}</Ctx.Provider>
 }
 
 export function useApiErrorMessage(e: unknown): string {

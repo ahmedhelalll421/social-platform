@@ -4,12 +4,14 @@ import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { ApiError } from '../lib/api'
 import AuthLayout from '../components/AuthLayout'
+import VerifyCode from '../components/VerifyCode'
 
 export default function Login() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [formError, setFormError] = useState('')
+  const [verifyEmail, setVerifyEmail] = useState('')
   const { login } = useAuth()
   const { toast } = useToast()
   const navigate = useNavigate()
@@ -24,12 +26,34 @@ export default function Login() {
       toast('Welcome back!', 'success')
       navigate(from, { replace: true })
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'EMAIL_NOT_VERIFIED') {
+        // Correct password, email not verified: show the code screen
+        // (the server already sent a fresh code if cooldown allowed).
+        setVerifyEmail(email.trim())
+        toast('Verify your email to continue · أكّد إيميلك للمتابعة', 'error')
+        return
+      }
       const message = err instanceof ApiError
         ? err.message
         : 'Connection problem — check your internet and try again · مشكلة في الاتصال، اتأكد من النت وجرّب تاني'
       setFormError(message)
       toast(message, 'error')
     } finally { setBusy(false) }
+  }
+
+  if (verifyEmail) {
+    return (
+      <AuthLayout>
+        <div className="card !rounded-[1.75rem] p-6 shadow-lift sm:p-8">
+          <VerifyCode email={verifyEmail} onVerified={() => navigate(from, { replace: true })} />
+          <p className="mt-4 text-center text-sm muted">
+            <button type="button" className="link" onClick={() => setVerifyEmail('')}>
+              Back to login · رجوع لتسجيل الدخول
+            </button>
+          </p>
+        </div>
+      </AuthLayout>
+    )
   }
 
   return (

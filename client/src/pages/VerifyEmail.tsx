@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../lib/api'
 import AuthLayout from '../components/AuthLayout'
+import VerifyCode from '../components/VerifyCode'
 import { IconCheck } from '../components/icons'
 
 export default function VerifyEmail() {
@@ -9,12 +10,14 @@ export default function VerifyEmail() {
   const [state, setState] = useState<'working' | 'ok' | 'error'>('working')
   const [message, setMessage] = useState('')
   const ran = useRef(false)
+  const navigate = useNavigate()
+  const hasToken = !!params.get('token')
 
   useEffect(() => {
     if (ran.current) return
     ran.current = true
     const token = params.get('token')
-    if (!token) { setState('error'); setMessage('This verification link is missing its token.'); return }
+    if (!token) return // code-entry mode below
     api.verifyEmail(token)
       .then(() => setState('ok'))
       .catch((err) => { setState('error'); setMessage(err instanceof Error ? err.message : 'Verification failed') })
@@ -23,6 +26,10 @@ export default function VerifyEmail() {
   return (
     <AuthLayout>
       <div className="card !rounded-[1.75rem] p-6 shadow-lift sm:p-8">
+        {!hasToken && (
+          <VerifyCode email={params.get('email') || ''} onVerified={() => navigate('/', { replace: true })} />
+        )}
+        {hasToken && (<>
         <h1 className="text-[26px] font-extrabold tracking-tight">Verify your email</h1>
         {state === 'working' && <p className="mt-4 text-[15px] muted">Verifying…</p>}
         {state === 'ok' && (
@@ -40,6 +47,7 @@ export default function VerifyEmail() {
             <Link to="/login" className="btn-primary mt-6 w-full !py-3">Back to login</Link>
           </div>
         )}
+        </>)}
       </div>
     </AuthLayout>
   )
