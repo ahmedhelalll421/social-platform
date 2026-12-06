@@ -46,14 +46,48 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
     setLoading(true)
     try {
       const data = await api.messages(conversation.id)
-      const { items } = normalizePage<Message>(data)
-      const ordered = [...items].reverse()
+      const { items, hasMore } = normalizePage<Message>(data)
+      // API returns chronological (oldest first) — render as-is:
+      // oldest at top, newest at bottom, like Messenger.
+      const ordered = [...items].sort((a, b) => a.id - b.id)
       knownIds.current = new Set(ordered.map((m) => m.id))
       setMessages(ordered)
+      pageRef.current = 1
+      hasMoreRef.current = hasMore
       await api.markRead(conversation.id).catch(() => {})
       markRead(conversation.id)
     } catch (e) { toast(e instanceof Error ? e.message : 'Could not load messages', 'error') }
     finally { setLoading(false) }
+  }
+
+  // Load older history when scrolled to the top, preserving position.
+  const pageRef = useRef(1)
+  const hasMoreRef = useRef(false)
+  const loadingOlderRef = useRef(false)
+  const suppressScrollRef = useRef(false)
+  const loadOlder = async () => {
+    const el = scrollRef.current
+    if (!el || loadingOlderRef.current || !hasMoreRef.current) return
+    loadingOlderRef.current = true
+    const prevHeight = el.scrollHeight
+    const prevTop = el.scrollTop
+    try {
+      const data = await api.messages(conversation.id, pageRef.current + 1)
+      const { items, hasMore } = normalizePage<Message>(data)
+      pageRef.current += 1
+      hasMoreRef.current = hasMore
+      const older = [...items].sort((a, b) => a.id - b.id)
+      older.forEach((m) => knownIds.current.add(m.id))
+      suppressScrollRef.current = true
+      setMessages((ms) => {
+        const ids = new Set(ms.map((x) => x.id))
+        return [...older.filter((m) => !ids.has(m.id)), ...ms]
+      })
+      requestAnimationFrame(() => {
+        el.scrollTop = prevTop + (el.scrollHeight - prevHeight)
+      })
+    } catch { /* keep current view; user can scroll again to retry */ }
+    finally { loadingOlderRef.current = false }
   }
 
   useEffect(() => { load(); setTypingUsers([]); setReplyTo(null) }, [conversation.id])
@@ -62,6 +96,7 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
   useEffect(() => {
     const el = scrollRef.current
     if (!el) return
+    if (suppressScrollRef.current) { suppressScrollRef.current = false; return }
     if (firstScroll.current) {
       el.scrollTop = el.scrollHeight
       firstScroll.current = false
@@ -167,7 +202,7 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
       if (lost) {
         try {
           const page = await api.messages(conversation.id)
-          const items = [...page.items].reverse()
+          const items = [...page.items].sort((a, b) => a.id - b.id)
           const cutoff = Date.now() - 5 * 60_000
           landed = items.some((m) =>
             m.sender_id === user?.id &&
@@ -247,7 +282,8 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
         )}
       </div>
 
-      <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto scroll-smooth bg-surface-2/50 px-4 py-4 dark:bg-black/20">
+      <div ref={scrollRef} onScroll={(e) => { if (e.currentTarget.scrollTop < 80) void loadOlder() }}
+        className="flex-1 space-y-3 overflow-y-auto scroll-smooth bg-surface-2/50 px-4 py-4 dark:bg-black/20">
         {loading ? <Spinner /> : messages.length === 0 ? (
           <p className="py-14 text-center text-sm muted animate-fade-in">No messages yet — say hello.</p>
         ) : (() => {
@@ -262,10 +298,25 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
             const mm = Math.floor(sec / 60); const ss = sec % 60
             return mm ? `${mm}m ${ss}s` : `${ss}s`
           }
-          return messages.map((m) => {
+          const dayLabel = (iso: string) => {
+            const d = new Date(iso); const now = new Date()
+            const sameDay = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
+            if (sameDay(d, now)) return 'Today · النهاردة'
+            const y = new Date(now); y.setDate(now.getDate() - 1)
+            if (sameDay(d, y)) return 'Yesterday · امبارح'
+            return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' })
+          }
+          return messages.map((m, idx) => {
           const mine = m.sender_id === user?.id
           const isNew = !knownIds.current.has(m.id)
           if (isNew) knownIds.current.add(m.id)
+          const prev = messages[idx - 1]
+          const showDay = !prev || new Date(prev.created_at).toDateString() !== new Date(m.created_at).toDateString()
+          const separator = showDay ? (
+            <div key={`day-${m.id}`} className="flex justify-center pt-1">
+              <span className="rounded-full bg-surface px-3 py-1 text-[11px] font-medium faint shadow-sm ring-1 ring-inset ring-line dark:bg-zinc-800 dark:ring-zinc-700/60">{dayLabel(m.created_at)}</span>
+            </div>
+          ) : null
           if (m.kind === 'call' && m.call) {
             const c = m.call
             const outgoing = c.initiatorId === user?.id
@@ -275,7 +326,7 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
               : c.status === 'rejected'
                 ? (outgoing ? 'Call declined · تم رفض المكالمة' : 'You declined · رفضت المكالمة')
                 : `${outgoing ? 'Outgoing' : 'Incoming'} ${c.kind} call${c.durationSec != null ? ` · ${fmtDuration(c.durationSec)}` : ''}`
-            return (
+            return [separator, (
               <div key={m.id} className={`flex justify-center ${isNew ? 'animate-msg-in' : ''}`}>
                 <button
                   onClick={() => startCall({ conversationId: conversation.id, kind: c.kind, peerName: conversation.title || displayName(other), peerAvatar: other?.avatar_url })}
@@ -286,10 +337,10 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
                   <span className="tabular-nums opacity-60">{timeAgo(m.created_at)}</span>
                 </button>
               </div>
-            )
+            )]
           }
           const seers = m === lastSeenMine ? seenBy(m) : []
-          return (
+          return [separator, (
             <div key={m.id} className={`group flex ${mine ? 'justify-end' : 'justify-start'} ${isNew ? (mine ? 'animate-msg-in-mine' : 'animate-msg-in') : ''}`}>
               {!mine && <Avatar user={m.sender} size={28} className="mr-2 mt-1" link />}
               <div className={`max-w-[70%]`}>
@@ -353,7 +404,7 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
                 )}
               </div>
             </div>
-          )
+          )]
           })
         })()}
         {typingUsers.length > 0 && (
