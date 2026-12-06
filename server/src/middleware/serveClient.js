@@ -14,7 +14,8 @@
  * cached in memory, mirroring the Vite preview plugin — the JS bundle
  * is ~350 KB raw, ~90 KB brotli, which matters on slow connections and
  * on Render's cold starts. Hashed /assets/* files are immutable-cached;
- * index.html always revalidates.
+ * index.html is never stored, so phones can't keep a stale HTML shell
+ * pointing at hashed assets deleted by a later deploy.
  */
 const fs = require('fs');
 const path = require('path');
@@ -112,7 +113,7 @@ function serveClient() {
         res.setHeader('Content-Length', body.length);
         res.setHeader(
           'Cache-Control',
-          isAsset ? 'public, max-age=31536000, immutable' : 'no-cache'
+          isAsset ? 'public, max-age=31536000, immutable' : 'no-store'
         );
         return res.end(req.method === 'HEAD' ? undefined : body);
       }
@@ -138,7 +139,7 @@ function serveClient() {
         res.setHeader('Vary', 'Accept-Encoding');
       }
       res.setHeader('Content-Length', body.length);
-      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Cache-Control', 'no-store');
       return res.end(req.method === 'HEAD' ? undefined : body);
     });
   };
