@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, displayName } from '../lib/api'
+import { api } from '../lib/api'
 import type { User } from '../lib/types'
 import { useAuth } from '../context/AuthContext'
-import { Avatar } from './ui'
+import { Avatar, NameWithBadge } from './ui'
 
 /**
  * Facebook-style @mention autocomplete, shared by every composer
@@ -32,6 +32,20 @@ function matches(u: User, q: string): boolean {
   return (
     u.username.toLowerCase().includes(needle) ||
     (u.display_name ?? '').toLowerCase().includes(needle)
+  )
+}
+
+/** Bold the matched part of the username while filtering. */
+function highlight(text: string, q: string): React.ReactNode {
+  if (!q) return text
+  const i = text.toLowerCase().indexOf(q.toLowerCase())
+  if (i < 0) return text
+  return (
+    <>
+      {text.slice(0, i)}
+      <strong className="font-extrabold text-brand-600 dark:text-brand-400">{text.slice(i, i + q.length)}</strong>
+      {text.slice(i + q.length)}
+    </>
   )
 }
 
@@ -85,8 +99,13 @@ export function useMentionAutocomplete({
       const context = contextRef.current.filter(
         (u): u is User => !!u && !!u.username && u.id !== me?.id && matches(u, q),
       )
-      // Context people show instantly; the network list merges in behind them.
-      setResults([...new Map(context.map((u) => [u.id, u])).values()].slice(0, 8))
+      // Live filtering without flicker: keep the previous list on screen,
+      // narrowed locally to the new query, merged with context people —
+      // never blank/hide the dropdown while the network search runs.
+      setResults((prev) => {
+        const kept = prev.filter((u) => matches(u, q))
+        return [...new Map([...context, ...kept].map((u) => [u.id, u])).values()].slice(0, 8)
+      })
       setIndex(0)
       setSearched(false)
       if (timer.current) window.clearTimeout(timer.current)
@@ -110,7 +129,7 @@ export function useMentionAutocomplete({
         } finally {
           if (seq.current === mySeq) setSearched(true)
         }
-      }, q ? 200 : 0)
+      }, q ? 150 : 0)
     },
     [me],
   )
@@ -199,17 +218,21 @@ export function useMentionAutocomplete({
   }, [close])
 
   const dropdown =
-    query !== null && (results.length > 0 || (searched && query.length > 0)) ? (
+    query !== null ? (
       <div
         ref={listRef}
         role="listbox"
         aria-label="Mention suggestions"
-        className={`absolute left-0 right-0 z-40 max-h-60 animate-pop-in overflow-y-auto rounded-2xl border border-line/80 bg-surface/95 p-1.5 shadow-pop backdrop-blur-xl dark:border-zinc-700/80 dark:bg-zinc-900/95 ${
+        className={`absolute left-0 z-50 max-h-72 w-full min-w-[min(320px,calc(100vw-1.5rem))] animate-pop-in overflow-y-auto overscroll-contain rounded-2xl border border-line/80 bg-surface p-1.5 shadow-pop dark:border-zinc-700/80 dark:bg-zinc-900 ${
           above ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
         }`}
       >
         {results.length === 0 ? (
-          <p className="px-3 py-2.5 text-sm muted">No people found for “@{query}”</p>
+          <p className="px-3 py-3 text-sm muted">
+            {searched && query.length > 0
+              ? <>No people found for “@{query}” · لا توجد نتائج</>
+              : 'Searching… · جارٍ البحث…'}
+          </p>
         ) : (
           results.map((u, i) => (
             <button
@@ -225,16 +248,18 @@ export function useMentionAutocomplete({
                 insert(u)
               }}
               onMouseEnter={() => setIndex(i)}
-              className={`flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors duration-100 hover:bg-zinc-900/[0.04] dark:hover:bg-white/[0.06] ${
+              className={`flex min-h-[56px] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors duration-100 hover:bg-zinc-900/[0.04] dark:hover:bg-white/[0.06] ${
                 i === index ? 'bg-brand-50 dark:bg-brand-500/10' : ''
               }`}
             >
-              <Avatar user={u} size={34} />
-              <span className="min-w-0">
-                <span className="block truncate text-sm font-semibold tracking-tight text-ink dark:text-zinc-50">
-                  {displayName(u)}
+              <Avatar user={u} size={40} />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[15px] font-semibold tracking-tight text-ink dark:text-zinc-50">
+                  <NameWithBadge user={u} />
                 </span>
-                <span className="mt-0.5 block truncate text-[13px] muted">@{u.username}</span>
+                <span className="mt-0.5 block truncate text-[13px] muted">
+                  @{highlight(u.username, query)}
+                </span>
               </span>
             </button>
           ))
