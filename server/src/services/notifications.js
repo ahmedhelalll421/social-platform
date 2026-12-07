@@ -23,7 +23,9 @@ const { getDb, nowIso, isBlocked } = require('./_shims');
 
 // Push is fire-and-forget and lazily required so a missing VAPID config
 // (or a test env without the table) can never break notification creation.
-function pushUrlFor(entityType, entityId) {
+function pushUrlFor(entityType, entityId, type) {
+  if (type === 'verification_request') return '/admin?tab=verification';
+  if (type && type.startsWith('verification_')) return '/settings#get-verified';
   switch (entityType) {
     case 'post': case 'comment': return entityId ? `/post/${entityId}` : '/notifications';
     case 'conversation': return entityId ? `/messages?c=${entityId}` : '/messages';
@@ -51,7 +53,7 @@ async function sendPushForNotification(row) {
       type: row.type,
       entityType: row.entity_type,
       entityId: row.entity_id,
-      url: pushUrlFor(row.entity_type, row.entity_id),
+      url: pushUrlFor(row.entity_type, row.entity_id, row.type),
       tag: `notif-${row.id}`,
     }).catch(() => {});
   } catch (e) { /* push unavailable: notification itself already persisted */ }
@@ -107,9 +109,12 @@ async function preferenceAllows(recipientId, type) {
 async function createNotification(opts) {
   const { recipientId, actorId, type, entityType, entityId, body } = opts || {};
   if (!recipientId || !type) return null;
-  if (actorId && Number(actorId) === Number(recipientId)) return null; // no self-notifications
+  // allowSelf: admin alerts must reach an admin even when the admin is
+  // the actor (e.g. the owner testing a verification request on his own
+  // account) — otherwise the sole admin silently gets nothing.
+  if (actorId && Number(actorId) === Number(recipientId) && !opts.allowSelf) return null; // no self-notifications
   const prisma = getDb();
-  if (actorId && (await isBlocked(prisma, recipientId, actorId))) return null;
+  if (actorId && !opts.allowSelf && (await isBlocked(prisma, recipientId, actorId))) return null;
   if (!(await preferenceAllows(recipientId, type))) return null;
 
   const text = body || (await defaultBody(actorId, type, entityType));

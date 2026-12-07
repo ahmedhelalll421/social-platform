@@ -567,6 +567,12 @@ export const api = {
   verificationInfo: () => request<VerificationInfo>('/api/verification'),
   requestVerification: (note: string) =>
     request<VerificationRequest>('/api/verification/request', { method: 'POST', body: { note } }),
+  activateVerificationTrial: () =>
+    request<{ is_verified: boolean; trial: import('./types').VerificationTrial }>('/api/verification/trial', { method: 'POST' }),
+  adminVerificationPendingCount: () =>
+    request<{ pending: number; active_trials: number }>('/api/verification/admin/pending-count'),
+  adminVerificationTrials: () =>
+    request<{ items: (User & { email?: string; verified_permanent?: boolean; trial?: import('./types').VerificationTrial })[] }>('/api/verification/admin/trials'),
   adminVerificationRequests: (status = 'pending', page = 1) =>
     request<Page<VerificationRequest>>(`/api/verification/admin/requests${q({ status, page })}`),
   approveVerification: (id: number) =>
@@ -574,9 +580,9 @@ export const api = {
   rejectVerification: (id: number) =>
     request<VerificationRequest>(`/api/verification/admin/requests/${id}/reject`, { method: 'POST' }),
   adminVerificationSettings: () =>
-    request<{ price: string; instructions: string; promo_enabled: boolean; promo_headline: string }>('/api/verification/admin/settings'),
-  updateVerificationSettings: (body: { price: string; instructions: string; promo_enabled?: boolean; promo_headline?: string }) =>
-    request<{ price: string; instructions: string; promo_enabled: boolean; promo_headline: string }>('/api/verification/admin/settings', { method: 'PUT', body }),
+    request<{ price: string; instructions: string; promo_enabled: boolean; promo_headline: string; trial_enabled: boolean }>('/api/verification/admin/settings'),
+  updateVerificationSettings: (body: { price: string; instructions: string; promo_enabled?: boolean; promo_headline?: string; trial_enabled?: boolean }) =>
+    request<{ price: string; instructions: string; promo_enabled: boolean; promo_headline: string; trial_enabled: boolean }>('/api/verification/admin/settings', { method: 'PUT', body }),
   grantVerification: (userId: number) =>
     request<User>(`/api/verification/admin/users/${userId}/grant`, { method: 'POST' }),
   revokeVerification: (userId: number) =>

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { api, displayName } from '../lib/api'
-import type { AdminStats, AuditLog, Post, Report, User, VerificationRequest } from '../lib/types'
+import type { AdminStats, AuditLog, Post, Report, User, VerificationRequest, VerificationTrial } from '../lib/types'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { Avatar, EmptyState, ErrorState, NameWithBadge, Spinner, VerifiedBadge, fmtCount, normalizePage, timeAgo } from '../components/ui'
@@ -10,7 +10,10 @@ type Tab = 'overview' | 'users' | 'verification' | 'reports' | 'logs'
 
 export default function Admin() {
   const { user } = useAuth()
-  const [tab, setTab] = useState<Tab>('overview')
+  const [searchParams] = useSearchParams()
+  const initialTab = (['overview', 'users', 'verification', 'reports', 'logs'] as Tab[])
+    .includes(searchParams.get('tab') as Tab) ? (searchParams.get('tab') as Tab) : 'overview'
+  const [tab, setTab] = useState<Tab>(initialTab)
   const [stats, setStats] = useState<AdminStats | null>(null)
   const [users, setUsers] = useState<User[]>([])
   const [reports, setReports] = useState<Report[]>([])
@@ -19,6 +22,8 @@ export default function Admin() {
   const [verifStatus, setVerifStatus] = useState<'pending' | 'approved' | 'rejected' | 'all'>('pending')
   const [verifPrice, setVerifPrice] = useState('')
   const [promoEnabled, setPromoEnabled] = useState(true)
+  const [trialEnabled, setTrialEnabled] = useState(true)
+  const [trialUsers, setTrialUsers] = useState<(User & { email?: string; verified_permanent?: boolean; trial?: VerificationTrial })[]>([])
   const [promoHeadline, setPromoHeadline] = useState('')
   const [verifInstructions, setVerifInstructions] = useState('')
   const [verifBusy, setVerifBusy] = useState(false)
@@ -36,14 +41,17 @@ export default function Admin() {
       if (t === 'reports') setReports(normalizePage<Report>(await api.adminReports()).items)
       if (t === 'logs') setLogs(normalizePage<AuditLog>(await api.auditLogs()).items)
       if (t === 'verification') {
-        const [reqs, settings] = await Promise.all([
+        const [reqs, settings, trials] = await Promise.all([
           api.adminVerificationRequests(verifStatus),
           api.adminVerificationSettings(),
+          api.adminVerificationTrials().catch(() => ({ items: [] })),
         ])
         setVerifRequests(normalizePage<VerificationRequest>(reqs).items)
+        setTrialUsers(trials.items || [])
         setVerifPrice(settings.price)
         setVerifInstructions(settings.instructions)
         setPromoEnabled(settings.promo_enabled !== false)
+        setTrialEnabled(settings.trial_enabled !== false)
         setPromoHeadline(settings.promo_headline || '')
       }
       setError('')
@@ -51,6 +59,10 @@ export default function Admin() {
     finally { setLoading(false) }
   }
   useEffect(() => { if (isAdmin) loadTab(tab) }, [tab, isAdmin, verifStatus])
+  useEffect(() => {
+    const t = searchParams.get('tab') as Tab | null
+    if (t && ['overview', 'users', 'verification', 'reports', 'logs'].includes(t)) setTab(t)
+  }, [searchParams])
 
   if (!isAdmin) {
     return (
@@ -165,6 +177,11 @@ export default function Admin() {
                 <input type="checkbox" checked={promoEnabled} onChange={(e) => setPromoEnabled(e.target.checked)}
                   className="relative h-6 w-11 shrink-0 cursor-pointer appearance-none rounded-full bg-zinc-300 transition-colors duration-200 checked:bg-brand-600 dark:bg-zinc-700 dark:checked:bg-brand-500 after:absolute after:left-0.5 after:top-0.5 after:h-5 after:w-5 after:rounded-full after:bg-white after:shadow after:transition-transform after:duration-200 checked:after:translate-x-5" />
               </label>
+              <label className="mt-4 flex cursor-pointer items-center justify-between gap-3 text-sm">
+                <span className="font-medium">Free 7-day verification week · الأسبوع المجاني للتوثيق (مرة واحدة لكل حساب)</span>
+                <input type="checkbox" checked={trialEnabled} onChange={(e) => setTrialEnabled(e.target.checked)}
+                  className="relative h-6 w-11 shrink-0 cursor-pointer appearance-none rounded-full bg-zinc-300 transition-colors duration-200 checked:bg-brand-600 dark:bg-zinc-700 dark:checked:bg-brand-500 after:absolute after:left-0.5 after:top-0.5 after:h-5 after:w-5 after:rounded-full after:bg-white after:shadow after:transition-transform after:duration-200 checked:after:translate-x-5" />
+              </label>
               <label className="mt-3 block text-sm">
                 <span className="font-medium">Promo headline (optional) · عنوان الإعلان (اختياري)</span>
                 <input value={promoHeadline} onChange={(e) => setPromoHeadline(e.target.value)} maxLength={200}
@@ -175,7 +192,7 @@ export default function Admin() {
                 onClick={async () => {
                   setVerifBusy(true)
                   try {
-                    await api.updateVerificationSettings({ price: verifPrice, instructions: verifInstructions, promo_enabled: promoEnabled, promo_headline: promoHeadline })
+                    await api.updateVerificationSettings({ price: verifPrice, instructions: verifInstructions, promo_enabled: promoEnabled, promo_headline: promoHeadline, trial_enabled: trialEnabled })
                     toast('Verification settings saved', 'success')
                   } catch (e) { toast(e instanceof Error ? e.message : 'Save failed', 'error') }
                   finally { setVerifBusy(false) }
@@ -231,6 +248,35 @@ export default function Admin() {
                   )}
                 </div>
               ))}
+
+            <section className="card p-5">
+              <h2 className="section-title flex items-center gap-2"><VerifiedBadge size={20} /> Free-week trials · الأسبوع المجاني</h2>
+              <p className="mt-1 text-sm muted">
+                {trialUsers.filter((u) => u.trial?.active).length} active now · شغالين دلوقتي — العلامة بتتشال تلقائيًا بعد 7 أيام لو مدفعوش.
+              </p>
+              {trialUsers.length === 0
+                ? <p className="mt-3 text-sm muted">No one has used the free week yet. · لسه محدش استخدم الأسبوع المجاني.</p>
+                : (
+                  <ul className="mt-3 divide-y divide-line/60 dark:divide-zinc-800/70">
+                    {trialUsers.map((u) => (
+                      <li key={u.id} className="flex items-center gap-3 py-2.5">
+                        <Avatar user={u} size={36} link />
+                        <div className="min-w-0 flex-1">
+                          <Link to={`/profile/${u.username}`} className="block truncate text-sm font-semibold hover:underline">
+                            <NameWithBadge user={u} />
+                          </Link>
+                          <p className="truncate text-xs muted">@{u.username} · {u.email}</p>
+                        </div>
+                        {u.verified_permanent
+                          ? <span className="shrink-0 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-900/60">Verified ✓ موثّق</span>
+                          : u.trial?.active
+                            ? <span className="shrink-0 rounded-full bg-sky-50 px-2.5 py-1 text-xs font-semibold text-sky-700 ring-1 ring-inset ring-sky-100 dark:bg-sky-950/50 dark:text-sky-300 dark:ring-sky-900/60">Free week · باقي {u.trial.days_left} يوم</span>
+                            : <span className="shrink-0 rounded-full bg-surface-2 px-2.5 py-1 text-xs font-semibold muted ring-1 ring-inset ring-line dark:bg-zinc-800 dark:ring-zinc-700">Trial ended · خلص</span>}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+            </section>
           </div>
         ) : tab === 'reports' ? (
           <div className="mt-6 space-y-3">

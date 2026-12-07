@@ -315,11 +315,24 @@ export interface ApiErrorShape {
   error?: { code?: string; message?: string }
 }
 
+export interface VerificationTrial {
+  used: boolean
+  active: boolean
+  started_at?: string | null
+  ends_at?: string | null
+  days_left: number
+  enabled?: boolean
+  days?: number
+  available?: boolean
+}
+
 export interface VerificationInfo {
   price: string
   instructions: string
   promo?: { enabled: boolean; headline: string }
   is_verified: boolean
+  verified_permanent?: boolean
+  trial?: VerificationTrial
   request: VerificationRequest | null
 }
 
@@ -331,7 +344,7 @@ export interface VerificationRequest {
   reviewed_by?: number | null
   reviewed_at?: string | null
   created_at: string
-  user?: User & { email?: string }
+  user?: User & { email?: string; verified_permanent?: boolean; trial?: VerificationTrial }
 }
 
 export interface GifItem {

@@ -2162,6 +2162,79 @@ describe('verification badge — paid request flow', () => {
       .post(`/api/verification/admin/users/${payer.id}/revoke`).set(auth(second.token))).status).toBe(403);
   });
 
+  it('admin is notified even for his own request; pending-count works', async () => {
+    const submit = await request(app).post('/api/verification/request')
+      .set(auth(admin.token)).send({ note: 'owner self test' });
+    expect(submit.status).toBe(201);
+    const notif = await db.notification.findFirst({
+      where: { user_id: admin.id, type: 'verification_request', actor_id: admin.id },
+    });
+    expect(notif).toBeTruthy();
+    const count = await request(app).get('/api/verification/admin/pending-count').set(auth(admin.token));
+    expect(count.status).toBe(200);
+    expect(count.body.pending).toBeGreaterThanOrEqual(1);
+    // Clean up the owner's own test request.
+    const reject = await request(app)
+      .post(`/api/verification/admin/requests/${submit.body.id}/reject`).set(auth(admin.token));
+    expect(reject.status).toBe(200);
+  });
+
+  it('free week: activate once, badge shows, expiry removes it, cannot reuse', async () => {
+    const trialUser = await register('trialuser', 'trial@test.local', 'Trial123!');
+    // Pending request blocks the trial (second still has one pending).
+    expect((await request(app).post('/api/verification/trial').set(auth(second.token))).status).toBe(409);
+
+    const info0 = await request(app).get('/api/verification').set(auth(trialUser.token));
+    expect(info0.body.trial.available).toBe(true);
+    expect(info0.body.trial.days).toBe(7);
+
+    const start = await request(app).post('/api/verification/trial').set(auth(trialUser.token));
+    expect(start.status).toBe(201);
+    expect(start.body.is_verified).toBe(true);
+    expect(start.body.trial.active).toBe(true);
+    expect(start.body.trial.days_left).toBe(7);
+
+    const profile = await request(app).get('/api/users/trialuser').set(auth(second.token));
+    expect(profile.body.is_verified).toBe(true);
+    // Admin heard about the trial activation.
+    const adminNotif = await db.notification.findFirst({
+      where: { user_id: admin.id, type: 'verification_trial_started', actor_id: trialUser.id },
+    });
+    expect(adminNotif).toBeTruthy();
+
+    // Once ever: second activation rejected while active…
+    expect((await request(app).post('/api/verification/trial').set(auth(trialUser.token))).status).toBe(409);
+
+    // …and after expiry the badge is gone everywhere + notice sent.
+    await db.user.update({
+      where: { id: trialUser.id },
+      data: { verification_trial_ends_at: new Date(Date.now() - 1000) },
+    });
+    const info1 = await request(app).get('/api/verification').set(auth(trialUser.token));
+    expect(info1.body.is_verified).toBe(false);
+    expect(info1.body.trial.active).toBe(false);
+    expect(info1.body.trial.used).toBe(true);
+    expect(info1.body.trial.available).toBe(false);
+    const profile2 = await request(app).get('/api/users/trialuser').set(auth(second.token));
+    expect(profile2.body.is_verified).toBe(false);
+    const expiredNotif = await db.notification.findFirst({
+      where: { user_id: trialUser.id, type: 'verification_trial_expired' },
+    });
+    expect(expiredNotif).toBeTruthy();
+    expect((await request(app).post('/api/verification/trial').set(auth(trialUser.token))).status).toBe(409);
+
+    // Admin can list trial users and toggle availability off/on.
+    const trials = await request(app).get('/api/verification/admin/trials').set(auth(admin.token));
+    expect(trials.status).toBe(200);
+    expect(trials.body.items.some((u) => u.id === trialUser.id)).toBe(true);
+    await request(app).put('/api/verification/admin/settings')
+      .set(auth(admin.token)).send({ trial_enabled: false });
+    const late = await register('latetrial', 'late@test.local', 'Late123!');
+    expect((await request(app).post('/api/verification/trial').set(auth(late.token))).status).toBe(403);
+    await request(app).put('/api/verification/admin/settings')
+      .set(auth(admin.token)).send({ trial_enabled: true });
+  });
+
   it('tray unseen flips back when author posts a new story after being seen', async () => {
     const author = await register('trayauthor', 'trayauthor@test.local', 'Tray123!');
     const viewer = await register('trayviewer', 'trayviewer@test.local', 'Tray123!');

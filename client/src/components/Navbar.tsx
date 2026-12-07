@@ -8,7 +8,7 @@ import { useToast } from '../context/ToastContext'
 import { Avatar } from './ui'
 import {
   IconBell, IconBookmark, IconChat, IconCompass, IconFilm, IconHome, IconLogout, IconMoon,
-  IconPlus, IconSearch, IconSettings, IconSun, IconUsers, Logo,
+  IconPlus, IconSearch, IconSettings, IconShield, IconSun, IconUsers, Logo,
 } from './icons'
 
 const NAV = [
@@ -32,6 +32,8 @@ export default function Navbar() {
   const { user, logout } = useAuth()
   const { dark, toggle } = useTheme()
   const [unread, setUnread] = useState(0)
+  const [adminPending, setAdminPending] = useState(0)
+  const isAdmin = !!user && ['admin', 'super_admin'].includes(user.role ?? '')
   const [query, setQuery] = useState('')
   const navigate = useNavigate()
   const { toast } = useToast()
@@ -42,7 +44,13 @@ export default function Navbar() {
       const n = typeof d === 'number' ? d : (d.unreadCount ?? d.count ?? d.unread ?? 0)
       setUnread(n)
     }).catch(() => {})
+    const loadAdmin = () => {
+      if (!isAdmin) return
+      api.adminVerificationPendingCount()
+        .then((d) => setAdminPending(d.pending || 0)).catch(() => {})
+    }
     load()
+    loadAdmin()
     const off1 = onSocket('notification:count', (p) => {
       if (typeof p.unreadCount === 'number') setUnread(p.unreadCount)
     })
@@ -50,10 +58,11 @@ export default function Navbar() {
       const name = n.actor?.display_name || n.actor?.username
       toast(name && n.body ? `${name} ${n.body}` : (n.body || 'New notification'), 'info')
       load()
+      if (typeof n.type === 'string' && n.type.startsWith('verification_')) loadAdmin()
     })
-    const t = window.setInterval(load, 60000)
+    const t = window.setInterval(() => { load(); loadAdmin() }, 60000)
     return () => { off1(); off2(); window.clearInterval(t) }
-  }, [user, toast])
+  }, [user, toast, isAdmin])
 
   const search = (e: React.FormEvent) => {
     e.preventDefault()
@@ -110,6 +119,17 @@ export default function Navbar() {
             <Avatar user={user} size={24} />
             <span className="text-xl">Profile</span>
           </NavLink>
+          {isAdmin && (
+            <NavLink to="/admin?tab=verification" className={navItem}>
+              <IconShield size={24} />
+              <span className="text-xl">Admin</span>
+              {adminPending > 0 && (
+                <span className="badge-count ml-auto animate-pop-in" title="Pending verification requests">
+                  {adminPending > 99 ? '99+' : adminPending}
+                </span>
+              )}
+            </NavLink>
+          )}
         </nav>
 
         <Link to="/create" className="mt-5 flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-b from-brand-500 to-brand-600 py-3.5 text-[17px] font-bold text-white shadow-brand shadow-inset-top transition-all duration-150 hover:from-brand-600 hover:to-brand-700 hover:shadow-lift active:scale-[0.98]">
@@ -150,6 +170,16 @@ export default function Navbar() {
           </Link>
           <div className="ml-auto flex items-center gap-0.5">
             <Link to="/search" aria-label="Search" className="icon-btn"><IconSearch size={21} /></Link>
+            {isAdmin && (
+              <Link to="/admin?tab=verification" aria-label="Admin — pending verification requests" className="icon-btn relative">
+                <IconShield size={21} />
+                {adminPending > 0 && (
+                  <span className="badge-count absolute -right-0.5 -top-0.5 !h-4 !min-w-4 px-1 !text-[10px] animate-pop-in">
+                    {adminPending > 99 ? '99+' : adminPending}
+                  </span>
+                )}
+              </Link>
+            )}
             <Link to="/groups" aria-label="Groups" className="icon-btn"><IconUsers size={21} /></Link>
             <button onClick={toggle} aria-label="Toggle dark mode" className="icon-btn">
               {dark ? <IconSun size={21} /> : <IconMoon size={21} />}

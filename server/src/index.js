@@ -5,6 +5,7 @@ const { runMigrations } = require('./db/migrate');
 const { bootstrap } = require('./db/bootstrap');
 const { initSocket } = require('./socket');
 const { startStoryJanitor } = require('./services/storyJanitor');
+const { startVerificationTrialSweeper } = require('./services/verificationTrial');
 const { startJobWorker, stopJobWorker } = require('./services/jobs');
 const { closeRedis } = require('./services/redis');
 
@@ -36,6 +37,8 @@ initSocket(server);
 if (!startJobWorker()) {
   startStoryJanitor();
 }
+// Free-week verification trials: reminder + expiry (badge removal).
+startVerificationTrialSweeper();
 
 server.listen(PORT, () => {
   console.log(`[server] listening on http://localhost:${PORT}`);

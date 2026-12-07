@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import type { AppNotification } from '../lib/types'
 import { displayName } from '../lib/api'
 import { NameWithBadge, Avatar, timeAgo } from './ui'
-import { IconBell, IconChat, IconComment, IconFileText, IconHeartFilled, IconImage, IconUserPlus, IconUsers } from './icons'
+import { IconBell, IconChat, IconComment, IconFileText, IconHeartFilled, IconImage, IconUserPlus, IconUsers, IconVerified } from './icons'
 
 const ICONS: Record<string, typeof IconBell> = {
   follow: IconUserPlus, follow_request: IconUserPlus, follow_accepted: IconUserPlus,
@@ -10,6 +10,9 @@ const ICONS: Record<string, typeof IconBell> = {
   message: IconChat, share: IconFileText,
   group: IconUsers, group_join: IconUsers, group_approved: IconUsers, group_announcement: IconUsers,
   story: IconImage, story_reply: IconImage, story_reaction: IconHeartFilled, post: IconFileText, missed_call: IconChat,
+  verification_request: IconVerified, verification_approved: IconVerified, verification_rejected: IconVerified,
+  verification_revoked: IconVerified, verification_trial_started: IconVerified,
+  verification_trial_reminder: IconVerified, verification_trial_expired: IconVerified,
 }
 
 // New notification bodies are verb phrases ("liked your post") rendered
@@ -29,8 +32,8 @@ function cleanBody(n: AppNotification): string {
 
 export default function NotificationItem({ n, onRead }: { n: AppNotification; onRead?: (id: number) => void }) {
   const TypeIcon = ICONS[n.type] ?? IconBell
-  const target = n.type === 'verification_request' ? '/admin'
-    : n.type.startsWith('verification_') ? '/settings'
+  const target = n.type === 'verification_request' || n.type === 'verification_trial_started' && n.actor_id !== n.user_id ? '/admin?tab=verification'
+    : n.type.startsWith('verification_') ? '/settings#get-verified'
     : (n.entity_type === 'post' || n.entity_type === 'comment') && n.entity_id ? `/post/${n.entity_id}`
     : (n.entity_type === 'group' || n.entity_type === 'group_post') && n.entity_id ? `/groups/${n.entity_id}`
     : n.entity_type === 'conversation' && n.entity_id ? `/messages?c=${n.entity_id}`

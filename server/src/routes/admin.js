@@ -147,7 +147,7 @@ router.post('/users/:id/restore', ...adminUserAction('restore', adminOnly, async
 
 // POST /admin/users/:id/verify — moderator+.
 router.post('/users/:id/verify', ...adminUserAction('verify', moderator, async (db, id) => {
-  await db.user.update({ where: { id }, data: { is_verified: true } });
+  await db.user.update({ where: { id }, data: { is_verified: true, verified_permanent: true } });
 }));
 
 // GET /admin/posts — moderator+.

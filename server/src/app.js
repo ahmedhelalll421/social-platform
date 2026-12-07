@@ -64,6 +64,15 @@ function createApp() {
   app.use('/uploads', express.static(uploadDir, { maxAge: '30d', immutable: true }));
 
   app.use('/api', rejectSessionTokensInUrl);
+  // Expired free-week verification trials lose the badge before any API
+  // response is built (throttled to one sweep / 15s).
+  app.use('/api', async (_req, _res, next) => {
+    try {
+      const { sweepVerificationTrialsThrottled } = require('./services/verificationTrial');
+      await sweepVerificationTrialsThrottled();
+    } catch (_) { /* never block the request on the sweeper */ }
+    next();
+  });
   app.use('/api', (_req, res, next) => {
     // Authenticated API responses must never be stored by shared/browser
     // caches. Public media under /uploads keeps its immutable caching.

@@ -319,7 +319,9 @@ export default function Home() {
                   {i === 1 && <Suspense fallback={null}><VerifiedPromo /></Suspense>}
                 </div>
               ))}
-              {posts.length <= 2 && <Suspense fallback={null}><VerifiedPromo /></Suspense>}
+              {/* Promo renders exactly once: after the 2nd post, or after
+                  the only post when the feed has just one. */}
+              {posts.length === 1 && <Suspense fallback={null}><VerifiedPromo /></Suspense>}
               <div ref={sentinel} />
               {loadingMore && <div className="py-1"><Spinner label="Loading more…" /></div>}
               {!hasMore && posts.length > 0 && (

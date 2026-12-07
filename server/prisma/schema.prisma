@@ -51,6 +51,14 @@ model User {
   relationship   String?
   is_private     Boolean  @default(false)
   is_verified    Boolean  @default(false)
+  // Permanent (paid/admin-granted) badge. is_verified is the displayed
+  // badge = permanent OR an active free-week trial; expiry sweeps flip
+  // is_verified back to verified_permanent.
+  verified_permanent Boolean @default(false)
+  verification_trial_started_at DateTime?
+  verification_trial_ends_at    DateTime?
+  verification_trial_reminder_sent_at DateTime?
+  verification_trial_expired_notified_at DateTime?
   is_active      Boolean  @default(true)
   is_banned      Boolean  @default(false)
   role           String   @default("user")
