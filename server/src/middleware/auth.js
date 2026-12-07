@@ -66,6 +66,9 @@ async function authenticateBearer(token) {
 
 /** Loads req.user from a Bearer access JWT bound to an active session. */
 async function requireAuth(req, _res, next) {
+  // Developer API (/api/v1) authenticates with API keys and sets
+  // req.user/req.userId + req.apiKeyAuth before dispatching here.
+  if (req.apiKeyAuth && req.user) return next();
   const token = bearerToken(req);
   if (!token) return next(unauthorized('Missing access token'));
   try {
@@ -87,6 +90,7 @@ async function requireAuth(req, _res, next) {
 
 /** Like requireAuth, but a missing/invalid token just leaves req.user unset. */
 async function optionalAuth(req, _res, next) {
+  if (req.apiKeyAuth && req.user) return next();
   const token = bearerToken(req);
   if (!token) return next();
   try {

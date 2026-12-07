@@ -41,8 +41,20 @@ function createApp() {
       crossOriginResourcePolicy: { policy: 'same-site' },
     })
   );
-  app.use(
-    cors({
+  app.use((req, res, next) => {
+    // Public developer API: Bearer-key auth, no cookies — any origin may
+    // call it (AI agents, server-side integrations, browser apps).
+    if (req.path.startsWith('/api/v1')) {
+      return cors({
+        origin: true,
+        credentials: false,
+        methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+        allowedHeaders: ['Authorization', 'Content-Type', 'X-Api-Key'],
+        exposedHeaders: ['X-RateLimit-Limit', 'X-RateLimit-Remaining', 'X-RateLimit-Reset'],
+        maxAge: 600,
+      })(req, res, next);
+    }
+    return cors({
       // See utils/origins.js: tunnel subdomains rotate, so any
       // *.app.lhr.life origin is accepted (dev/demo only).
       origin: (origin, cb) => cb(null, isAllowedOrigin(origin)),
@@ -50,8 +62,8 @@ function createApp() {
       methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Authorization', 'Content-Type', 'X-Requested-With', 'X-CSRF-Protection'],
       maxAge: 600,
-    })
-  );
+    })(req, res, next);
+  });
   app.use(express.json({ limit: '10mb' }));
   app.use(express.urlencoded({ extended: true }));
   app.use(cookieParser());
@@ -86,6 +98,10 @@ function createApp() {
 
   app.use('/api', compressApi);
   app.use('/api', apiLimiter);
+
+  // Public developer API /api/v1/* — API-key auth + scopes, then dispatch
+  // to the internal routers below by rewriting req.url.
+  app.use(require('./middleware/v1').v1Middleware);
 
   // AUTO-LOAD route modules: every src/routes/<name>.js mounts at /api/<name>.
   // Other workers' route files plug in without editing this file.

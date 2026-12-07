@@ -358,6 +358,7 @@ router.post(
         edit_meta,
       });
       writeAudit(req.userId, 'posts.create', { postId }, req.ip);
+      require('../services/developerApi').emitWebhookEvent('post.created', [req.userId], { post_id: postId, author_id: req.userId, caption });
       // A new post can change trending results — drop cached trending pages.
       require('../services/cache').invalidateTrending();
       res.status(201).json(await serializePost(await getPost(postId), req.userId));
@@ -546,6 +547,7 @@ router.post(
           body: `reacted ${REACTION_EMOJI[type] || type} to your post`,
         });
       }
+      require('../services/developerApi').emitWebhookEvent('reaction.created', [req.userId, post.user_id], { post_id: post.id, author_id: req.userId, type });
       res.json({ my_reaction: type, reactions: await getReactions(post.id) });
     } catch (err) {
       next(err);
@@ -679,6 +681,7 @@ router.post(
       // already has it from the response; clients dedupe by id).
       emitToPost(post.id, 'comment:new', { postId: post.id, comment: serialized });
       emitCounts(post.id, req.userId, 'comment');
+      require('../services/developerApi').emitWebhookEvent('comment.created', [req.userId, post.user_id], { comment_id: comment.id, post_id: post.id, author_id: req.userId, body: comment.body });
       res.status(201).json(serialized);
     } catch (err) {
       next(err);

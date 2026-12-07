@@ -3143,3 +3143,169 @@ describe('studio v2, recommendation algorithm, trending sounds, audience insight
     expect(afterReset.body.interests).toEqual([]);
   });
 });
+
+// ================================================================ developer API (/api/v1)
+describe('developer API platform', () => {
+  let devUser; let apiKey; let appId; let readOnlyKey;
+
+  it('creates an app + key (shown once, hashed at rest)', async () => {
+    devUser = await register('devagent', 'devagent@test.local', 'DevAgent123!');
+    const res = await request(app)
+      .post('/api/developer/apps')
+      .set(auth(devUser.token))
+      .send({ name: 'Test AI Agent', scopes: ['read_profile', 'read_feed', 'publish_posts', 'comments', 'admin_moderation'] });
+    expect(res.status).toBe(201);
+    expect(res.body.api_key).toMatch(/^sk_live_[0-9a-f]+\./);
+    // Non-admin owner: admin scope dropped at creation.
+    expect(res.body.scopes).not.toContain('admin_moderation');
+    apiKey = res.body.api_key;
+    appId = res.body.id;
+    const row = await db.apiKey.findFirst({ where: { app_id: appId } });
+    expect(row.key_hash).not.toContain(apiKey.split('.')[1]);
+    expect(row.key_hash).toHaveLength(64);
+    // Listing never returns the key again.
+    const list = await request(app).get('/api/developer/apps').set(auth(devUser.token));
+    expect(JSON.stringify(list.body)).not.toContain(apiKey);
+  });
+
+  it('authenticates with the API key: me + feed envelope + rate headers', async () => {
+    const me = await request(app).get('/api/v1/me').set(auth(apiKey));
+    expect(me.status).toBe(200);
+    expect(me.body.data.username).toBe('devagent');
+    expect(me.headers['x-ratelimit-limit']).toBeTruthy();
+    expect(me.headers['x-ratelimit-remaining']).toBeTruthy();
+    const feed = await request(app).get('/api/v1/feed?limit=5').set(auth(apiKey));
+    expect(feed.status).toBe(200);
+    expect(Array.isArray(feed.body.data)).toBe(true);
+    expect(feed.body.paging).toBeTruthy();
+    const noKey = await request(app).get('/api/v1/me');
+    expect(noKey.status).toBe(401);
+    expect(noKey.body.error.code).toBe('MISSING_API_KEY');
+    const badKey = await request(app).get('/api/v1/me').set(auth('sk_live_deadbeef.nope'));
+    expect(badKey.status).toBe(401);
+  });
+
+  it('publishes a post and comments via API', async () => {
+    const post = await request(app)
+      .post('/api/v1/posts').set(auth(apiKey))
+      .send({ caption: 'Hello from an AI agent #api' });
+    expect(post.status).toBe(201);
+    expect(post.body.data.caption).toContain('AI agent');
+    const comment = await request(app)
+      .post(`/api/v1/posts/${post.body.data.id}/comments`).set(auth(apiKey))
+      .send({ body: 'First comment via API' });
+    expect(comment.status).toBe(201);
+    const list = await request(app)
+      .get(`/api/v1/posts/${post.body.data.id}/comments`).set(auth(apiKey));
+    expect(list.body.data.some((c) => c.body === 'First comment via API')).toBe(true);
+  });
+
+  it('enforces scopes: read-only key cannot publish or use admin endpoints', async () => {
+    const res = await request(app)
+      .post('/api/developer/apps').set(auth(devUser.token))
+      .send({ name: 'Read Only', scopes: ['read_profile', 'read_feed'] });
+    expect(res.status).toBe(201);
+    readOnlyKey = res.body.api_key;
+    const denied = await request(app)
+      .post('/api/v1/posts').set(auth(readOnlyKey)).send({ caption: 'should fail' });
+    expect(denied.status).toBe(403);
+    expect(denied.body.error.code).toBe('INSUFFICIENT_SCOPE');
+    expect(denied.body.error.required_scope).toBe('publish_posts');
+    const adminDenied = await request(app).get('/api/v1/admin/overview').set(auth(apiKey));
+    expect(adminDenied.status).toBe(403);
+  });
+
+  it('OAuth client_credentials token works and dies with the key', async () => {
+    const tok = await request(app).post('/api/v1/oauth/token').send({
+      grant_type: 'client_credentials',
+      client_id: apiKey.split('.')[0],
+      client_secret: apiKey,
+    });
+    expect(tok.status).toBe(200);
+    expect(tok.body.access_token).toBeTruthy();
+    expect(tok.body.expires_in).toBe(3600);
+    const me = await request(app).get('/api/v1/me').set(auth(tok.body.access_token));
+    expect(me.status).toBe(200);
+    expect(me.body.data.username).toBe('devagent');
+  });
+
+  it('pagination cursor + field selection', async () => {
+    for (let i = 0; i < 3; i++) {
+      await request(app).post('/api/v1/posts').set(auth(apiKey)).send({ caption: `paging ${i}` });
+    }
+    const page1 = await request(app).get('/api/v1/feed?limit=2&fields=id,caption').set(auth(apiKey));
+    expect(page1.status).toBe(200);
+    expect(page1.body.data.length).toBeLessThanOrEqual(2);
+    if (page1.body.data[0]) {
+      expect(Object.keys(page1.body.data[0]).sort()).toEqual(['caption', 'id']);
+    }
+    if (page1.body.paging.cursors.after) {
+      const page2 = await request(app)
+        .get(`/api/v1/feed?limit=2&cursor=${encodeURIComponent(page1.body.paging.cursors.after)}`)
+        .set(auth(apiKey));
+      expect(page2.status).toBe(200);
+      const ids1 = page1.body.data.map((p) => p.id);
+      expect(page2.body.data.some((p) => ids1.includes(p.id))).toBe(false);
+    }
+  });
+
+  it('webhook delivers signed payload on post.created', async () => {
+    const http = await import('node:http');
+    const crypto = await import('node:crypto');
+    const received = [];
+    const server = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', (c) => { raw += c; });
+      req.on('end', () => {
+        received.push({ headers: req.headers, raw });
+        res.writeHead(200); res.end('ok');
+      });
+    });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const port = server.address().port;
+    try {
+      const hook = await request(app)
+        .post(`/api/developer/apps/${appId}/webhooks`).set(auth(devUser.token))
+        .send({ url: `http://127.0.0.1:${port}/hook`, events: ['post.created'] });
+      expect(hook.status).toBe(201);
+      expect(hook.body.secret).toMatch(/^whsec_/);
+      const post = await request(app)
+        .post('/api/v1/posts').set(auth(apiKey)).send({ caption: 'webhook trigger' });
+      expect(post.status).toBe(201);
+      const deadline = Date.now() + 5000;
+      while (received.length === 0 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      expect(received.length).toBeGreaterThanOrEqual(1);
+      const { headers, raw } = received[0];
+      expect(headers['x-social-event']).toBe('post.created');
+      const expected = 'sha256=' + crypto.createHmac('sha256', hook.body.secret).update(raw).digest('hex');
+      expect(headers['x-social-signature']).toBe(expected);
+      expect(JSON.parse(raw).data.post_id).toBe(post.body.data.id);
+    } finally {
+      server.close();
+    }
+  });
+
+  it('openapi spec is public and describes endpoints + scopes', async () => {
+    const spec = await request(app).get('/api/v1/openapi.json');
+    expect(spec.status).toBe(200);
+    expect(spec.body.openapi).toBe('3.0.3');
+    expect(spec.body.paths['/api/v1/posts'].post.description).toContain('publish_posts');
+    expect(spec.body.paths['/api/v1/oauth/token']).toBeTruthy();
+  });
+
+  it('revoked key returns 401; usage is tracked', async () => {
+    const usage = await request(app)
+      .get(`/api/developer/apps/${appId}/usage`).set(auth(devUser.token));
+    expect(usage.status).toBe(200);
+    expect(usage.body.total_requests).toBeGreaterThan(0);
+    const apps = await request(app).get('/api/developer/apps').set(auth(devUser.token));
+    const keyId = apps.body.items.find((a) => a.id === appId).keys.find((k) => !k.revoked_at).id;
+    const revoke = await request(app)
+      .delete(`/api/developer/apps/${appId}/keys/${keyId}`).set(auth(devUser.token));
+    expect(revoke.status).toBe(200);
+    const after = await request(app).get('/api/v1/me').set(auth(apiKey));
+    expect(after.status).toBe(401);
+  });
+});

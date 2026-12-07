@@ -34,6 +34,7 @@ const GroupDetail = lazy(() => import('./pages/GroupDetail'))
 const Messages = lazy(() => import('./pages/Messages'))
 const Notifications = lazy(() => import('./pages/Notifications'))
 const Settings = lazy(() => import('./pages/Settings'))
+const Developers = lazy(() => import('./pages/Developers'))
 const Create = lazy(() => import('./pages/Create'))
 const Admin = lazy(() => import('./pages/Admin'))
 const StoryPage = lazy(() => import('./pages/StoryPage'))
@@ -82,6 +83,7 @@ function Shell() {
           <Route path="/notifications" element={<Protected><Notifications /></Protected>} />
           <Route path="/story/:id" element={<Protected><StoryPage /></Protected>} />
           <Route path="/settings" element={<Protected><Settings /></Protected>} />
+          <Route path="/developers" element={<Protected><Developers /></Protected>} />
           <Route path="/create" element={<Protected><Create /></Protected>} />
           <Route path="/studio" element={<Protected><ReelStudio /></Protected>} />
           <Route path="/sound/:id" element={<Protected><SoundPage /></Protected>} />

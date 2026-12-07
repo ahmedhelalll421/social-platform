@@ -555,6 +555,7 @@ router.post('/:id/follow', requireAuth, async (req, res, next) => {
     await notify({ userId: id, actorId: req.userId, type: 'follow', entityType: 'user', entityId: req.userId, body: 'started following you' });
     writeAudit(req.userId, 'users.follow', { targetId: id }, req.ip);
     emitFollow(req.userId, id, 'following');
+    require('../services/developerApi').emitWebhookEvent('follow.created', [req.userId, id], { follower_id: req.userId, following_id: id });
     res.json({ status: 'following' });
   } catch (err) {
     next(err);

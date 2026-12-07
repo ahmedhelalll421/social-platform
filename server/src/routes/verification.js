@@ -185,6 +185,7 @@ router.post('/request', requestLimiter, asyncHandler(async (req, res) => {
   } catch (e) {
     console.error('[verification] admin notify failed:', e.message);
   }
+  require('../services/developerApi').emitWebhookEvent('verification.requested', [req.user.id], { request_id: row.id, user_id: req.user.id }, { admins: true });
   return res.status(201).json(requestJson(row));
 }));
 

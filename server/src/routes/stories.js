@@ -149,6 +149,7 @@ router.post('/', uploadSingle('media', 'media'), asyncHandler(async (req, res) =
       for (const f of followers) io.to(`user:${f.follower_id}`).emit('story:new', payload);
     }
   } catch (e) { console.error('[stories] story:new emit failed:', e.message); }
+  require('../services/developerApi').emitWebhookEvent('story.created', [req.user.id], { story_id: story.id, author_id: req.user.id });
   return res.status(201).json(await storyJson(db, story, req.user.id));
 }));
 

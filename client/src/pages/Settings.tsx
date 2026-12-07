@@ -7,6 +7,7 @@ import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { EmptyState, Modal, Spinner, normalizePage, timeAgo } from '../components/ui'
 import GetVerified from '../components/GetVerified'
+import DevelopersSection from '../components/DevelopersSection'
 
 const PRIVACY_OPTIONS = [
   { value: 'everyone', label: 'Everyone' },
@@ -48,8 +49,9 @@ export default function Settings() {
   useEffect(() => { load() }, [])
   useEffect(() => { getPushStatus().then(setPushStatus).catch(() => {}) }, [])
   useEffect(() => {
-    if (window.location.hash === '#get-verified') {
-      const t = setTimeout(() => document.getElementById('get-verified')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 150)
+    if (window.location.hash === '#get-verified' || window.location.hash === '#developers') {
+      const id = window.location.hash.slice(1)
+      const t = setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 150)
       return () => clearTimeout(t)
     }
   }, [])
@@ -117,6 +119,8 @@ export default function Settings() {
       <div id="get-verified" className="scroll-mt-20">
         <GetVerified />
       </div>
+
+      <DevelopersSection />
 
       <section className="card p-5 sm:p-6">
         <h2 className="section-title">Privacy</h2>

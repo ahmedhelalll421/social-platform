@@ -41,6 +41,9 @@ router.post('/', reportLimiter, asyncHandler(async (req, res) => {
       details: req.body?.details,
       reason: req.body?.reason,
     });
+    if (!duplicate) {
+      require('../services/developerApi').emitWebhookEvent('report.created', [req.user.id], { report_id: report.id, reporter_id: req.user.id, target_type: targetType, target_id: targetId, category: report.category }, { admins: true });
+    }
     return res.status(duplicate ? 200 : 201).json({
       id: report.id,
       status: report.status,

@@ -120,6 +120,7 @@ model User {
   sound_favorites          SoundFavorite[]
   reel_watch_events        ReelWatchEvent[]
   search_events            SearchEvent[]
+  developer_apps           DeveloperApp[] @relation("DeveloperAppOwner")
 
   @@map("users")
 }
@@ -942,4 +943,83 @@ model AppSetting {
   updated_at DateTime @updatedAt
 
   @@map("app_settings")
+}
+
+// ---------------------------------------------------------------------------
+// Developer API platform (Facebook-Graph-style public API for AI agents).
+// Apps are owned by a user; API keys act AS that user, limited by scopes.
+// Keys/secrets are stored only as SHA-256 hashes and shown once at creation.
+// ---------------------------------------------------------------------------
+model DeveloperApp {
+  id           Int      @id @default(autoincrement())
+  owner_id     Int
+  owner        User     @relation("DeveloperAppOwner", fields: [owner_id], references: [id], onDelete: Cascade)
+  name         String
+  description  String?
+  scopes       String   @default("[]") // JSON array of scope strings
+  rate_limit_per_min Int @default(120)
+  is_active    Boolean  @default(true)
+  created_at   DateTime @default(now())
+  updated_at   DateTime @updatedAt
+
+  keys     ApiKey[]
+  webhooks Webhook[]
+
+  @@index([owner_id])
+  @@map("developer_apps")
+}
+
+model ApiKey {
+  id           Int      @id @default(autoincrement())
+  app_id       Int
+  app          DeveloperApp @relation(fields: [app_id], references: [id], onDelete: Cascade)
+  name         String?
+  key_prefix   String   @unique // public lookup id, e.g. sk_live_ab12cd34
+  key_hash     String   // sha256 of the full key; the key itself is shown once
+  usage_count  Int      @default(0)
+  last_used_at DateTime?
+  last_used_ip String?
+  expires_at   DateTime?
+  revoked_at   DateTime?
+  created_at   DateTime @default(now())
+  updated_at   DateTime @updatedAt
+
+  @@index([app_id])
+  @@map("api_keys")
+}
+
+model Webhook {
+  id         Int      @id @default(autoincrement())
+  app_id     Int
+  app        DeveloperApp @relation(fields: [app_id], references: [id], onDelete: Cascade)
+  url        String
+  events     String   @default("[]") // JSON array of event names
+  secret     String   // HMAC signing secret; returned once, never listed again
+  is_active  Boolean  @default(true)
+  failure_count Int   @default(0)
+  last_delivered_at DateTime?
+  last_status Int?
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  deliveries WebhookDelivery[]
+
+  @@index([app_id])
+  @@map("webhooks")
+}
+
+model WebhookDelivery {
+  id          Int      @id @default(autoincrement())
+  webhook_id  Int
+  webhook     Webhook  @relation(fields: [webhook_id], references: [id], onDelete: Cascade)
+  event       String
+  payload     String
+  status      String   @default("pending") // pending | delivered | failed
+  attempts    Int      @default(0)
+  response_status Int?
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+
+  @@index([webhook_id, created_at])
+  @@map("webhook_deliveries")
 }
