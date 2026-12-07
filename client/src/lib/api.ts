@@ -5,6 +5,7 @@ import type {
 } from './types'
 
 import { startUpload } from './uploadProgress'
+import { clearPostState, getPostState, rememberPostState } from './postState'
 
 const API_BASE = import.meta.env.VITE_API_URL || ''
 const LEGACY_TOKEN_KEY = 'social_access_token'
@@ -55,6 +56,9 @@ export class UploadTimeoutError extends Error {
 
 export function getToken() { return accessTokenMemory }
 export function setToken(t: string | null) {
+  // Viewer like/save state is per-account; never leak it across logins.
+  // (Token refresh rotates the access token — that must NOT clear it.)
+  if (!t || !accessTokenMemory) clearPostState()
   accessTokenMemory = t
   try { localStorage.removeItem(LEGACY_TOKEN_KEY) } catch { /* ignore */ }
 }
@@ -474,7 +478,8 @@ export const api = {
   unfavoriteSound: (id: number) =>
     request<{ favorited: boolean; favorite_count: number }>(`/api/sounds/${id}/favorite`, { method: 'DELETE' }),
   getSound: (id: number, page = 1) =>
-    request<{ sound: import('./types').Sound; reels: Page<Post> }>(`/api/sounds/${id}${q({ page, limit: 30 })}`),
+    request<{ sound: import('./types').Sound; reels: Page<Post> }>(`/api/sounds/${id}${q({ page, limit: 30 })}`)
+      .then((d) => ({ ...d, reels: { ...d.reels, items: (d.reels?.items || []).map(normalizePost) } })),
 
   // ---- Stories ----
   createStory: (fd: FormData, onProgress?: (pct: number) => void) =>
@@ -699,11 +704,17 @@ export function displayName(u?: User | null): string {
 
 /** The server returns `liked`/`saved`; the UI reads `is_liked`/`is_saved`. Normalize. */
 export function normalizePost<T extends Post>(p: T): T {
+  // Fresh server payloads refresh the shared viewer-state store; fields
+  // the payload omits fall back to the store (e.g. liked in the viewer,
+  // then reopened from a stale list snapshot) instead of defaulting false.
+  rememberPostState(p)
+  const known = getPostState(p.id)
   return {
     ...p,
-    is_liked: p.is_liked ?? p.liked ?? false,
-    is_saved: p.is_saved ?? p.saved ?? false,
-    my_reaction: p.my_reaction ?? null,
+    is_liked: p.is_liked ?? p.liked ?? known?.is_liked ?? false,
+    is_saved: p.is_saved ?? p.saved ?? known?.is_saved ?? false,
+    is_following: p.is_following ?? known?.is_following ?? false,
+    my_reaction: p.my_reaction ?? known?.my_reaction ?? null,
     my_repost: p.my_repost ?? false,
     reactions: p.reactions ?? {},
     reposted: p.reposted ? normalizePost(p.reposted) : p.reposted ?? null,

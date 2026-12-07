@@ -8,6 +8,7 @@ import { Avatar, VerifiedBadge, fmtCount, timeAgo } from './ui'
 import { usePhotoViewer } from './PhotoViewer'
 import { useReelViewer } from './ReelViewer'
 import { FILTER_CSS, coverPoster } from '../lib/reelEdit'
+import { getPostState, setPostState, subscribePostState } from '../lib/postState'
 import {
   IconBookmark, IconBookmarkFilled, IconComment, IconDots, IconEye, IconEyeOff,
   IconFlag, IconHeart, IconHeartFilled, IconPlay, IconRepeat, IconSparkles, IconTrash,
@@ -55,7 +56,16 @@ export default function PostCard({ post: initial, onDeleted, onReposted, trackVi
    * never leak onto the public feed (the server also rejects them). */
   disableRepost?: boolean
 }) {
-  const [post, setPost] = useState(initial)
+  const [post, setPost] = useState(() => {
+    const known = getPostState(initial.id)
+    return known ? { ...initial, ...known } : initial
+  })
+  // Reflect toggles made on other surfaces (reel viewer heart/save) so
+  // closing the viewer shows the same state the user just set.
+  useEffect(() => subscribePostState((id, st) => {
+    if (id !== initial.id) return
+    setPost((p) => ({ ...p, ...st }))
+  }), [initial.id])
   const [showComments, setShowComments] = useState(false)
   const [showReact, setShowReact] = useState(false)
   const [showAllEmojis, setShowAllEmojis] = useState(false)
@@ -115,12 +125,15 @@ export default function PostCard({ post: initial, onDeleted, onReposted, trackVi
     // If a reaction is active, the main button removes it instead of toggling the legacy like.
     if (post.my_reaction) { await unreact(); return }
     const liked = !post.is_liked
-    setPost((p) => ({ ...p, is_liked: liked, like_count: (p.like_count || 0) + (liked ? 1 : -1) }))
+    const nextCount = Math.max(0, (post.like_count || 0) + (liked ? 1 : -1))
+    setPost((p) => ({ ...p, is_liked: liked, like_count: nextCount }))
+    setPostState(post.id, { is_liked: liked, like_count: nextCount })
     try {
       if (liked) await api.likePost(post.id)
       else await api.unlikePost(post.id)
     } catch (e) {
-      setPost((p) => ({ ...p, is_liked: !liked, like_count: (p.like_count || 0) + (liked ? -1 : 1) }))
+      setPost((p) => ({ ...p, is_liked: !liked, like_count: post.like_count || 0 }))
+      setPostState(post.id, { is_liked: !liked, like_count: post.like_count || 0 })
       toast(e instanceof Error ? e.message : 'Could not update like', 'error')
     }
   }
@@ -144,6 +157,7 @@ export default function PostCard({ post: initial, onDeleted, onReposted, trackVi
     try {
       const res = await api.reactPost(post.id, type)
       setPost((p) => ({ ...p, my_reaction: res.my_reaction, reactions: res.reactions ?? {} }))
+      setPostState(post.id, { my_reaction: res.my_reaction })
     } catch (e) {
       setPost((p) => ({ ...p, my_reaction: prev.my_reaction, reactions: prev.reactions }))
       toast(e instanceof Error ? e.message : 'Reaction failed', 'error')
@@ -160,6 +174,7 @@ export default function PostCard({ post: initial, onDeleted, onReposted, trackVi
     try {
       const res = await api.unreactPost(post.id)
       setPost((p) => ({ ...p, my_reaction: res.my_reaction, reactions: res.reactions ?? {} }))
+      setPostState(post.id, { my_reaction: res.my_reaction })
     } catch (e) {
       setPost((p) => ({ ...p, my_reaction: prev.my_reaction, reactions: prev.reactions }))
       toast(e instanceof Error ? e.message : 'Could not remove reaction', 'error')
@@ -169,12 +184,14 @@ export default function PostCard({ post: initial, onDeleted, onReposted, trackVi
   const toggleSave = async () => {
     const saved = !post.is_saved
     setPost((p) => ({ ...p, is_saved: saved }))
+    setPostState(post.id, { is_saved: saved })
     try {
       if (saved) await api.savePost(post.id)
       else await api.unsavePost(post.id)
       toast(saved ? 'Saved' : 'Removed from saved', 'success')
     } catch (e) {
       setPost((p) => ({ ...p, is_saved: !saved }))
+      setPostState(post.id, { is_saved: !saved })
       toast(e instanceof Error ? e.message : 'Save failed', 'error')
     }
   }

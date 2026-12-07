@@ -19,6 +19,7 @@ import ReelOverlays from './ReelOverlays'
 import { combinedFilter, coverPoster } from '../lib/reelEdit'
 import { GeneratedSoundPlayer, isGeneratedSound } from '../lib/generatedSound'
 import { recordWatchEvent } from '../lib/watchEvents'
+import { getPostState, setPostState, subscribePostState } from '../lib/postState'
 
 
 const SOUND_PREF_KEY = 'reels_sound_pref'
@@ -112,13 +113,18 @@ export function ReelCard({ post, active, muted, onToggleMute, onOpenComments, on
   const generatedRef = useRef<GeneratedSoundPlayer | null>(null)
   const meta = post.edit_meta
   const reusedSound = post.sound && !post.sound.is_original_for_post ? post.sound : null
-  const [liked, setLiked] = useState(!!post.is_liked)
-  const [likeCount, setLikeCount] = useState(post.like_count || 0)
-  const [commentCount, setCommentCount] = useState(post.comment_count || 0)
-  const [shareCount, setShareCount] = useState(post.share_count || 0)
-  const [saved, setSaved] = useState(!!post.is_saved)
-  const [saveCount, setSaveCount] = useState(post.save_count || 0)
-  const [following, setFollowing] = useState(!!post.is_following)
+  // Viewer state comes from the shared post-state store when known: the
+  // queue snapshot may be stale (liked in the viewer, closed, reopened
+  // from the same list). A reaction from the feed also shows a red heart.
+  const knownState = getPostState(post.id)
+  const [liked, setLiked] = useState(knownState?.is_liked ?? !!post.is_liked)
+  const [myReaction, setMyReaction] = useState<string | null>(knownState?.my_reaction ?? post.my_reaction ?? null)
+  const [likeCount, setLikeCount] = useState(knownState?.like_count ?? post.like_count ?? 0)
+  const [commentCount, setCommentCount] = useState(knownState?.comment_count ?? post.comment_count ?? 0)
+  const [shareCount, setShareCount] = useState(knownState?.share_count ?? post.share_count ?? 0)
+  const [saved, setSaved] = useState(knownState?.is_saved ?? !!post.is_saved)
+  const [saveCount, setSaveCount] = useState(knownState?.save_count ?? post.save_count ?? 0)
+  const [following, setFollowing] = useState(knownState?.is_following ?? !!post.is_following)
   const [followRequested, setFollowRequested] = useState(false)
   const [paused, setPaused] = useState(false)
   const [pauseFlash, setPauseFlash] = useState<'play' | 'pause' | null>(null)
@@ -261,43 +267,106 @@ export function ReelCard({ post, active, muted, onToggleMute, onOpenComments, on
     setCommentCount(p.comment_count)
     setShareCount(p.share_count)
     setSaveCount(p.save_count)
+    setPostState(post.id, {
+      like_count: p.like_count, comment_count: p.comment_count,
+      share_count: p.share_count, save_count: p.save_count,
+    })
   }), [post.id])
 
   // Comment count also arrives via the sheet's onCountChange (parent post).
   useEffect(() => { setCommentCount(post.comment_count || 0) }, [post.comment_count])
 
+  // Stay in sync with the shared store: toggles on other surfaces (feed
+  // card, another viewer session) and fresh fetches (tab switch reuses
+  // this component by key, so useState initializers do not re-run).
+  useEffect(() => subscribePostState((id, st) => {
+    if (id !== post.id) return
+    if (st.is_liked !== undefined) setLiked(st.is_liked)
+    if (st.my_reaction !== undefined) setMyReaction(st.my_reaction)
+    if (st.is_saved !== undefined) setSaved(st.is_saved)
+    if (st.is_following !== undefined) setFollowing(st.is_following)
+    if (st.like_count !== undefined) setLikeCount(st.like_count)
+    if (st.save_count !== undefined) setSaveCount(st.save_count)
+    if (st.share_count !== undefined) setShareCount(st.share_count)
+    if (st.comment_count !== undefined) setCommentCount(st.comment_count)
+  }), [post.id])
+
+  // Stay in sync with the shared store: toggles on other surfaces (feed
+  // card, another viewer session) and fresh fetches (tab switch reuses
+  // this component by key, so useState initializers do not re-run).
+  useEffect(() => subscribePostState((id, st) => {
+    if (id !== post.id) return
+    if (st.is_liked !== undefined) setLiked(st.is_liked)
+    if (st.my_reaction !== undefined) setMyReaction(st.my_reaction)
+    if (st.is_saved !== undefined) setSaved(st.is_saved)
+    if (st.is_following !== undefined) setFollowing(st.is_following)
+    if (st.like_count !== undefined) setLikeCount(st.like_count)
+    if (st.save_count !== undefined) setSaveCount(st.save_count)
+    if (st.share_count !== undefined) setShareCount(st.share_count)
+    if (st.comment_count !== undefined) setCommentCount(st.comment_count)
+  }), [post.id])
+
   useEffect(() => onSocket('user:follow', (p) => {
     if (p.followerId !== me?.id || p.followingId !== post.user_id) return
     setFollowing(p.status === 'following')
     setFollowRequested(p.status === 'requested')
-  }), [me?.id, post.user_id])
+    setPostState(post.id, { is_following: p.status === 'following' })
+  }), [me?.id, post.user_id, post.id])
 
+  const heartRed = liked || !!myReaction
   const toggleLike = useCallback(async (forceLike = false) => {
-    if (forceLike && liked) return
+    if (forceLike && (liked || myReaction)) return
+    // Reacted from the feed but never plain-liked: tapping the red heart
+    // removes the reaction (same as the feed card), it does not add a like.
+    if (!forceLike && !liked && myReaction) {
+      const prevReaction = myReaction
+      setMyReaction(null)
+      setPostState(post.id, { my_reaction: null })
+      try {
+        await api.unreactPost(post.id)
+      } catch (e) {
+        setMyReaction(prevReaction)
+        setPostState(post.id, { my_reaction: prevReaction })
+        toast(e instanceof Error ? e.message : 'Like failed', 'error')
+      }
+      return
+    }
     const next = forceLike ? true : !liked
+    const nextCount = Math.max(0, likeCount + (next ? 1 : -1))
     setLiked(next)
-    setLikeCount((c) => Math.max(0, c + (next ? 1 : -1)))
+    setLikeCount(nextCount)
+    setPostState(post.id, { is_liked: next, like_count: nextCount })
     try {
       const res = (next ? await api.likePost(post.id) : await api.unlikePost(post.id)) as { like_count?: number }
-      if (typeof res?.like_count === 'number') setLikeCount(res.like_count)
+      if (typeof res?.like_count === 'number') {
+        setLikeCount(res.like_count)
+        setPostState(post.id, { like_count: res.like_count })
+      }
     } catch (e) {
       setLiked(!next)
-      setLikeCount((c) => Math.max(0, c + (next ? -1 : 1)))
+      setLikeCount(likeCount)
+      setPostState(post.id, { is_liked: !next, like_count: likeCount })
       toast(e instanceof Error ? e.message : 'Like failed', 'error')
     }
-  }, [liked, post.id, toast])
+  }, [liked, myReaction, likeCount, post.id, toast])
 
   const toggleSave = async () => {
     const next = !saved
+    const nextCount = Math.max(0, saveCount + (next ? 1 : -1))
     setSaved(next)
-    setSaveCount((c) => Math.max(0, c + (next ? 1 : -1)))
+    setSaveCount(nextCount)
+    setPostState(post.id, { is_saved: next, save_count: nextCount })
     try {
       const res = (next ? await api.savePost(post.id) : await api.unsavePost(post.id)) as { save_count?: number }
-      if (typeof res?.save_count === 'number') setSaveCount(res.save_count)
+      if (typeof res?.save_count === 'number') {
+        setSaveCount(res.save_count)
+        setPostState(post.id, { save_count: res.save_count })
+      }
       toast(next ? 'Saved' : 'Removed from saved', 'success')
     } catch (e) {
       setSaved(!next)
-      setSaveCount((c) => Math.max(0, c + (next ? -1 : 1)))
+      setSaveCount(saveCount)
+      setPostState(post.id, { is_saved: !next, save_count: saveCount })
       toast(e instanceof Error ? e.message : 'Save failed', 'error')
     }
   }
@@ -306,14 +375,19 @@ export function ReelCard({ post, active, muted, onToggleMute, onOpenComments, on
     if (isOwn) return
     const wasFollowing = following
     setFollowing(!wasFollowing)
+    setPostState(post.id, { is_following: !wasFollowing })
     try {
       if (wasFollowing) await api.unfollow(post.user_id)
       else {
         const res = (await api.follow(post.user_id)) as { status?: string }
-        if (res?.status === 'requested') { setFollowing(false); setFollowRequested(true) }
+        if (res?.status === 'requested') {
+          setFollowing(false); setFollowRequested(true)
+          setPostState(post.id, { is_following: false })
+        }
       }
     } catch (e) {
       setFollowing(wasFollowing)
+      setPostState(post.id, { is_following: wasFollowing })
       toast(e instanceof Error ? e.message : 'Follow failed', 'error')
     }
   }
@@ -522,8 +596,8 @@ export function ReelCard({ post, active, muted, onToggleMute, onOpenComments, on
           )}
         </span>
         <RailButton ariaLabel="Like" count={likeCount} onClick={() => toggleLike()}>
-          <span key={String(liked)} className="animate-reaction-pop">
-            {liked
+          <span key={String(heartRed)} className="animate-reaction-pop">
+            {heartRed
               ? <IconHeartFilled size={30} className="text-rose-500 drop-shadow-[0_2px_10px_rgb(244_63_94/0.55)]" />
               : <IconHeart size={30} />}
           </span>

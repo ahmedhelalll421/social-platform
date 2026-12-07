@@ -98,7 +98,9 @@ async function postSummary(row, viewerId, depth = 0) {
     reactions: reactions.reduce((acc, r) => ({ ...acc, [r.type]: r._count._all }), {}),
     my_reaction: myReaction,
     liked,
+    is_liked: liked,
     saved,
+    is_saved: saved,
     reposted,
     my_repost: myRepost,
   };
@@ -443,7 +445,7 @@ router.get('/:username', optionalAuth, async (req, res, next) => {
     if (!target || target.deleted_at || (!target.is_active && !viewerIsAdmin && req.userId !== target.id)) throw notFound('User not found');
     const viewerId = req.userId || null;
     if (viewerId && (await isBlockedBetween(viewerId, target.id))) throw notFound('User not found');
-    const isFollowing = viewerId ? await follows(viewerId, target.id) : false;
+    const isFollowing = viewerId && viewerId !== target.id ? await follows(viewerId, target.id) : false;
     const pendingRequest = viewerId
       ? !!(await prisma.followRequest.findFirst({
           where: { requester_id: viewerId, target_id: target.id, status: 'pending' },

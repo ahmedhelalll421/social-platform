@@ -2918,6 +2918,33 @@ describe('sounds — original registration, reuse, sound page, studio edit_meta'
     expect(missing.status).toBe(404);
   });
 
+  it('sound page reels + single post carry viewer like/save/follow state (heart stays red on re-enter)', async () => {
+    await request(app).post(`/api/posts/${reel.id}/like`).set(auth(reuser.token));
+    await request(app).post(`/api/posts/${reel.id}/save`).set(auth(reuser.token));
+    await request(app).post(`/api/users/${creator.id}/follow`).set(auth(reuser.token));
+
+    const page = await request(app).get(`/api/sounds/${soundId}`).set(auth(reuser.token));
+    const row = page.body.reels.items.find((r) => r.id === reel.id);
+    expect(row.is_liked).toBe(true);
+    expect(row.liked).toBe(true);
+    expect(row.is_saved).toBe(true);
+    expect(row.is_following).toBe(true);
+    expect(row.like_count).toBeGreaterThanOrEqual(1);
+    expect(typeof row.share_count).toBe('number');
+    expect(typeof row.save_count).toBe('number');
+
+    const single = await request(app).get(`/api/posts/${reel.id}`).set(auth(reuser.token));
+    expect(single.body.is_liked).toBe(true);
+    expect(single.body.is_saved).toBe(true);
+    expect(single.body.is_following).toBe(true);
+
+    const followingFeed = await request(app).get('/api/videos/following?limit=50').set(auth(reuser.token));
+    const frow = followingFeed.body.items.find((r) => r.id === reel.id);
+    expect(frow.is_liked).toBe(true);
+    expect(frow.is_saved).toBe(true);
+    expect(frow.is_following).toBe(true);
+  });
+
   it('reusing a sound links the new reel, bumps usage, keeps edit_meta', async () => {
     const editMeta = JSON.stringify({
       trim_start: 1, trim_end: 8, speed: 1.5, filter: 'vivid',

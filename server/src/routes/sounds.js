@@ -204,9 +204,22 @@ router.get('/:id', asyncHandler(async (req, res) => {
       visible.push(p);
     }
   }
+  const pagePosts = visible.slice(offset, offset + limit);
+  const pageIds = pagePosts.map((p) => p.id);
+  const [myLikes, mySaves, myFollows] = await Promise.all([
+    prisma.like.findMany({ where: { user_id: req.user.id, post_id: { in: pageIds } }, select: { post_id: true } }),
+    prisma.savedPost.findMany({ where: { user_id: req.user.id, post_id: { in: pageIds } }, select: { post_id: true } }),
+    prisma.follow.findMany({
+      where: { follower_id: req.user.id, following_id: { in: [...new Set(pagePosts.map((p) => p.user_id))] } },
+      select: { following_id: true },
+    }),
+  ]);
+  const likedIds = new Set(myLikes.map((r) => r.post_id));
+  const savedIds = new Set(mySaves.map((r) => r.post_id));
+  const followingIds = new Set(myFollows.map((r) => r.following_id));
   const reels = [];
-  for (const p of visible.slice(offset, offset + limit)) {
-    const [author, media, likes, comments] = await Promise.all([
+  for (const p of pagePosts) {
+    const [author, media, likes, comments, shares, saves] = await Promise.all([
       prisma.user.findUnique({
         where: { id: p.user_id },
         select: { id: true, username: true, display_name: true, avatar_url: true, is_verified: true },
@@ -218,11 +231,19 @@ router.get('/:id', asyncHandler(async (req, res) => {
       }),
       prisma.like.count({ where: { post_id: p.id } }),
       prisma.comment.count({ where: { post_id: p.id } }),
+      prisma.share.count({ where: { post_id: p.id } }),
+      prisma.savedPost.count({ where: { post_id: p.id } }),
     ]);
     reels.push({
       id: p.id, user_id: p.user_id, caption: p.caption, media_type: p.media_type,
       visibility: p.visibility, view_count: p.view_count, like_count: likes,
-      comment_count: comments, author: authorSummary(author), media, created_at: p.created_at,
+      comment_count: comments, share_count: shares, save_count: saves,
+      // Viewer state: without these the reel heart/bookmark/follow reset
+      // to white when a reel is opened from its sound page.
+      liked: likedIds.has(p.id), is_liked: likedIds.has(p.id),
+      saved: savedIds.has(p.id), is_saved: savedIds.has(p.id),
+      is_following: followingIds.has(p.user_id),
+      author: authorSummary(author), media, created_at: p.created_at,
     });
   }
   const metrics = await soundMetrics([sound], req.user.id);

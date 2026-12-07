@@ -88,7 +88,10 @@ async function serializePost(row, viewerId, depth = 0) {
     media,
     reactions,
     liked: false,
+    is_liked: false,
     saved: false,
+    is_saved: false,
+    is_following: false,
     my_reaction: null,
     reposted: null,
     my_repost: false,
@@ -100,7 +103,7 @@ async function serializePost(row, viewerId, depth = 0) {
     out.reposted = origRow && (await canView(origRow, viewerId)) ? await serializePost(origRow, viewerId, 1) : null;
   }
   if (viewerId) {
-    const [liked, saved, r, mine] = await Promise.all([
+    const [liked, saved, r, mine, followingAuthor] = await Promise.all([
       prisma.like.findUnique({
         where: { user_id_post_id: { user_id: viewerId, post_id: row.id } },
         select: { id: true },
@@ -117,9 +120,13 @@ async function serializePost(row, viewerId, depth = 0) {
         where: { user_id: viewerId, repost_of_id: row.id },
         select: { id: true },
       }),
+      viewerId === row.user_id ? Promise.resolve(false) : follows(viewerId, row.user_id),
     ]);
     out.liked = !!liked;
+    out.is_liked = !!liked;
     out.saved = !!saved;
+    out.is_saved = !!saved;
+    out.is_following = !!followingAuthor;
     out.my_reaction = r ? r.type : null;
     out.my_repost = !!mine;
   }

@@ -75,6 +75,13 @@ export default function Navbar() {
     </span>
   )
 
+  const topBarBtn = ({ isActive }: { isActive: boolean }) =>
+    `flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-all duration-150 active:scale-90 ${
+      isActive
+        ? 'bg-brand-500/12 text-brand-600 ring-1 ring-inset ring-brand-500/25 dark:bg-brand-500/20 dark:text-brand-300 dark:ring-brand-400/30'
+        : 'bg-zinc-900/[0.045] text-ink-2 ring-1 ring-inset ring-zinc-900/[0.04] hover:bg-zinc-900/[0.08] hover:text-ink dark:bg-white/[0.07] dark:text-zinc-200 dark:ring-white/[0.06] dark:hover:bg-white/[0.12] dark:hover:text-white'
+    }`
+
   const navItem = ({ isActive }: { isActive: boolean }) =>
     `group relative flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-[15px] font-medium transition-all duration-150 active:scale-[0.98] ${
       isActive
@@ -163,31 +170,41 @@ export default function Navbar() {
 
       {/* ---------- Mobile top bar ---------- */}
       <header className="glass sticky top-0 z-40 border-b border-line/70 lg:hidden dark:border-zinc-800/70">
-        <div className="flex items-center gap-2 px-3 py-2.5">
-          <Link to="/" className="flex items-center gap-2">
+        <div className="flex h-[57px] items-center gap-2 px-3">
+          <Link to="/" className="flex shrink-0 items-center gap-2" aria-label="Social home">
             <Logo size={34} />
             <span className="hidden text-lg font-extrabold tracking-tight min-[400px]:block">Social</span>
           </Link>
-          <div className="ml-auto flex items-center gap-0.5">
-            <Link to="/search" aria-label="Search" className="icon-btn"><IconSearch size={21} /></Link>
+          {/* Uniform circular icon buttons: same 40px hit area, 20px icon,
+              subtle surface, brand-tinted active state. */}
+          <div className="ml-auto flex items-center gap-1.5">
+            <NavLink to="/search" aria-label="Search" title="Search" className={topBarBtn}>
+              <IconSearch size={20} />
+            </NavLink>
             {isAdmin && (
-              <Link to="/admin?tab=verification" aria-label="Admin — pending verification requests" className="icon-btn relative">
-                <IconShield size={21} />
+              <NavLink to="/admin?tab=verification" aria-label="Admin — pending verification requests" title="Admin" className={({ isActive }) => `${topBarBtn({ isActive })} relative`}>
+                <IconShield size={20} />
                 {adminPending > 0 && (
                   <span className="badge-count absolute -right-0.5 -top-0.5 !h-4 !min-w-4 px-1 !text-[10px] animate-pop-in">
                     {adminPending > 99 ? '99+' : adminPending}
                   </span>
                 )}
-              </Link>
+              </NavLink>
             )}
-            <Link to="/groups" aria-label="Groups" className="icon-btn"><IconUsers size={21} /></Link>
-            <button onClick={toggle} aria-label="Toggle dark mode" className="icon-btn">
-              {dark ? <IconSun size={21} /> : <IconMoon size={21} />}
+            <NavLink to="/groups" aria-label="Groups" title="Groups" className={topBarBtn}>
+              <IconUsers size={20} />
+            </NavLink>
+            <button onClick={toggle} aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'} title={dark ? 'Light mode' : 'Dark mode'}
+              className={topBarBtn({ isActive: false })}>
+              {dark ? <IconSun size={20} /> : <IconMoon size={20} />}
             </button>
-            <Link to="/settings" aria-label="Settings" title="Settings" className="icon-btn"><IconSettings size={21} /></Link>
-            <Link to={user ? `/profile/${user.username}` : '/login'} aria-label="My profile" className="ml-1 transition-transform active:scale-95">
-              <Avatar user={user} size={32} />
-            </Link>
+            <NavLink to="/settings" aria-label="Settings" title="Settings" className={topBarBtn}>
+              <IconSettings size={20} />
+            </NavLink>
+            <NavLink to={user ? `/profile/${user.username}` : '/login'} aria-label="My profile" title="My profile"
+              className={({ isActive }) => `ml-0.5 shrink-0 rounded-full transition-all duration-150 active:scale-95 ${isActive ? 'ring-2 ring-brand-500 ring-offset-2 ring-offset-surface dark:ring-offset-zinc-950' : 'ring-1 ring-zinc-900/10 hover:ring-zinc-900/20 dark:ring-white/15 dark:hover:ring-white/30'}`}>
+              <Avatar user={user} size={36} />
+            </NavLink>
           </div>
         </div>
       </header>
