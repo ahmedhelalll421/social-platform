@@ -2631,6 +2631,13 @@ describe('reports — facebook-style flow, grouping, auto-hide, outcomes', () =>
     const crep = await request(app).post('/api/reports').set(auth(reporter.token))
       .send({ target_type: 'comment', target_id: commentRes.body.id, category: 'harassment' });
     expect(crep.status).toBe(201);
+    // Video/reel target (regression: legacy CHECK constraint rejected 'video').
+    const reel = await db.post.create({
+      data: { user_id: author.id, caption: 'reported reel', media_type: 'video' },
+    });
+    const vrep = await request(app).post('/api/reports').set(auth(reporter.token))
+      .send({ target_type: 'video', target_id: reel.id, category: 'nudity' });
+    expect(vrep.status).toBe(201);
     const mine = await request(app).get('/api/reports/mine').set(auth(reporter.token));
     expect(mine.status).toBe(200);
     expect(mine.body.items.length).toBeGreaterThan(0);
