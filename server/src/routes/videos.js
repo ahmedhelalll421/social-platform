@@ -238,7 +238,18 @@ router.get('/foryou', asyncHandler(async (req, res) => {
     sessionSeed: sessionId || `${req.user.id}:${new Date().toISOString().slice(0, 10)}`,
     excludeSessionSeen: page > 1 && !!sessionId,
   });
-  const items = await serializeRanked(db, req.user.id, ranked.slice(offset, offset + limit));
+  // Page 2+ excludes this session's watched reels from the pool, so the
+  // raw offset would skip unseen items. Shift it by the seen count.
+  let effectiveOffset = offset;
+  if (page > 1 && sessionId) {
+    const seenCount = await db.reelWatchEvent.count({
+      where: { user_id: req.user.id, session_id: sessionId },
+    }).catch(() => 0);
+    effectiveOffset = Math.max(0, offset - seenCount);
+  }
+  const items = await serializeRanked(
+    db, req.user.id, ranked.slice(effectiveOffset, effectiveOffset + limit),
+  );
   return paginated(res, items, ranked.length, page, limit);
 }));
 
