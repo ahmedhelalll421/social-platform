@@ -5,6 +5,7 @@ import type { Post } from '../lib/types'
 import { EmptyState, ErrorState, Spinner, normalizePage } from '../components/ui'
 import { ReelCard, ReelCommentsSheet } from '../components/ReelViewer'
 import { flushWatchEvents, reelSessionId } from '../lib/watchEvents'
+import { IconClapperboard } from '../components/icons'
 
 type Tab = 'foryou' | 'following' | 'trending'
 
@@ -73,12 +74,12 @@ export default function Reels() {
     <div className="mx-auto flex h-[calc(100dvh-57px-64px)] max-w-md flex-col lg:h-[calc(100dvh-57px)]">
       <div className="glass z-30 flex shrink-0 justify-center gap-1 border-b border-line/60 px-2 py-2 dark:border-zinc-800/60">
         <Link to="/studio" aria-label="Reels studio · استديو الريلز"
-          className="mr-1 flex items-center gap-1 rounded-full bg-rose-500 px-3 py-1.5 text-sm font-bold text-white shadow-lg transition-transform active:scale-95">
-          🎬 Studio
+          className="mr-1 flex min-h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-rose-500 px-3 py-1.5 text-sm font-bold text-white shadow-lg transition-transform active:scale-95">
+          <IconClapperboard size={17} /> Studio
         </Link>
         {tabs.map((t) => (
           <button key={t.id} onClick={() => setTab(t.id)}
-            className={`rounded-full px-4 py-1.5 text-sm font-semibold transition-all active:scale-95 ${tab === t.id ? 'bg-gradient-to-b from-brand-500 to-brand-600 text-white shadow-brand' : 'muted hover:bg-surface-2 hover:text-ink dark:hover:bg-zinc-800 dark:hover:text-zinc-100'}`}>
+            className={`min-h-9 whitespace-nowrap rounded-full px-3 py-1.5 text-sm font-semibold transition-all active:scale-95 sm:px-4 ${tab === t.id ? 'bg-gradient-to-b from-brand-500 to-brand-600 text-white shadow-brand' : 'muted hover:bg-surface-2 hover:text-ink dark:hover:bg-zinc-800 dark:hover:text-zinc-100'}`}>
             {t.label}
           </button>
         ))}

@@ -6,7 +6,7 @@ import { useToast } from '../context/ToastContext'
 import { compressImage } from '../lib/image'
 import ComposerForm from '../components/ComposerForm'
 import { useMentionAutocomplete } from '../components/MentionAutocomplete'
-import { IconImage, IconMic } from '../components/icons'
+import { IconClapperboard, IconImage, IconMic, IconPenSquare, IconStory } from '../components/icons'
 
 /**
  * /create — post mode renders the Facebook-style ComposerForm (audience,
@@ -74,18 +74,31 @@ export default function Create() {
     } finally { setBusy(false) }
   }
 
+  const activeIndex = storyMode ? 2 : 0
+  const tabClass = (active: boolean) =>
+    `relative z-10 flex min-h-11 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-2 text-sm font-bold transition-colors duration-200 active:scale-[0.97] ${
+      active ? 'text-white' : 'text-ink-2 hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-100'
+    }`
   const createTabs = (
-    <div className="mt-4 flex gap-1.5">
-      <span className={`rounded-full px-4 py-2 text-sm font-bold ${!storyMode ? 'bg-gradient-to-b from-brand-500 to-brand-600 text-white shadow-brand' : 'bg-surface-2 muted dark:bg-zinc-800'}`}>
-        <Link to="/create">Post · بوست</Link>
-      </span>
-      <Link to="/studio" className="rounded-full bg-rose-500 px-4 py-2 text-sm font-bold text-white shadow-lg transition-transform active:scale-95">
-        🎬 Reel studio · استديو الريلز
+    <nav aria-label="Create · إنشاء" className="relative mt-4 grid grid-cols-3 rounded-full bg-surface-2 p-1 ring-1 ring-inset ring-line dark:bg-zinc-800/80 dark:ring-zinc-700/60">
+      <span aria-hidden className="absolute inset-y-1 left-1 w-[calc((100%-0.5rem)/3)] rounded-full bg-gradient-to-b from-brand-500 to-brand-600 shadow-brand transition-transform duration-300 ease-out"
+        style={{ transform: `translateX(${activeIndex * 100}%)` }} />
+      <Link to="/create" aria-label="Post · بوست" aria-current={!storyMode ? 'page' : undefined} className={tabClass(!storyMode)}>
+        <IconPenSquare size={18} className="shrink-0" />
+        <span>بوست</span>
+        <span className={`hidden text-[11px] font-semibold min-[420px]:inline ${!storyMode ? 'text-white/75' : 'text-ink-3 dark:text-zinc-500'}`}>Post</span>
       </Link>
-      <span className={`rounded-full px-4 py-2 text-sm font-bold ${storyMode ? 'bg-gradient-to-b from-brand-500 to-brand-600 text-white shadow-brand' : 'bg-surface-2 muted dark:bg-zinc-800'}`}>
-        <Link to="/create?story=1">Story · ستوري</Link>
-      </span>
-    </div>
+      <Link to="/studio" aria-label="Reel studio · استديو الريلز" className={tabClass(false)}>
+        <IconClapperboard size={19} className="shrink-0 text-rose-500" />
+        <span>ريلز</span>
+        <span className="hidden text-[11px] font-semibold text-ink-3 min-[420px]:inline dark:text-zinc-500">Studio</span>
+      </Link>
+      <Link to="/create?story=1" aria-label="Story · ستوري" aria-current={storyMode ? 'page' : undefined} className={tabClass(storyMode)}>
+        <IconStory size={19} className="shrink-0" />
+        <span>ستوري</span>
+        <span className={`hidden text-[11px] font-semibold min-[420px]:inline ${storyMode ? 'text-white/75' : 'text-ink-3 dark:text-zinc-500'}`}>Story</span>
+      </Link>
+    </nav>
   )
 
   if (!storyMode) {
@@ -106,6 +119,7 @@ export default function Create() {
   return (
     <div className="mx-auto max-w-2xl px-3 py-4 animate-fade-in sm:px-4 sm:py-5">
       <h1 className="page-title">Create a story</h1>
+      {createTabs}
       <form className="card mt-4 space-y-4 p-5 sm:p-6" onSubmit={publishStory}>
         <div>
           <label className="label">Story caption (optional)</label>

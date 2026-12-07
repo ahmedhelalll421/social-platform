@@ -286,7 +286,7 @@ export default function Profile() {
         {(['posts', 'videos', 'saved', 'liked'] as Tab[]).map((t) => (
           <button key={t} onClick={() => changeTab(t)}
             className={`tab-btn capitalize ${tab === t ? 'tab-btn-active' : ''}`}>
-            {t === 'posts' ? 'Posts' : t === 'videos' ? 'Videos · فيديوهات' : t === 'saved' ? 'Saved' : 'Liked'}
+            {t === 'posts' ? 'Posts' : t === 'videos' ? 'Videos' : t === 'saved' ? 'Saved' : 'Liked'}
           </button>
         ))}
       </div>

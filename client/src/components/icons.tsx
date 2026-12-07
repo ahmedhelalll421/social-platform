@@ -23,6 +23,15 @@ export const IconHome = (p: P) => (
 export const IconFilm = (p: P) => (
   <svg {...base(p)}><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M7.5 4v16M17 4v16M3 9h4.5M3 15h4.5M16.5 9H21M16.5 15H21" /></svg>
 )
+export const IconPenSquare = (p: P) => (
+  <svg {...base(p)}><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
+)
+export const IconClapperboard = (p: P) => (
+  <svg {...base(p)}><path d="m3.5 9.5 1-4.2A2 2 0 0 1 6.9 3.8l11.6 2.7a2 2 0 0 1 1.5 2.4l-1 4.1" /><path d="M3.5 9.5h17V18a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z" /><path d="m7.5 5 2.8 4.5M12.5 6.2l2.8 4.3M17.5 7.4l1.6 2.6" /><path d="m10.5 12.8 4.5 2.7-4.5 2.7Z" fill="currentColor" stroke="none" /></svg>
+)
+export const IconStory = (p: P) => (
+  <svg {...base(p)}><circle cx="12" cy="12" r="8.5" strokeDasharray="3.2 2.4" /><path d="M12 8.5v7M8.5 12h7" /></svg>
+)
 export const IconCompass = (p: P) => (
   <svg {...base(p)}><circle cx="12" cy="12" r="9" /><path d="m15.5 8.5-2 5-5 2 2-5z" /></svg>
 )
