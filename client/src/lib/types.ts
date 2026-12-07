@@ -19,6 +19,7 @@ export interface User {
   verified_permanent?: boolean
   verification_trial_ends_at?: string | null
   role?: string
+  deleted_at?: string | null
   followers_count?: number
   following_count?: number
   posts_count?: number
@@ -296,9 +297,24 @@ export interface AuditLog {
   id: number
   user_id?: number | null
   action: string
-  details?: string | null
+  details?: Record<string, unknown> | string | null
   ip?: string | null
   created_at: string
+  actor?: User | null
+  target?: User | null
+}
+
+export interface AdminOverview {
+  kpis: {
+    users_total: number; users_active: number
+    new_users_today: number; new_users_week: number
+    posts: number; videos: number; comments: number; likes: number; groups: number
+    reports_open: number; verification_pending: number
+    trials_active: number; sessions_active: number
+  }
+  series: { date: string; signups: number; posts: number }[]
+  recent_activity: AuditLog[]
+  health: { api: string; db: string; uptime_seconds: number; time: string }
 }
 
 export interface AdminStats {

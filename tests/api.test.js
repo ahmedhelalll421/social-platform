@@ -2643,3 +2643,47 @@ describe('reports — facebook-style flow, grouping, auto-hide, outcomes', () =>
     expect(mine.body.items.length).toBeGreaterThan(0);
   });
 });
+
+describe('admin dashboard — overview KPIs, deleted filter, readable logs', () => {
+  let admin; let ghost; let plain;
+  beforeAll(async () => {
+    admin = await register('dashadmin', 'dashadmin@test.local', 'Dash123!');
+    await db.user.update({ where: { id: admin.id }, data: { role: 'super_admin' } });
+    ghost = await register('dashghost', 'dashghost@test.local', 'Dash123!');
+    plain = await register('dashplain', 'dashplain@test.local', 'Dash123!');
+    await db.user.update({ where: { id: ghost.id }, data: { deleted_at: new Date() } });
+  });
+
+  it('overview returns numeric KPIs, 30-day series, queues, health', async () => {
+    const res = await request(app).get('/api/admin/overview').set(auth(admin.token));
+    expect(res.status).toBe(200);
+    for (const k of ['users_total', 'new_users_today', 'new_users_week', 'posts', 'comments',
+      'likes', 'reports_open', 'verification_pending', 'trials_active']) {
+      expect(typeof res.body.kpis[k]).toBe('number');
+    }
+    expect(res.body.series).toHaveLength(30);
+    expect(res.body.series[29]).toHaveProperty('signups');
+    expect(res.body.health.db).toBe('ok');
+    expect(Array.isArray(res.body.recent_activity)).toBe(true);
+    const denied = await request(app).get('/api/admin/overview').set(auth(plain.token));
+    expect(denied.status).toBe(403);
+  });
+
+  it('users list hides deleted by default, include_deleted shows them', async () => {
+    const def = await request(app).get('/api/admin/users?limit=100').set(auth(admin.token));
+    expect(def.body.items.some((u) => u.id === ghost.id)).toBe(false);
+    const inc = await request(app).get('/api/admin/users?limit=100&include_deleted=1').set(auth(admin.token));
+    expect(inc.body.items.some((u) => u.id === ghost.id)).toBe(true);
+  });
+
+  it('audit logs are enriched with actor/target and parsed details', async () => {
+    await request(app).post(`/api/admin/users/${plain.id}/activate-trial`).set(auth(admin.token));
+    const res = await request(app).get('/api/admin/audit-logs').set(auth(admin.token));
+    expect(res.status).toBe(200);
+    const row = res.body.items.find((l) => l.action === 'admin.user.activate_trial');
+    expect(row).toBeTruthy();
+    expect(row.actor.username).toBe('dashadmin');
+    expect(row.target.username).toBe('dashplain');
+    expect(typeof row.details).toBe('object');
+  });
+});

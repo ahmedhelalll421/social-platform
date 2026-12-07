@@ -554,7 +554,8 @@ export const api = {
 
   // ---- Admin ----
   adminStats: () => request<AdminStats>('/api/admin/stats'),
-  adminUsers: (page = 1) => request<Page<User>>(`/api/admin/users${q({ page })}`),
+  adminOverview: () => request<import('./types').AdminOverview>('/api/admin/overview'),
+  adminUsers: (page = 1, includeDeleted = false) => request<Page<User>>(`/api/admin/users${q({ page, include_deleted: includeDeleted ? 1 : undefined })}`),
   suspendUser: (id: number) => request(`/api/admin/users/${id}/suspend`, { method: 'POST' }),
   banUser: (id: number) => request(`/api/admin/users/${id}/ban`, { method: 'POST' }),
   restoreUser: (id: number) => request(`/api/admin/users/${id}/restore`, { method: 'POST' }),

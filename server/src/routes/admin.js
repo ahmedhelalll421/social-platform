@@ -83,6 +83,82 @@ router.get('/stats', readOnly, asyncHandler(async (req, res) => {
   });
 }));
 
+// GET /admin/overview — dashboard KPIs, 30-day series, queues, activity, health.
+router.get('/overview', readOnly, asyncHandler(async (req, res) => {
+  const db = getDb();
+  const now = new Date();
+  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const weekAgo = new Date(now.getTime() - 7 * 24 * 3600 * 1000);
+  const thirtyAgo = new Date(startToday.getTime() - 29 * 24 * 3600 * 1000);
+  const alive = { deleted_at: null };
+  const [
+    usersTotal, usersActive, newToday, newWeek, posts, videos, comments, likes,
+    groups, reportsOpen, verificationPending, trialsActive, sessionsActive,
+    signupRows, postRows, recentLogs,
+  ] = await Promise.all([
+    db.user.count({ where: alive }),
+    db.user.count({ where: { ...alive, is_active: true, is_banned: false } }),
+    db.user.count({ where: { ...alive, created_at: { gte: startToday } } }),
+    db.user.count({ where: { ...alive, created_at: { gte: weekAgo } } }),
+    db.post.count({ where: { is_draft: false } }),
+    db.post.count({ where: { media_type: 'video', is_draft: false } }),
+    db.comment.count(),
+    db.like.count(),
+    db.group.count(),
+    db.report.count({ where: { status: 'open' } }),
+    db.verificationRequest.count({ where: { status: 'pending' } }),
+    db.user.count({ where: { ...alive, verification_trial_ends_at: { gt: now }, verified_permanent: false } }),
+    db.session.count({ where: { revoked: false } }),
+    db.user.findMany({ where: { created_at: { gte: thirtyAgo } }, select: { created_at: true } }),
+    db.post.findMany({ where: { created_at: { gte: thirtyAgo }, is_draft: false }, select: { created_at: true } }),
+    db.auditLog.findMany({ orderBy: [{ created_at: 'desc' }, { id: 'desc' }], take: 10 }),
+  ]);
+  const days = [];
+  for (let i = 29; i >= 0; i -= 1) {
+    const d = new Date(startToday.getTime() - i * 24 * 3600 * 1000);
+    days.push({ date: d.toISOString().slice(0, 10), signups: 0, posts: 0 });
+  }
+  const bucket = (rows, key) => {
+    for (const r of rows) {
+      const day = days.find((x) => x.date === new Date(r.created_at).toISOString().slice(0, 10));
+      if (day) day[key] += 1;
+    }
+  };
+  bucket(signupRows, 'signups');
+  bucket(postRows, 'posts');
+  const activity = [];
+  for (const r of recentLogs) activity.push(await enrichLog(db, r));
+  let dbOk = true;
+  try { await db.$queryRaw`SELECT 1`; } catch { dbOk = false; }
+  return res.json({
+    kpis: {
+      users_total: usersTotal, users_active: usersActive,
+      new_users_today: newToday, new_users_week: newWeek,
+      posts, videos, comments, likes, groups,
+      reports_open: reportsOpen, verification_pending: verificationPending,
+      trials_active: trialsActive, sessions_active: sessionsActive,
+    },
+    series: days,
+    recent_activity: activity,
+    health: { api: 'ok', db: dbOk ? 'ok' : 'error', uptime_seconds: Math.round(process.uptime()), time: nowIso() },
+  });
+}));
+
+/** Parse audit details + attach actor/target summaries for display. */
+async function enrichLog(db, r) {
+  let details = {};
+  try { details = r.details ? JSON.parse(r.details) : {}; } catch { details = {}; }
+  const targetId = details.targetUserId || null;
+  return {
+    id: r.id,
+    action: r.action,
+    details,
+    created_at: r.created_at,
+    actor: r.user_id ? await authorSummary(db, r.user_id) : null,
+    target: targetId ? await authorSummary(db, targetId) : null,
+  };
+}
+
 // GET /admin/users — moderator+.
 router.get('/users', moderator, asyncHandler(async (req, res) => {
   const db = getDb();
@@ -99,6 +175,9 @@ router.get('/users', moderator, asyncHandler(async (req, res) => {
     ];
   }
   if (['user', 'support', 'moderator', 'admin', 'super_admin'].includes(role)) where.role = role;
+  // Deleted accounts are hidden by default; ?include_deleted=1 or status=deleted shows them.
+  if (status === 'deleted') where.deleted_at = { not: null };
+  else if (req.query.include_deleted !== '1') where.deleted_at = null;
   if (status === 'banned') where.is_banned = true;
   if (status === 'suspended') { where.is_active = false; where.is_banned = false; }
   if (status === 'active') { where.is_active = true; where.is_banned = false; }
@@ -482,12 +561,7 @@ router.get('/audit-logs', moderator, asyncHandler(async (req, res) => {
     skip: offset,
   });
   const items = [];
-  for (const r of rows) {
-    items.push({
-      ...r,
-      user: r.user_id ? await authorSummary(db, r.user_id) : null,
-    });
-  }
+  for (const r of rows) items.push(await enrichLog(db, r));
   return paginated(res, items, total, page, limit);
 }));
 
