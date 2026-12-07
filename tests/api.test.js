@@ -2506,3 +2506,133 @@ describe('session security — profile links, CSRF, reuse, revoke, password chan
     }
   });
 });
+
+// ============================================================ reports + admin profile actions
+describe('reports — facebook-style flow, grouping, auto-hide, outcomes', () => {
+  let admin; let author; let reporter; let reporter2; let post;
+
+  beforeAll(async () => {
+    admin = await register('reportadmin', 'reportadmin@test.local', 'Report123!');
+    await db.user.update({ where: { id: admin.id }, data: { role: 'super_admin' } });
+    author = await register('reportauthor', 'reportauthor@test.local', 'Report123!');
+    reporter = await register('reporter1', 'reporter1@test.local', 'Report123!');
+    reporter2 = await register('reporter2', 'reporter2@test.local', 'Report123!');
+    post = await createTextPost(author.token, 'reported post caption');
+  });
+
+  it('admin grant/revoke/trial/role from profile endpoints; non-admin 403', async () => {
+    expect((await request(app).post(`/api/verification/admin/users/${author.id}/grant`).set(auth(reporter.token))).status).toBe(403);
+    expect((await request(app).post(`/api/admin/users/${author.id}/activate-trial`).set(auth(reporter.token))).status).toBe(403);
+    expect((await request(app).post(`/api/admin/users/${author.id}/role`).set(auth(reporter.token)).send({ role: 'admin' })).status).toBe(403);
+
+    const trial = await request(app).post(`/api/admin/users/${author.id}/activate-trial`).set(auth(admin.token));
+    expect(trial.status).toBe(200);
+    expect(trial.body.is_verified).toBe(true);
+
+    const grant = await request(app).post(`/api/verification/admin/users/${author.id}/grant`).set(auth(admin.token));
+    expect(grant.status).toBe(200);
+    expect(grant.body.is_verified).toBe(true);
+    const revoke = await request(app).post(`/api/verification/admin/users/${author.id}/revoke`).set(auth(admin.token));
+    expect(revoke.status).toBe(200);
+    expect(revoke.body.is_verified).toBe(false);
+
+    const role = await request(app).post(`/api/admin/users/${reporter2.id}/role`).set(auth(admin.token)).send({ role: 'moderator' });
+    expect(role.status).toBe(200);
+    expect(role.body.role).toBe('moderator');
+    await request(app).post(`/api/admin/users/${reporter2.id}/role`).set(auth(admin.token)).send({ role: 'user' });
+  });
+
+  it('report create + dedupe + self-report blocked + admin notified', async () => {
+    const first = await request(app).post('/api/reports').set(auth(reporter.token))
+      .send({ target_type: 'post', target_id: post.id, category: 'spam', details: 'looks like spam' });
+    expect(first.status).toBe(201);
+    const dup = await request(app).post('/api/reports').set(auth(reporter.token))
+      .send({ target_type: 'post', target_id: post.id, category: 'scam' });
+    expect(dup.status).toBe(200);
+    expect(dup.body.duplicate).toBe(true);
+    expect(dup.body.id).toBe(first.body.id);
+
+    const self = await request(app).post('/api/reports').set(auth(author.token))
+      .send({ target_type: 'post', target_id: post.id, category: 'spam' });
+    expect(self.status).toBe(400);
+
+    const adminNotifs = await db.notification.count({
+      where: { user_id: admin.id, type: 'report_new' },
+    });
+    expect(adminNotifs).toBeGreaterThan(0);
+    // Reporter identity never goes to the author.
+    const authorNotifs = await db.notification.count({
+      where: { user_id: author.id, type: 'report_new' },
+    });
+    expect(authorNotifs).toBe(0);
+  });
+
+  it('grouped queue shows target once with reporter count; dismiss notifies reporters', async () => {
+    await request(app).post('/api/reports').set(auth(reporter2.token))
+      .send({ target_type: 'post', target_id: post.id, category: 'harassment' });
+    const queue = await request(app).get('/api/admin/reports/grouped?status=open&type=post').set(auth(admin.token));
+    expect(queue.status).toBe(200);
+    const group = queue.body.items.find((g) => g.target_id === post.id);
+    expect(group).toBeTruthy();
+    expect(group.report_count).toBe(2);
+    expect(group.reporter_count).toBe(2);
+    expect(group.preview.title).toContain('reported post');
+    expect(group.owner.id).toBe(author.id);
+
+    const act = await request(app).post('/api/admin/reports/action').set(auth(admin.token))
+      .send({ target_type: 'post', target_id: post.id, action: 'dismiss' });
+    expect(act.status).toBe(200);
+    expect(act.body.reports_resolved).toBe(2);
+    for (const r of [reporter, reporter2]) {
+      const outcome = await db.notification.count({
+        where: { user_id: r.id, type: 'report_outcome' },
+      });
+      expect(outcome).toBeGreaterThan(0);
+    }
+    const openLeft = await db.report.count({
+      where: { target_type: 'post', target_id: post.id, status: 'open' },
+    });
+    expect(openLeft).toBe(0);
+  });
+
+  it('auto-hide at threshold hides content pending review; remove + restore work', async () => {
+    const put = await request(app).put('/api/admin/reports/settings').set(auth(admin.token))
+      .send({ auto_hide_threshold: 2 });
+    expect(put.status).toBe(200);
+    const p2 = await createTextPost(author.token, 'auto hide me');
+    await request(app).post('/api/reports').set(auth(reporter.token))
+      .send({ target_type: 'post', target_id: p2.id, category: 'violence' });
+    let row = await db.post.findUnique({ where: { id: p2.id } });
+    expect(row.moderation_hidden).toBe(false); // never on a single report
+    await request(app).post('/api/reports').set(auth(reporter2.token))
+      .send({ target_type: 'post', target_id: p2.id, category: 'violence' });
+    row = await db.post.findUnique({ where: { id: p2.id } });
+    expect(row.moderation_hidden).toBe(true);
+    // Hidden from other viewers, visible to author.
+    expect((await request(app).get(`/api/posts/${p2.id}`).set(auth(reporter.token))).status).not.toBe(200);
+    expect((await request(app).get(`/api/posts/${p2.id}`).set(auth(author.token))).status).toBe(200);
+
+    const restore = await request(app).post('/api/admin/reports/action').set(auth(admin.token))
+      .send({ target_type: 'post', target_id: p2.id, action: 'restore_content' });
+    expect(restore.status).toBe(200);
+    row = await db.post.findUnique({ where: { id: p2.id } });
+    expect(row.moderation_hidden).toBe(false);
+    await request(app).put('/api/admin/reports/settings').set(auth(admin.token))
+      .send({ auto_hide_threshold: 5 });
+  });
+
+  it('report account + comment targets work via unified endpoint', async () => {
+    const acc = await request(app).post('/api/reports').set(auth(reporter.token))
+      .send({ target_type: 'user', target_id: author.id, category: 'impersonation' });
+    expect(acc.status).toBe(201);
+    const commentRes = await request(app).post(`/api/posts/${post.id}/comments`)
+      .set(auth(author.token)).send({ body: 'reported comment' });
+    expect(commentRes.status).toBe(201);
+    const crep = await request(app).post('/api/reports').set(auth(reporter.token))
+      .send({ target_type: 'comment', target_id: commentRes.body.id, category: 'harassment' });
+    expect(crep.status).toBe(201);
+    const mine = await request(app).get('/api/reports/mine').set(auth(reporter.token));
+    expect(mine.status).toBe(200);
+    expect(mine.body.items.length).toBeGreaterThan(0);
+  });
+});

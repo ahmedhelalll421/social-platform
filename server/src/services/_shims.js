@@ -137,6 +137,7 @@ async function follows(db, followerId, followingId) {
 async function canViewPost(db, post, viewerId) {
   if (!post) return false;
   if (post.is_draft && post.user_id !== viewerId) return false;
+  if (post.moderation_hidden && post.user_id !== viewerId) return false;
   // Group posts are governed by the group's privacy: public groups are
   // open, private/hidden groups are members-only (search/explore use this
   // helper, so a private-group post can never surface globally).

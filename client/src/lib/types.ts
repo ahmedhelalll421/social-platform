@@ -14,8 +14,10 @@ export interface User {
   relationship?: string | null
   is_private?: boolean | number
   is_verified?: boolean | number
-  is_active?: number
-  is_banned?: number
+  is_active?: number | boolean
+  is_banned?: number | boolean
+  verified_permanent?: boolean
+  verification_trial_ends_at?: string | null
   role?: string
   followers_count?: number
   following_count?: number
@@ -254,9 +256,40 @@ export interface Report {
   reporter?: User
   target_type: string
   target_id: number
+  target_owner_id?: number | null
+  category?: string
   reason: string
+  details?: string | null
   status: 'open' | 'reviewed' | 'actioned' | 'dismissed'
+  resolution?: string | null
+  auto_flagged?: boolean
   created_at: string
+}
+
+export interface ReportGroup {
+  key: string
+  target_type: string
+  target_id: number
+  report_count: number
+  reporter_count: number
+  categories: Record<string, number>
+  auto_flagged: boolean
+  status: string
+  resolution?: string | null
+  latest_at: string
+  preview?: {
+    kind: string
+    id: number
+    title: string
+    text?: string | null
+    image_url?: string | null
+    link: string
+    username?: string
+    moderation_hidden?: boolean
+    created_at?: string
+  } | null
+  owner?: User | null
+  reports: Report[]
 }
 
 export interface AuditLog {

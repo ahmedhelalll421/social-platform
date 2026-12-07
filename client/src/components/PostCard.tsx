@@ -11,6 +11,7 @@ import {
   IconFlag, IconHeart, IconHeartFilled, IconRepeat, IconTrash,
 } from './icons'
 const CommentThread = lazy(() => import('./CommentThread'))
+const ReportDialog = lazy(() => import('./ReportDialog'))
 const ShareSheet = lazy(() => import('./ShareSheet'))
 
 const REACTIONS = ['like', 'love', 'haha', 'wow', 'sad', 'angry'] as const
@@ -56,6 +57,7 @@ export default function PostCard({ post: initial, onDeleted, onReposted, trackVi
   const [showAllEmojis, setShowAllEmojis] = useState(false)
   const [showShare, setShowShare] = useState(false)
   const [menu, setMenu] = useState(false)
+  const [showReport, setShowReport] = useState(false)
   const [busy, setBusy] = useState(false)
   const { user } = useAuth()
   const { toast } = useToast()
@@ -190,7 +192,7 @@ export default function PostCard({ post: initial, onDeleted, onReposted, trackVi
     setBusy(true)
     try {
       if (action === 'hide') { await api.hidePost(post.id); toast('Post hidden', 'success'); onDeleted?.(post.id) }
-      if (action === 'report') { await api.reportPost(post.id, 'Inappropriate content'); toast('Report submitted', 'success') }
+      if (action === 'report') { setShowReport(true) }
       if (action === 'delete') { await api.deletePost(post.id); toast('Post deleted', 'success'); onDeleted?.(post.id) }
     } catch (e) { toast(e instanceof Error ? e.message : 'Action failed', 'error') }
     finally { setBusy(false) }
@@ -407,6 +409,17 @@ export default function PostCard({ post: initial, onDeleted, onReposted, trackVi
           )}
         </div>
       </div>
+      {showReport && (
+        <Suspense fallback={null}>
+          <ReportDialog
+            targetType={video ? 'video' : 'post'}
+            targetId={post.id}
+            ownerId={post.user_id}
+            ownerName={displayName(post.author)}
+            onClose={() => setShowReport(false)}
+          />
+        </Suspense>
+      )}
       {showShare && (
         <Suspense fallback={null}>
           <ShareSheet

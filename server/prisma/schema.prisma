@@ -304,6 +304,7 @@ model Post {
   is_pinned      Boolean @default(false)
   is_announcement Boolean @default(false)
   view_count Int      @default(0)
+  moderation_hidden Boolean @default(false)
   created_at DateTime @default(now())
   updated_at DateTime @updatedAt
 
@@ -431,6 +432,7 @@ model Comment {
   body       String
   like_count Int      @default(0)
   edited_at  DateTime?
+  moderation_hidden Boolean @default(false)
   created_at DateTime @default(now())
   updated_at DateTime @updatedAt
 
@@ -510,6 +512,7 @@ model Story {
   thumbnail_url      String?
   duration           Float?
   transcode_status   String   @default("ready")
+  moderation_hidden Boolean @default(false)
   created_at         DateTime @default(now())
   updated_at         DateTime @updatedAt
 
@@ -570,6 +573,7 @@ model Group {
   description String?
   privacy     String   @default("public")
   cover_url   String?
+  moderation_hidden Boolean @default(false)
   created_at  DateTime @default(now())
   updated_at  DateTime @updatedAt
 
@@ -678,6 +682,7 @@ model Message {
   transcoded_url   String?
   thumbnail_url    String?
   transcode_status String   @default("ready")
+  moderation_hidden Boolean @default(false)
   created_at       DateTime @default(now())
   updated_at       DateTime @updatedAt
 
@@ -736,16 +741,25 @@ model Notification {
 }
 
 model Report {
-  id          Int      @id @default(autoincrement())
-  reporter_id Int
-  reporter    User     @relation(fields: [reporter_id], references: [id], onDelete: Cascade)
-  target_type String
-  target_id   Int
-  reason      String
-  status      String   @default("open")
-  created_at  DateTime @default(now())
-  updated_at  DateTime @updatedAt
+  id              Int       @id @default(autoincrement())
+  reporter_id     Int
+  reporter        User      @relation(fields: [reporter_id], references: [id], onDelete: Cascade)
+  target_type     String // user | post | video | comment | story | group | message
+  target_id       Int
+  target_owner_id Int?
+  category        String    @default("other")
+  reason          String
+  details         String?
+  status          String    @default("open") // open | reviewed | actioned | dismissed
+  resolution      String? // dismissed | content_removed | user_warned | user_suspended | user_banned | restored
+  auto_flagged    Boolean   @default(false)
+  reviewed_by     Int?
+  reviewed_at     DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
 
+  @@index([status, target_type, target_id])
+  @@index([reporter_id, status])
   @@map("reports")
 }
 

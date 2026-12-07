@@ -7,6 +7,7 @@ import { useToast } from '../context/ToastContext'
 import { NameWithBadge, Avatar, EmptyState, Modal, timeAgo, normalizePage } from './ui'
 import { useMentionAutocomplete } from './MentionAutocomplete'
 import { IconHeart, IconHeartFilled } from './icons'
+import ReportDialog from './ReportDialog'
 import { onSocket, joinPostComments, leavePostComments, sendCommentTyping } from '../lib/socket'
 
 interface ReplyTarget { id: number; username?: string; name: string }
@@ -99,6 +100,7 @@ export default function CommentThread({ postId, onCountChange, layout = 'inline'
   const [editSaving, setEditSaving] = useState(false)
   // Delete always asks first.
   const [confirmDelete, setConfirmDelete] = useState<Comment | null>(null)
+  const [reportTarget, setReportTarget] = useState<Comment | null>(null)
   const [deleting, setDeleting] = useState(false)
   // Like burst ring, keyed so re-liking replays it.
   const [burst, setBurst] = useState<{ id: number; n: number } | null>(null)
@@ -517,6 +519,11 @@ export default function CommentThread({ postId, onCountChange, layout = 'inline'
               Delete · حذف
             </button>
           )}
+          {!mine && (
+            <button onClick={() => setReportTarget(c)} className="press py-0.5 transition-colors hover:text-rose-600 dark:hover:text-rose-400">
+              Report · إبلاغ
+            </button>
+          )}
           {replies > 0 && <span className="tabular-nums text-ink-3 dark:text-zinc-500">{replies} {replies === 1 ? 'reply' : 'replies'}</span>}
         </div>
         {node.children.length > 0 && (
@@ -585,6 +592,12 @@ export default function CommentThread({ postId, onCountChange, layout = 'inline'
         </ul>
       )
 
+  const reportDialog = reportTarget && (
+    <ReportDialog targetType="comment" targetId={reportTarget.id}
+      ownerId={reportTarget.user_id} ownerName={displayName(reportTarget.author)}
+      onClose={() => setReportTarget(null)} />
+  )
+
   const deleteDialog = confirmDelete && (
     <Modal title="Delete this comment? · حذف التعليق؟" onClose={() => { if (!deleting) setConfirmDelete(null) }}>
       <p className="text-sm leading-relaxed text-ink-2 dark:text-zinc-300">
@@ -619,6 +632,7 @@ export default function CommentThread({ postId, onCountChange, layout = 'inline'
         {composer}
       </div>
       {deleteDialog}
+      {reportDialog}
     </div>
   )
 
@@ -630,6 +644,7 @@ export default function CommentThread({ postId, onCountChange, layout = 'inline'
         {typingRow}
       </div>
       {deleteDialog}
+      {reportDialog}
     </div>
   )
 }

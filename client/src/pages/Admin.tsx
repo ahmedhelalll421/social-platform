@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api, displayName } from '../lib/api'
-import type { AdminStats, AuditLog, Post, Report, User, VerificationRequest, VerificationTrial } from '../lib/types'
+import type { AdminStats, AuditLog, Post, ReportGroup, User, VerificationRequest, VerificationTrial } from '../lib/types'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { Avatar, EmptyState, ErrorState, NameWithBadge, Spinner, VerifiedBadge, fmtCount, normalizePage, timeAgo } from '../components/ui'
+import { mediaUrl } from '../lib/api'
 
 type Tab = 'overview' | 'users' | 'verification' | 'reports' | 'logs'
 
@@ -16,7 +17,11 @@ export default function Admin() {
   const [tab, setTab] = useState<Tab>(initialTab)
   const [stats, setStats] = useState<AdminStats | null>(null)
   const [users, setUsers] = useState<User[]>([])
-  const [reports, setReports] = useState<Report[]>([])
+  const [reportGroups, setReportGroups] = useState<ReportGroup[]>([])
+  const [reportStatus, setReportStatus] = useState<'open' | 'actioned' | 'dismissed'>('open')
+  const [reportType, setReportType] = useState('')
+  const [autoHideThreshold, setAutoHideThreshold] = useState(5)
+  const [reportBusyKey, setReportBusyKey] = useState('')
   const [logs, setLogs] = useState<AuditLog[]>([])
   const [verifRequests, setVerifRequests] = useState<VerificationRequest[]>([])
   const [verifStatus, setVerifStatus] = useState<'pending' | 'approved' | 'rejected' | 'all'>('pending')
@@ -38,7 +43,14 @@ export default function Admin() {
     try {
       if (t === 'overview') setStats(await api.adminStats())
       if (t === 'users') setUsers(normalizePage<User>(await api.adminUsers()).items)
-      if (t === 'reports') setReports(normalizePage<Report>(await api.adminReports()).items)
+      if (t === 'reports') {
+        const [grouped, settings] = await Promise.all([
+          api.adminReportsGrouped(reportStatus, reportType),
+          api.adminReportSettings().catch(() => ({ auto_hide_threshold: 5 })),
+        ])
+        setReportGroups(normalizePage<ReportGroup>(grouped).items)
+        setAutoHideThreshold(settings.auto_hide_threshold)
+      }
       if (t === 'logs') setLogs(normalizePage<AuditLog>(await api.auditLogs()).items)
       if (t === 'verification') {
         const [reqs, settings, trials] = await Promise.all([
@@ -58,7 +70,7 @@ export default function Admin() {
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not load admin data') }
     finally { setLoading(false) }
   }
-  useEffect(() => { if (isAdmin) loadTab(tab) }, [tab, isAdmin, verifStatus])
+  useEffect(() => { if (isAdmin) loadTab(tab) }, [tab, isAdmin, verifStatus, reportStatus, reportType])
   useEffect(() => {
     const t = searchParams.get('tab') as Tab | null
     if (t && ['overview', 'users', 'verification', 'reports', 'logs'].includes(t)) setTab(t)
@@ -85,12 +97,16 @@ export default function Admin() {
     } catch (e) { toast(e instanceof Error ? e.message : 'Action failed', 'error') }
   }
 
-  const reviewReport = async (r: Report, status: string) => {
+
+  const reportAction = async (g: ReportGroup, action: string, label: string) => {
+    if (!confirm(`${label} — ${g.target_type} #${g.target_id}?\nالمراسلين هيوصلهم إشعار بالنتيجة.`)) return
+    setReportBusyKey(g.key + action)
     try {
-      await api.reviewReport(r.id, status)
-      toast(`Report marked ${status}`, 'success')
+      await api.adminReportAction(g.target_type, g.target_id, action)
+      toast('Done ✓ · تم، والمراسلين اتبلغوا بالنتيجة', 'success')
       loadTab('reports')
-    } catch (e) { toast(e instanceof Error ? e.message : 'Review failed', 'error') }
+    } catch (e) { toast(e instanceof Error ? e.message : 'Action failed', 'error') }
+    finally { setReportBusyKey('') }
   }
 
   return (
@@ -280,23 +296,128 @@ export default function Admin() {
           </div>
         ) : tab === 'reports' ? (
           <div className="mt-6 space-y-3">
-            {reports.length === 0 ? <EmptyState title="No open reports" body="Reports from users will queue here." />
-              : reports.map((r) => (
-                <div key={r.id} className="card-hover p-5">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <p className="text-sm font-semibold tracking-tight">Report #{r.id} · {r.target_type} #{r.target_id}</p>
-                      <p className="mt-1.5 text-sm leading-relaxed">{r.reason}</p>
-                      <p className="mt-1.5 text-xs tabular-nums faint">By {displayName(r.reporter)} · {timeAgo(r.created_at)} · Status: {r.status}</p>
+            <section className="card p-4">
+              <div className="flex flex-wrap items-center gap-2">
+                {(['open', 'actioned', 'dismissed'] as const).map((st) => (
+                  <button key={st} onClick={() => setReportStatus(st)}
+                    className={`tab-btn capitalize ${reportStatus === st ? 'tab-btn-active' : ''}`}>
+                    {st === 'open' ? 'Open · مفتوحة' : st === 'actioned' ? 'Actioned · اتخذ إجراء' : 'Dismissed · مرفوضة'}
+                  </button>
+                ))}
+                <select value={reportType} onChange={(e) => setReportType(e.target.value)} className="input !w-auto !py-2 text-sm" aria-label="Report type filter">
+                  <option value="">All types · كل الأنواع</option>
+                  <option value="user">Accounts · حسابات</option>
+                  <option value="post">Posts · منشورات</option>
+                  <option value="video">Videos/Reels · فيديوهات</option>
+                  <option value="comment">Comments · تعليقات</option>
+                  <option value="story">Stories · قصص</option>
+                  <option value="group">Groups · مجموعات</option>
+                  <option value="message">Messages · رسائل</option>
+                </select>
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+                <span className="font-medium">Auto-hide after · إخفاء تلقائي بعد</span>
+                <input type="number" min={2} max={1000} value={autoHideThreshold}
+                  onChange={(e) => setAutoHideThreshold(Number(e.target.value))}
+                  className="input !w-24 !py-1.5 text-center" aria-label="Auto-hide threshold" />
+                <span className="muted">reports from different people · بلاغات من ناس مختلفة</span>
+                <button className="btn-secondary !px-3 !py-1.5 !text-xs"
+                  onClick={async () => {
+                    try {
+                      const r = await api.updateAdminReportSettings(autoHideThreshold)
+                      setAutoHideThreshold(r.auto_hide_threshold)
+                      toast('Saved ✓ · اتحفظ', 'success')
+                    } catch (e) { toast(e instanceof Error ? e.message : 'Save failed', 'error') }
+                  }}>Save · حفظ</button>
+              </div>
+            </section>
+
+            {reportGroups.length === 0
+              ? <EmptyState title="No reports · مفيش بلاغات" body="Reports from users will queue here, grouped by content. · بلاغات المستخدمين هتظهر هنا مجمّعة حسب المحتوى." />
+              : reportGroups.map((g) => (
+                <div key={g.key} className="card-hover p-5">
+                  <div className="flex items-start gap-3.5">
+                    {g.preview?.image_url
+                      ? <img src={mediaUrl(g.preview.image_url)} alt="" className="h-16 w-16 shrink-0 rounded-2xl object-cover ring-1 ring-black/5 dark:ring-white/10" />
+                      : <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-surface-2 text-2xl dark:bg-zinc-800" aria-hidden>
+                          {g.target_type === 'user' ? '👤' : g.target_type === 'video' ? '🎬' : g.target_type === 'comment' ? '💬' : g.target_type === 'story' ? '⭕' : g.target_type === 'group' ? '👥' : g.target_type === 'message' ? '✉️' : '📝'}
+                        </span>}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-full bg-rose-50 px-2.5 py-0.5 text-xs font-bold text-rose-700 ring-1 ring-inset ring-rose-100 dark:bg-rose-950/50 dark:text-rose-300 dark:ring-rose-900/60">
+                          🚩 {g.report_count} report{g.report_count === 1 ? '' : 's'} · {g.reporter_count} reporter{g.reporter_count === 1 ? '' : 's'}
+                        </span>
+                        <span className="rounded-full bg-surface-2 px-2.5 py-0.5 text-xs font-semibold capitalize ring-1 ring-inset ring-line dark:bg-zinc-800 dark:ring-zinc-700">{g.target_type} #{g.target_id}</span>
+                        {g.auto_flagged && (
+                          <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-700 ring-1 ring-inset ring-amber-100 dark:bg-amber-950/50 dark:text-amber-300 dark:ring-amber-900/60">
+                            ⚠️ Auto-hidden · اتخفى تلقائيًا
+                          </span>
+                        )}
+                        {g.preview?.moderation_hidden && !g.auto_flagged && (
+                          <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-700 ring-1 ring-inset ring-amber-100 dark:bg-amber-950/50 dark:text-amber-300 dark:ring-amber-900/60">Hidden · مخفي</span>
+                        )}
+                      </div>
+                      {g.preview ? (
+                        <Link to={g.preview.link} className="mt-1.5 block truncate font-semibold hover:underline hover:underline-offset-2">
+                          {g.preview.title}
+                        </Link>
+                      ) : (
+                        <p className="mt-1.5 font-semibold muted">Content deleted · المحتوى اتحذف</p>
+                      )}
+                      {g.owner && (
+                        <p className="mt-0.5 flex items-center gap-1.5 text-xs muted">
+                          by <Link to={`/profile/${g.owner.username}`} className="font-semibold hover:underline"><NameWithBadge user={g.owner} /></Link>
+                          <span>@{g.owner.username}</span> · {timeAgo(g.latest_at)}
+                        </p>
+                      )}
+                      <p className="mt-1.5 flex flex-wrap gap-1.5">
+                        {Object.entries(g.categories).map(([cat, n]) => (
+                          <span key={cat} className="rounded-full bg-brand-50 px-2 py-0.5 text-[11px] font-semibold text-brand-700 ring-1 ring-inset ring-brand-100 dark:bg-brand-500/10 dark:text-brand-300 dark:ring-brand-500/20">
+                            {cat.replace(/_/g, ' ')} × {n}
+                          </span>
+                        ))}
+                      </p>
                     </div>
-                    <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold capitalize ring-1 ring-inset ${r.status === 'open' ? 'bg-amber-50 text-amber-700 ring-amber-100 dark:bg-amber-950/50 dark:text-amber-300 dark:ring-amber-900/60' : 'bg-surface-2 text-ink-2 ring-line dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700'}`}>{r.status}</span>
                   </div>
-                  {r.status === 'open' && (
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      <button onClick={() => reviewReport(r, 'reviewed')} className="btn-secondary !px-3 !py-1.5 !text-xs">Mark reviewed</button>
-                      <button onClick={() => reviewReport(r, 'actioned')} className="btn-danger !px-3 !py-1.5 !text-xs">Action</button>
-                      <button onClick={() => reviewReport(r, 'dismissed')} className="btn-secondary !px-3 !py-1.5 !text-xs">Dismiss</button>
+
+                  <details className="mt-3 rounded-2xl bg-surface-2/60 px-4 py-3 ring-1 ring-inset ring-line/60 dark:bg-white/[0.03] dark:ring-zinc-800">
+                    <summary className="cursor-pointer text-sm font-semibold">Reports · البلاغات ({g.reports.length})</summary>
+                    <ul className="mt-2.5 space-y-2.5">
+                      {g.reports.map((r) => (
+                        <li key={r.id} className="flex items-start gap-2.5 text-sm">
+                          <Avatar user={r.reporter} size={28} link />
+                          <div className="min-w-0">
+                            <span className="font-semibold"><NameWithBadge user={r.reporter} /></span>
+                            <span className="muted"> · {(r.category || 'other').replace(/_/g, ' ')} · {timeAgo(r.created_at)}</span>
+                            {r.details && <p className="mt-0.5 whitespace-pre-wrap break-words text-ink-2 dark:text-zinc-300">{r.details}</p>}
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+
+                  {reportStatus === 'open' && (
+                    <div className="mt-3.5 flex flex-wrap gap-2">
+                      <button disabled={!!reportBusyKey} onClick={() => reportAction(g, 'dismiss', 'Dismiss reports · رفض البلاغات')}
+                        className="btn-secondary !px-3 !py-1.5 !text-xs disabled:opacity-50">Dismiss · رفض</button>
+                      {g.target_type !== 'user' && (
+                        <button disabled={!!reportBusyKey} onClick={() => reportAction(g, 'remove_content', 'Remove/hide content · إخفاء المحتوى')}
+                          className="btn-danger !px-3 !py-1.5 !text-xs disabled:opacity-50">Remove content · حذف المحتوى</button>
+                      )}
+                      {g.preview?.moderation_hidden && (
+                        <button disabled={!!reportBusyKey} onClick={() => reportAction(g, 'restore_content', 'Restore content · استرجاع المحتوى')}
+                          className="btn-secondary !px-3 !py-1.5 !text-xs disabled:opacity-50">Restore · استرجاع</button>
+                      )}
+                      <button disabled={!!reportBusyKey} onClick={() => reportAction(g, 'warn_user', 'Warn user · تحذير المستخدم')}
+                        className="btn-secondary !px-3 !py-1.5 !text-xs disabled:opacity-50">Warn user · تحذير</button>
+                      <button disabled={!!reportBusyKey} onClick={() => reportAction(g, 'suspend_user', 'Suspend user · إيقاف الحساب')}
+                        className="btn-secondary !px-3 !py-1.5 !text-xs !text-amber-700 disabled:opacity-50 dark:!text-amber-300">Suspend · إيقاف</button>
+                      <button disabled={!!reportBusyKey} onClick={() => reportAction(g, 'ban_user', 'Ban user · حظر الحساب')}
+                        className="btn-danger !px-3 !py-1.5 !text-xs disabled:opacity-50">Ban · حظر</button>
                     </div>
+                  )}
+                  {g.resolution && (
+                    <p className="mt-2.5 text-xs font-medium muted">Resolution · القرار: {g.resolution.replace(/_/g, ' ')}</p>
                   )}
                 </div>
               ))}

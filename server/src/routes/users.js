@@ -422,7 +422,8 @@ router.get('/:username/highlights', requireAuth, getUserHighlights);
 router.get('/:username', optionalAuth, async (req, res, next) => {
   try {
     const target = await prisma.user.findUnique({ where: { username: req.params.username } });
-    if (!target || target.deleted_at || !target.is_active) throw notFound('User not found');
+    const viewerIsAdmin = req.user && ['moderator', 'admin', 'super_admin'].includes(req.user.role);
+    if (!target || target.deleted_at || (!target.is_active && !viewerIsAdmin && req.userId !== target.id)) throw notFound('User not found');
     const viewerId = req.userId || null;
     if (viewerId && (await isBlockedBetween(viewerId, target.id))) throw notFound('User not found');
     const isFollowing = viewerId ? await follows(viewerId, target.id) : false;
@@ -490,7 +491,7 @@ router.get('/:id/posts', optionalAuth, validateQuery(paginationSchema), async (r
     }
     const { page, limit, offset } = parsePagination(req.query);
     // Group posts live in their group, not on the author's public profile.
-    const where = { user_id: id, is_draft: false, group_id: null };
+    const where = { user_id: id, is_draft: false, group_id: null, ...(isSelf ? {} : { moderation_hidden: false }) };
     if (!isSelf) {
       where.OR = [{ visibility: 'public' }];
       if (isFollowing) where.OR.push({ visibility: 'followers' });
@@ -679,17 +680,22 @@ relationRoutes('restrict', 'restrictions', 'restrictor_id', 'restricted_id');
 router.post(
   '/:id/report',
   requireAuth,
-  validateBody(z.object({ reason: z.string().min(1).max(1000) })),
+  validateBody(z.object({
+    reason: z.string().min(1).max(1000).optional(),
+    category: z.string().max(50).optional(),
+    details: z.string().max(2000).optional(),
+  })),
   async (req, res, next) => {
     try {
-      const id = parseInt(req.params.id, 10);
-      const target = await getUserById(id);
-      if (!target || target.deleted_at) throw notFound('User not found');
-      const report = await prisma.report.create({
-        data: { reporter_id: req.userId, target_type: 'user', target_id: id, reason: req.body.reason },
+      const { createReport, ReportError } = require('../services/reports');
+      const { report, duplicate } = await createReport({
+        reporterId: req.userId, targetType: 'user',
+        targetId: parseInt(req.params.id, 10),
+        category: req.body.category, details: req.body.details, reason: req.body.reason,
       });
-      res.status(201).json({ id: report.id, status: 'open' });
+      res.status(duplicate ? 200 : 201).json({ id: report.id, status: 'open', duplicate: !!duplicate });
     } catch (err) {
+      if (err && err.name === 'ReportError') return res.status(err.status).json({ error: { code: err.code, message: err.message } });
       next(err);
     }
   }

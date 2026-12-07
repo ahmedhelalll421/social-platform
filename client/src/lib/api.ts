@@ -385,6 +385,10 @@ export const api = {
   acceptFollowRequest: (id: number) => request(`/api/users/me/follow-requests/${id}/accept`, { method: 'POST' }),
   rejectFollowRequest: (id: number) => request(`/api/users/me/follow-requests/${id}/reject`, { method: 'POST' }),
   reportUser: (id: number, reason: string) => request(`/api/users/${id}/report`, { method: 'POST', body: { reason } }),
+  reportContent: (targetType: string, targetId: number, category: string, details?: string) =>
+    request<{ id: number; status: string; duplicate?: boolean; message?: string }>('/api/reports', {
+      method: 'POST', body: { target_type: targetType, target_id: targetId, category, details },
+    }),
   saved: (page = 1) => request<Page<Post>>(`/api/users/me/saved${q({ page })}`).then((d) => normalizePagePosts(d) as Page<Post>),
   liked: (page = 1) => request<Page<Post>>(`/api/users/me/liked${q({ page })}`).then((d) => normalizePagePosts(d) as Page<Post>),
   uploadAvatar: (file: File, onProgress?: (pct: number) => void) => {
@@ -559,8 +563,23 @@ export const api = {
   adminDeletePost: (id: number) => request(`/api/admin/posts/${id}`, { method: 'DELETE' }),
   adminGroups: (page = 1) => request<Page<Group>>(`/api/admin/groups${q({ page })}`),
   adminReports: (page = 1) => request<Page<Report>>(`/api/admin/reports${q({ page })}`),
+  adminReportsGrouped: (status = 'open', type = '', page = 1) =>
+    request<Page<import('./types').ReportGroup>>(`/api/admin/reports/grouped${q({ status, type: type || undefined, page })}`),
+  adminReportAction: (targetType: string, targetId: number, action: string) =>
+    request<{ ok: boolean; reports_resolved: number }>('/api/admin/reports/action', {
+      method: 'POST', body: { target_type: targetType, target_id: targetId, action },
+    }),
+  adminReportSettings: () => request<{ auto_hide_threshold: number }>('/api/admin/reports/settings'),
+  updateAdminReportSettings: (autoHideThreshold: number) =>
+    request<{ auto_hide_threshold: number }>('/api/admin/reports/settings', {
+      method: 'PUT', body: { auto_hide_threshold: autoHideThreshold },
+    }),
   reviewReport: (id: number, status: string) =>
     request(`/api/admin/reports/${id}/review`, { method: 'POST', body: { status } }),
+  unsuspendUser: (id: number) => request<User>(`/api/admin/users/${id}/unsuspend`, { method: 'POST' }),
+  activateTrialForUser: (id: number) => request<User>(`/api/admin/users/${id}/activate-trial`, { method: 'POST' }),
+  setUserRole: (id: number, role: string) =>
+    request<User>(`/api/admin/users/${id}/role`, { method: 'POST', body: { role } }),
   auditLogs: (page = 1) => request<Page<AuditLog>>(`/api/admin/audit-logs${q({ page })}`),
 
   // ---- Verification badge (paid, manual payment) ----

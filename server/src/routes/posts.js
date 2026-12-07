@@ -123,6 +123,7 @@ async function serializePost(row, viewerId, depth = 0) {
 async function canView(post, viewerId) {
   if (!post) return false;
   if (post.is_draft) return viewerId === post.user_id;
+  if (post.moderation_hidden && viewerId !== post.user_id) return false;
   if (viewerId === post.user_id) return true;
   // Group posts are governed by the GROUP's privacy, not the post's own
   // visibility field (group posts are always stored visibility 'public'):
@@ -189,7 +190,7 @@ function visibilityWhere(viewerId) {
       author: { followers: { some: { follower_id: viewerId } } },
     });
   }
-  const where = { is_draft: false, group_id: null, OR: or };
+  const where = { is_draft: false, group_id: null, moderation_hidden: false, OR: or };
   if (viewerId) {
     // Either direction of a block hides the author's posts.
     where.author = {
@@ -543,7 +544,7 @@ router.get('/:id/comments', optionalAuth, validateQuery(paginationSchema), async
     const post = await getPost(parseInt(req.params.id, 10));
     await requirePostVisible(req, post);
     const pg = parsePagination(req.query);
-    const where = { post_id: post.id };
+    const where = { post_id: post.id, OR: [{ moderation_hidden: false }, { user_id: req.userId || -1 }] };
     const [total, rows] = await Promise.all([
       prisma.comment.count({ where }),
       prisma.comment.findMany({
@@ -855,20 +856,31 @@ router.post('/:id/hide', requireAuth, async (req, res, next) => {
 router.post(
   '/:id/report',
   requireAuth,
-  validateBody(z.object({ reason: z.string().min(1).max(1000) })),
+  validateBody(z.object({
+    reason: z.string().min(1).max(1000).optional(),
+    category: z.string().max(50).optional(),
+    details: z.string().max(2000).optional(),
+    target_type: z.enum(['post', 'video']).optional(),
+  })),
   async (req, res, next) => {
     try {
       const post = await getPost(parseInt(req.params.id, 10));
       if (!post) throw notFound('Post not found');
-      const report = await prisma.report.create({
-        data: { reporter_id: req.userId, target_type: 'post', target_id: post.id, reason: req.body.reason },
+      const { createReport } = require('../services/reports');
+      const { report, duplicate } = await createReport({
+        reporterId: req.userId,
+        targetType: req.body.target_type || (post.media_type === 'video' ? 'video' : 'post'),
+        targetId: post.id,
+        category: req.body.category, details: req.body.details, reason: req.body.reason,
       });
-      res.status(201).json({ id: report.id, status: 'open' });
+      res.status(duplicate ? 200 : 201).json({ id: report.id, status: 'open', duplicate: !!duplicate });
     } catch (err) {
+      if (err && err.name === 'ReportError') return res.status(err.status).json({ error: { code: err.code, message: err.message } });
       next(err);
     }
   }
 );
+
 
 router.post(
   '/:id/view',

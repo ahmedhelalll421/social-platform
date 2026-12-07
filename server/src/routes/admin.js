@@ -11,6 +11,9 @@ const {
   requireAuth, requireRole, publicUser, authorSummary,
 } = require('../services/_shims');
 const { disconnectSessionSockets } = require('../socket');
+const { createNotification } = require('../services/notifications');
+const { groupedReports, setTargetHidden, autoHideThreshold } = require('../services/reports');
+const { TRIAL_DAYS, DAY_MS } = require('../services/verificationTrial');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -122,6 +125,18 @@ function adminUserAction(action, allowedRoles, mutate) {
     }
     await mutate(db, id);
     audit(db, req.user.id, `admin.user.${action}`, { targetUserId: id }, req.ip);
+    const NOTIFY = {
+      suspend: 'تم إيقاف حسابك مؤقتًا من الإدارة · Your account was suspended by an admin',
+      ban: 'تم حظر حسابك من الإدارة · Your account was banned by an admin',
+      restore: 'تمت إعادة تفعيل حسابك ✓ · Your account was reactivated ✓',
+      verify: 'تم توثيق حسابك ✓ · Your account is now verified ✓',
+    };
+    if (NOTIFY[action]) {
+      await createNotification({
+        recipientId: id, actorId: null, type: `admin_${action}`,
+        entityType: 'user', entityId: id, body: NOTIFY[action],
+      }).catch(() => {});
+    }
     return res.json(publicUser(await db.user.findUnique({ where: { id } })));
   })];
 }
@@ -254,9 +269,206 @@ router.post('/reports/:id/review', moderator, asyncHandler(async (req, res) => {
   }
   const report = await db.report.findUnique({ where: { id } });
   if (!report) return fail(res, 404, 'not_found', 'Report not found');
-  const updated = await db.report.update({ where: { id }, data: { status } });
+  const updated = await db.report.update({
+    where: { id },
+    data: { status, reviewed_by: req.user.id, reviewed_at: new Date() },
+  });
   audit(db, req.user.id, 'admin.report.review', { reportId: id, status }, req.ip);
+  if (status !== 'reviewed') {
+    await createNotification({
+      recipientId: report.reporter_id, actorId: null, type: 'report_outcome',
+      entityType: 'report', entityId: id,
+      body: status === 'dismissed'
+        ? 'راجعنا بلاغك وقررنا إن المحتوى مش مخالف لقواعدنا · We reviewed your report and found no violation'
+        : 'راجعنا بلاغك واتخذنا إجراء ✓ شكرًا إنك بلّغت · We reviewed your report and took action ✓ Thanks for reporting',
+    }).catch(() => {});
+  }
   return res.json(updated);
+}));
+
+
+// POST /admin/users/:id/unsuspend — moderator+ (alias of restore without unban semantics kept simple).
+router.post('/users/:id/unsuspend', ...adminUserAction('restore', moderator, async (db, id) => {
+  await db.user.update({ where: { id }, data: { is_active: true } });
+}));
+
+// POST /admin/users/:id/activate-trial — admin+ grants the free week from
+// the profile (even if the user already used theirs: admin override).
+router.post('/users/:id/activate-trial', adminOnly, asyncHandler(async (req, res) => {
+  const db = getDb();
+  const id = parseId(req.params.id);
+  if (!id) return fail(res, 400, 'validation_error', 'Invalid user id');
+  const user = await db.user.findUnique({ where: { id } });
+  if (!user || user.deleted_at) return fail(res, 404, 'not_found', 'User not found');
+  if (user.role === 'super_admin' && req.user.role !== 'super_admin') {
+    return fail(res, 403, 'forbidden', 'Only a super_admin can act on a super_admin');
+  }
+  if (user.verified_permanent) return fail(res, 400, 'already_verified', 'Account already has a permanent badge · الحساب موثّق دائم أصلًا');
+  const now = new Date();
+  const ends = new Date(now.getTime() + TRIAL_DAYS * DAY_MS);
+  const updated = await db.user.update({
+    where: { id },
+    data: {
+      is_verified: true,
+      verification_trial_started_at: now,
+      verification_trial_ends_at: ends,
+      verification_trial_reminder_sent_at: null,
+      verification_trial_expired_notified_at: null,
+    },
+  });
+  audit(db, req.user.id, 'admin.user.activate_trial', { targetUserId: id, ends_at: ends.toISOString() }, req.ip);
+  await createNotification({
+    recipientId: id, actorId: null, type: 'verification_trial_started',
+    entityType: 'user', entityId: id,
+    body: `الإدارة فعّلت لك أسبوع التوثيق المجاني — العلامة شغالة ${TRIAL_DAYS} أيام ✓ · An admin activated your free verification week (${TRIAL_DAYS} days) ✓`,
+  }).catch(() => {});
+  return res.json(publicUser(updated));
+}));
+
+// POST /admin/users/:id/role {role} — super_admin only, never self,
+// never demote the last super_admin.
+router.post('/users/:id/role', requireRole('super_admin'), asyncHandler(async (req, res) => {
+  const db = getDb();
+  const id = parseId(req.params.id);
+  const role = req.body && req.body.role;
+  if (!id) return fail(res, 400, 'validation_error', 'Invalid user id');
+  if (!['user', 'support', 'moderator', 'admin', 'super_admin'].includes(role)) {
+    return fail(res, 400, 'validation_error', 'Invalid role');
+  }
+  if (id === req.user.id) return fail(res, 400, 'validation_error', 'Cannot change your own role');
+  const user = await db.user.findUnique({ where: { id } });
+  if (!user || user.deleted_at) return fail(res, 404, 'not_found', 'User not found');
+  if (user.role === 'super_admin' && role !== 'super_admin') {
+    const supers = await db.user.count({ where: { role: 'super_admin', deleted_at: null } });
+    if (supers <= 1) return fail(res, 400, 'last_super_admin', 'Cannot demote the last super_admin');
+  }
+  const updated = await db.user.update({ where: { id }, data: { role } });
+  audit(db, req.user.id, 'admin.user.role', { targetUserId: id, from: user.role, to: role }, req.ip);
+  await createNotification({
+    recipientId: id, actorId: null, type: 'admin_role',
+    entityType: 'user', entityId: id,
+    body: `تم تغيير صلاحيات حسابك إلى ${role} · Your account role is now ${role}`,
+  }).catch(() => {});
+  return res.json(publicUser(updated));
+}));
+
+// GET /admin/reports/grouped?status=&type= — Facebook-style queue:
+// one row per target, reporter count, preview snapshot.
+router.get('/reports/grouped', readOnly, asyncHandler(async (req, res) => {
+  const db = getDb();
+  const { page, limit } = pagination(req);
+  const status = typeof req.query.status === 'string' ? req.query.status : 'open';
+  const type = typeof req.query.type === 'string' ? req.query.type : '';
+  const { items, total } = await groupedReports(db, { status, targetType: type, page, limit });
+  return paginated(res, items, total, page, limit);
+}));
+
+// GET/PUT /admin/reports/settings — auto-hide threshold.
+router.get('/reports/settings', readOnly, asyncHandler(async (req, res) => {
+  return res.json({ auto_hide_threshold: await autoHideThreshold(getDb()) });
+}));
+router.put('/reports/settings', adminOnly, asyncHandler(async (req, res) => {
+  const db = getDb();
+  const n = parseInt(req.body && req.body.auto_hide_threshold, 10);
+  if (!Number.isInteger(n) || n < 2 || n > 1000) {
+    return fail(res, 400, 'validation_error', 'auto_hide_threshold must be between 2 and 1000');
+  }
+  await db.appSetting.upsert({
+    where: { key: 'report_auto_hide_threshold' },
+    create: { key: 'report_auto_hide_threshold', value: String(n), updated_by: req.user.id },
+    update: { value: String(n), updated_by: req.user.id },
+  });
+  audit(db, req.user.id, 'admin.reports.settings', { auto_hide_threshold: n }, req.ip);
+  return res.json({ auto_hide_threshold: n });
+}));
+
+const REPORT_ACTIONS = ['dismiss', 'remove_content', 'warn_user', 'suspend_user', 'ban_user', 'restore_content'];
+const OUTCOME_BODY = {
+  dismiss: 'راجعنا بلاغك وقررنا إن المحتوى مش مخالف لقواعدنا · We reviewed your report and found the content does not violate our rules',
+  remove_content: 'راجعنا بلاغك وحذفنا المحتوى المخالف ✓ شكرًا إنك بلّغت · We reviewed your report and removed the violating content ✓ Thanks for reporting',
+  warn_user: 'راجعنا بلاغك ووجّهنا تحذير لصاحب المحتوى ✓ · We reviewed your report and warned the account ✓',
+  suspend_user: 'راجعنا بلاغك وأوقفنا الحساب المخالف ✓ · We reviewed your report and suspended the violating account ✓',
+  ban_user: 'راجعنا بلاغك وحظرنا الحساب المخالف ✓ · We reviewed your report and banned the violating account ✓',
+  restore_content: 'راجعنا البلاغات ورجّعنا المحتوى بعد التأكد إنه مش مخالف · We reviewed the reports and restored the content',
+};
+
+// POST /admin/reports/action {target_type, target_id, action}
+// Applies to every open report on the target; reporters get the outcome.
+router.post('/reports/action', moderator, asyncHandler(async (req, res) => {
+  const db = getDb();
+  const targetType = req.body && req.body.target_type;
+  const targetId = parseInt(req.body && req.body.target_id, 10);
+  const action = req.body && req.body.action;
+  if (!REPORT_ACTIONS.includes(action)) return fail(res, 400, 'validation_error', 'Invalid action');
+  if (!Number.isInteger(targetId)) return fail(res, 400, 'validation_error', 'Invalid target id');
+  const open = await db.report.findMany({
+    where: { target_type: targetType, target_id: targetId, status: 'open' },
+  });
+  if (!open.length) return fail(res, 404, 'not_found', 'No open reports for this target');
+  const ownerId = open[0].target_owner_id;
+  if (['suspend_user', 'ban_user'].includes(action) && req.user.role === 'moderator' && action === 'ban_user') {
+    return fail(res, 403, 'forbidden', 'Only admin/super_admin can ban');
+  }
+  if (ownerId === req.user.id) return fail(res, 400, 'validation_error', 'Cannot act on your own content');
+  const owner = ownerId ? await db.user.findUnique({ where: { id: ownerId } }) : null;
+  if (owner && owner.role === 'super_admin' && req.user.role !== 'super_admin') {
+    return fail(res, 403, 'forbidden', 'Only a super_admin can act on a super_admin');
+  }
+
+  if (action === 'remove_content') {
+    if (targetType === 'user') return fail(res, 400, 'validation_error', 'Use suspend/ban for accounts');
+    await setTargetHidden(db, targetType, targetId, true);
+  } else if (action === 'restore_content') {
+    await setTargetHidden(db, targetType, targetId, false);
+  } else if (action === 'warn_user' && ownerId) {
+    await createNotification({
+      recipientId: ownerId, actorId: null, type: 'admin_warning',
+      entityType: 'user', entityId: ownerId,
+      body: '⚠️ تحذير من الإدارة: محتواك مخالف لقواعد المجتمع، تكرار المخالفة ممكن يوقف حسابك · Admin warning: your content violates community rules; repeat violations may suspend your account',
+    }).catch(() => {});
+  } else if (action === 'suspend_user' && ownerId) {
+    await db.user.update({ where: { id: ownerId }, data: { is_active: false } });
+    await db.session.updateMany({ where: { user_id: ownerId, revoked: false }, data: { revoked: true, revoked_reason: 'admin_suspend' } });
+    disconnectSessionSockets({ userId: ownerId });
+  } else if (action === 'ban_user' && ownerId) {
+    await db.user.update({ where: { id: ownerId }, data: { is_banned: true, is_active: false } });
+    await db.session.updateMany({ where: { user_id: ownerId, revoked: false }, data: { revoked: true, revoked_reason: 'admin_ban' } });
+    disconnectSessionSockets({ userId: ownerId });
+  }
+  if (action === 'dismiss') {
+    // Dismissing an auto-hidden target restores it (it was not a violation).
+    await setTargetHidden(db, targetType, targetId, false).catch(() => {});
+  }
+
+  const resolution = {
+    dismiss: 'dismissed', remove_content: 'content_removed', warn_user: 'user_warned',
+    suspend_user: 'user_suspended', ban_user: 'user_banned', restore_content: 'restored',
+  }[action];
+  const status = action === 'dismiss' || action === 'restore_content' ? 'dismissed' : 'actioned';
+  await db.report.updateMany({
+    where: { target_type: targetType, target_id: targetId, status: 'open' },
+    data: { status, resolution, reviewed_by: req.user.id, reviewed_at: new Date(), auto_flagged: false },
+  });
+  audit(db, req.user.id, 'admin.report.action', { targetType, targetId, action, reports: open.length }, req.ip);
+
+  // Facebook-style outcome to every reporter (never reveals other reporters).
+  const reporterIds = [...new Set(open.map((r) => r.reporter_id))];
+  for (const rid of reporterIds) {
+    await createNotification({
+      recipientId: rid, actorId: null, type: 'report_outcome',
+      entityType: 'report', entityId: open[0].id, body: OUTCOME_BODY[action],
+    }).catch(() => {});
+  }
+  if (['remove_content', 'suspend_user', 'ban_user'].includes(action) && ownerId) {
+    await createNotification({
+      recipientId: ownerId, actorId: null, type: 'admin_moderation',
+      entityType: 'user', entityId: ownerId,
+      body: action === 'remove_content'
+        ? 'تم إخفاء محتوى ليك لمخالفته قواعد المجتمع · Your content was hidden for violating community rules'
+        : 'تم إيقاف/حظر حسابك لمخالفة قواعد المجتمع · Your account was suspended/banned for violating community rules',
+    }).catch(() => {});
+  }
+  return res.json({ ok: true, action, resolution, reports_resolved: open.length });
 }));
 
 // GET /admin/audit-logs — moderator+.

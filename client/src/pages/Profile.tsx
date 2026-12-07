@@ -10,7 +10,8 @@ import PostCard from '../components/PostCard'
 import StoryViewer from '../components/StoryViewer'
 import { usePhotoViewer } from '../components/PhotoViewer'
 import { Avatar, EmptyState, ErrorState, Modal, NameWithBadge, Spinner, VerifiedBadge, fmtCount, normalizePage } from '../components/ui'
-import { IconBriefcase, IconCheck, IconFlag, IconGraduation, IconHeart, IconHome, IconImage, IconLink, IconPhone, IconPin, IconVideo } from '../components/icons'
+import { IconBriefcase, IconCheck, IconFlag, IconGraduation, IconHeart, IconHome, IconImage, IconLink, IconPhone, IconPin, IconShield, IconVideo } from '../components/icons'
+import ReportDialog from '../components/ReportDialog'
 
 type Tab = 'posts' | 'saved' | 'liked'
 
@@ -60,11 +61,17 @@ export default function Profile() {
   const [editing, setEditing] = useState(false)
   const [followersOpen, setFollowersOpen] = useState<'followers' | 'following' | null>(null)
   const [storyView, setStoryView] = useState<{ stories: Story[]; index: number } | null>(null)
+  const [showReport, setShowReport] = useState(false)
+  const [adminOpen, setAdminOpen] = useState(false)
+  const [adminConfirm, setAdminConfirm] = useState<{ label: string; run: () => Promise<User> } | null>(null)
+  const [adminBusy, setAdminBusy] = useState(false)
   const { toast } = useToast()
   const navigate = useNavigate()
   const { startCall } = useCall()
   const openPhotoViewer = usePhotoViewer()
   const isOwn = me?.username === username
+  const viewerIsAdmin = !!me && ['admin', 'super_admin'].includes(me.role ?? '')
+  const viewerIsSuper = me?.role === 'super_admin'
 
   const loadProfile = async () => {
     if (!username) return
@@ -137,6 +144,20 @@ export default function Profile() {
     } catch (e) { toast(e instanceof Error ? e.message : 'Could not start conversation', 'error') }
   }
 
+  const runAdminAction = async () => {
+    if (!adminConfirm) return
+    setAdminBusy(true)
+    try {
+      const updated = await adminConfirm.run()
+      setProfile((prev) => (prev ? { ...prev, ...updated } : prev))
+      toast('Done ✓ · تم التنفيذ', 'success')
+      setAdminConfirm(null)
+      setAdminOpen(false)
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Admin action failed', 'error')
+    } finally { setAdminBusy(false) }
+  }
+
   if (loading) return <div className="mx-auto max-w-3xl px-4 py-6"><Spinner label="Loading profile…" /></div>
   if (error || !profile) return <div className="mx-auto max-w-3xl px-4 py-6"><ErrorState message={error || 'User not found'} onRetry={loadProfile} /></div>
 
@@ -184,10 +205,12 @@ export default function Profile() {
                   <button onClick={message} className="btn-secondary">Message</button>
                   <button onClick={() => startCall({ userId: profile.id, kind: 'voice', peerName: profile.display_name || profile.username, peerAvatar: profile.avatar_url })} className="btn-secondary"><IconPhone size={17} /> Call</button>
                   <button onClick={() => startCall({ userId: profile.id, kind: 'video', peerName: profile.display_name || profile.username, peerAvatar: profile.avatar_url })} className="btn-secondary"><IconVideo size={17} /> Video</button>
-                  <button onClick={async () => {
-                    try { await api.reportUser(profile.id, 'Reported from profile'); toast('User reported', 'success') }
-                    catch (e) { toast(e instanceof Error ? e.message : 'Report failed', 'error') }
-                  }} className="btn-secondary !px-3" aria-label="Report user"><IconFlag size={17} /></button>
+                  <button onClick={() => setShowReport(true)} className="btn-secondary !px-3" aria-label="Report account · الإبلاغ عن الحساب"><IconFlag size={17} /></button>
+                  {viewerIsAdmin && (
+                    <button onClick={() => setAdminOpen(true)} className="btn-primary !px-3" aria-label="Admin actions · إجراءات الأدمن" title="Admin · الأدمن">
+                      <IconShield size={17} /> Admin
+                    </button>
+                  )}
                 </>
               )}
             </div>
@@ -196,6 +219,16 @@ export default function Profile() {
             {displayName(profile)} {profile.is_verified && <VerifiedBadge size={20} />}
           </h1>
           <p className="text-sm font-medium faint">@{profile.username}</p>
+          {viewerIsAdmin && (!profile.is_active || profile.is_banned) && (
+            <p className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-3 py-1 text-xs font-bold text-rose-700 ring-1 ring-inset ring-rose-100 dark:bg-rose-950/50 dark:text-rose-300 dark:ring-rose-900/60">
+              🛡️ {profile.is_banned ? 'Banned · محظور' : 'Suspended · موقوف'} — visible to admins only · ظاهر للأدمن بس
+            </p>
+          )}
+          {viewerIsAdmin && profile.role && profile.role !== 'user' && (
+            <p className="ml-2 mt-2 inline-flex items-center gap-1.5 rounded-full bg-brand-50 px-3 py-1 text-xs font-bold capitalize text-brand-700 ring-1 ring-inset ring-brand-100 dark:bg-brand-500/10 dark:text-brand-300 dark:ring-brand-500/20">
+              🛡️ {profile.role.replace('_', ' ')}
+            </p>
+          )}
           {profile.bio && <p className="mt-2.5 whitespace-pre-wrap text-[15px] leading-relaxed">{profile.bio}</p>}
           <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 text-sm muted">
             {profile.location && <span className="inline-flex items-center gap-1.5"><IconPin size={15} className="shrink-0 text-ink-3 dark:text-zinc-500" /> {profile.location}</span>}
@@ -263,6 +296,78 @@ export default function Profile() {
           ) : posts.map((p) => <PostCard key={p.id} post={p} onDeleted={(id) => setPosts((prev) => prev.filter((x) => x.id !== id))} onReposted={(np) => setPosts((prev) => [np, ...prev])} />)}
       </div>
 
+      {showReport && (
+        <ReportDialog targetType="user" targetId={profile.id} ownerId={profile.id}
+          ownerName={displayName(profile)} onClose={() => setShowReport(false)} />
+      )}
+      {adminOpen && viewerIsAdmin && !adminConfirm && (
+        <Modal title={`🛡️ Admin · إدارة حساب @${profile.username}`} onClose={() => setAdminOpen(false)}>
+          <div className="grid gap-2">
+            {!profile.is_verified && (
+              <button className="menu-item !rounded-2xl ring-1 ring-inset ring-line/70 dark:ring-zinc-800"
+                onClick={() => setAdminConfirm({ label: `Grant verified badge to @${profile.username}? · تفعيل علامة التوثيق للحساب؟`, run: () => api.grantVerification(profile.id) })}>
+                ✓ Grant verified badge · تفعيل علامة التوثيق
+              </button>
+            )}
+            {!!profile.is_verified && (
+              <button className="menu-item !rounded-2xl ring-1 ring-inset ring-line/70 dark:ring-zinc-800"
+                onClick={() => setAdminConfirm({ label: `Revoke verified badge from @${profile.username}? · إزالة علامة التوثيق؟`, run: () => api.revokeVerification(profile.id) })}>
+                ✕ Revoke badge · إزالة علامة التوثيق
+              </button>
+            )}
+            {!profile.verified_permanent && (
+              <button className="menu-item !rounded-2xl ring-1 ring-inset ring-line/70 dark:ring-zinc-800"
+                onClick={() => setAdminConfirm({ label: `Activate free verification week for @${profile.username}? · تفعيل أسبوع التوثيق المجاني؟`, run: () => api.activateTrialForUser(profile.id) })}>
+                🎉 Activate free week · تفعيل الأسبوع المجاني
+              </button>
+            )}
+            {profile.is_active && !profile.is_banned && (
+              <button className="menu-item !rounded-2xl !text-amber-700 ring-1 ring-inset ring-line/70 dark:!text-amber-300 dark:ring-zinc-800"
+                onClick={() => setAdminConfirm({ label: `Suspend @${profile.username}? They will be logged out. · إيقاف الحساب؟ هيتسجل خروجه فورًا`, run: () => api.suspendUser(profile.id) as Promise<User> })}>
+                ⏸ Suspend account · إيقاف الحساب
+              </button>
+            )}
+            {(!profile.is_active || profile.is_banned) && (
+              <button className="menu-item !rounded-2xl !text-emerald-700 ring-1 ring-inset ring-line/70 dark:!text-emerald-300 dark:ring-zinc-800"
+                onClick={() => setAdminConfirm({ label: `Reactivate @${profile.username}? · إعادة تفعيل الحساب؟`, run: () => api.restoreUser(profile.id) as Promise<User> })}>
+                ▶ Reactivate account · إعادة تفعيل الحساب
+              </button>
+            )}
+            {!profile.is_banned && (
+              <button className="menu-item !rounded-2xl !text-rose-600 ring-1 ring-inset ring-line/70 dark:!text-rose-400 dark:ring-zinc-800"
+                onClick={() => setAdminConfirm({ label: `Ban @${profile.username}? · حظر الحساب نهائيًا؟`, run: () => api.banUser(profile.id) as Promise<User> })}>
+                ⛔ Ban account · حظر الحساب
+              </button>
+            )}
+            {viewerIsSuper && (
+              <label className="mt-1 block text-sm">
+                <span className="font-medium">Role · الصلاحية</span>
+                <select value={profile.role ?? 'user'}
+                  onChange={(e) => {
+                    const role = e.target.value
+                    setAdminConfirm({ label: `Change @${profile.username} role to ${role}? · تغيير صلاحية الحساب إلى ${role}؟`, run: () => api.setUserRole(profile.id, role) })
+                  }}
+                  className="input mt-1.5 w-full">
+                  {['user', 'support', 'moderator', 'admin', 'super_admin'].map((r) => (
+                    <option key={r} value={r}>{r}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
+        </Modal>
+      )}
+      {adminConfirm && (
+        <Modal title="Confirm · تأكيد" onClose={() => { if (!adminBusy) setAdminConfirm(null) }}>
+          <p className="text-sm leading-relaxed">{adminConfirm.label}</p>
+          <div className="mt-5 flex gap-2.5">
+            <button onClick={() => setAdminConfirm(null)} disabled={adminBusy} className="btn-secondary flex-1 !py-2.5">Cancel · إلغاء</button>
+            <button onClick={runAdminAction} disabled={adminBusy} className="btn-primary flex-1 !py-2.5 disabled:opacity-60">
+              {adminBusy ? '…' : 'Confirm · تأكيد'}
+            </button>
+          </div>
+        </Modal>
+      )}
       {editing && <EditProfileModal profile={profile} onClose={() => setEditing(false)} onPhotoSaved={(patch) => setProfile((prev) => (prev ? { ...prev, ...patch } : prev))} onSaved={async (u) => { setProfile(u); setEditing(false); await refreshUser() }} />}
       {followersOpen && <FollowListModal userId={profile.id} kind={followersOpen} onClose={() => setFollowersOpen(null)} />}
       {storyView && (

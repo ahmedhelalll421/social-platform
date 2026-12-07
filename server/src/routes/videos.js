@@ -33,6 +33,7 @@ async function visibleVideoPosts(db, viewerId, opts = {}) {
   const where = {
     media_type: 'video',
     is_draft: false,
+    moderation_hidden: false,
     author: { is_active: true, is_banned: false, deleted_at: null },
     ...(opts.followingOnly ? { user_id: { in: opts.followingOnly } } : {}),
     ...(opts.since ? { created_at: { gte: new Date(opts.since) } } : {}),

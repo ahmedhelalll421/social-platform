@@ -407,7 +407,7 @@ router.get('/:id/posts', asyncHandler(async (req, res) => {
   if (!group) return;
   if (!(await canSeeGroupContent(db, group, req.user.id))) return fail(res, 403, 'forbidden', 'Group posts require membership');
   const { page, limit, offset } = pagination(req);
-  const where = { group_id: group.id };
+  const where = { group_id: group.id, OR: [{ moderation_hidden: false }, { user_id: req.user.id }] };
   const total = await db.post.count({ where });
   const rows = await db.post.findMany({
     where,

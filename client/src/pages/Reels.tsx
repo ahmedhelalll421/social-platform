@@ -5,7 +5,8 @@ import type { Post } from '../lib/types'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { Avatar, EmptyState, ErrorState, NameWithBadge, Spinner, VerifiedBadge, fmtCount, normalizePage, timeAgo } from '../components/ui'
-import { IconBookmark, IconComment, IconHeart, IconHeartFilled, IconShare, IconVolume, IconVolumeOff, IconX } from '../components/icons'
+import { IconBookmark, IconComment, IconFlag, IconHeart, IconHeartFilled, IconShare, IconVolume, IconVolumeOff, IconX } from '../components/icons'
+import ReportDialog from '../components/ReportDialog'
 
 type Tab = 'foryou' | 'following' | 'trending'
 
@@ -16,6 +17,8 @@ function ReelCard({ post, active, onOpenComments }: { post: Post; active: boolea
   const [likeCount, setLikeCount] = useState(post.like_count || 0)
   const [heartBurst, setHeartBurst] = useState(false)
   const [progress, setProgress] = useState(0)
+  const [showReport, setShowReport] = useState(false)
+  const { user: me } = useAuth()
   const { toast } = useToast()
 
   const video = post.media?.find((m) => m.kind === 'video')
@@ -96,6 +99,12 @@ function ReelCard({ post, active, onOpenComments }: { post: Post; active: boolea
           <span className="flex h-12 w-12 items-center justify-center rounded-full border border-white/15 bg-black/35 shadow-lg backdrop-blur-md transition-all duration-150 group-hover:bg-black/50 group-active:scale-90"><IconShare size={26} /></span>
           <span className="text-xs font-semibold tabular-nums [text-shadow:0_1px_6px_rgb(0_0_0/0.6)]">{fmtCount(post.share_count)}</span>
         </button>
+        {me?.id !== post.user_id && (
+          <button onClick={() => setShowReport(true)} className="group flex flex-col items-center gap-1" aria-label="Report video · الإبلاغ عن الفيديو">
+            <span className="flex h-12 w-12 items-center justify-center rounded-full border border-white/15 bg-black/35 shadow-lg backdrop-blur-md transition-all duration-150 group-hover:bg-black/50 group-active:scale-90"><IconFlag size={24} /></span>
+            <span className="text-xs font-semibold tabular-nums [text-shadow:0_1px_6px_rgb(0_0_0/0.6)]">Report</span>
+          </button>
+        )}
         <button onClick={async () => {
           try { await api.savePost(post.id); toast('Saved', 'success') }
           catch (e) { toast(e instanceof Error ? e.message : 'Save failed', 'error') }
@@ -104,6 +113,10 @@ function ReelCard({ post, active, onOpenComments }: { post: Post; active: boolea
           <span className="text-xs font-semibold tabular-nums [text-shadow:0_1px_6px_rgb(0_0_0/0.6)]">Save</span>
         </button>
       </div>
+      {showReport && (
+        <ReportDialog targetType="video" targetId={post.id} ownerId={post.user_id}
+          ownerName={displayName(post.author)} onClose={() => setShowReport(false)} />
+      )}
       <div className="absolute bottom-0 left-0 right-0 z-10 h-[3px] bg-white/25">
         <div className="h-full bg-gradient-to-r from-brand-500 to-accent-500 transition-[width] duration-150 ease-linear" style={{ width: `${progress * 100}%` }} />
       </div>

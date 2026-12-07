@@ -86,6 +86,7 @@ async function canViewStory(db, story, viewerId) {
   if (!story) return false;
   if (new Date(story.expires_at).getTime() < Date.now() && !story.is_highlight) return false;
   if (await isBlocked(db, viewerId, story.user_id)) return false;
+  if (story.moderation_hidden && story.user_id !== viewerId) return false;
   if (story.user_id === viewerId) return true;
   if (story.close_friends_only && !(await follows(db, viewerId, story.user_id))) return false;
   const author = await db.user.findUnique({

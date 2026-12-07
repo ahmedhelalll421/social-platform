@@ -25,6 +25,8 @@ const { getDb, nowIso, isBlocked } = require('./_shims');
 // (or a test env without the table) can never break notification creation.
 function pushUrlFor(entityType, entityId, type) {
   if (type === 'verification_request') return '/admin?tab=verification';
+  if (type === 'report_new') return '/admin?tab=reports';
+  if (type === 'report_outcome') return '/notifications';
   if (type && type.startsWith('verification_')) return '/settings#get-verified';
   switch (entityType) {
     case 'post': case 'comment': return entityId ? `/post/${entityId}` : '/notifications';

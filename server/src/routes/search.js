@@ -78,6 +78,7 @@ async function searchUsers(db, q, limit, offset) {
 async function searchPosts(db, viewerId, q, limit, offset, videoOnly) {
   const where = {
     is_draft: false,
+    moderation_hidden: false,
     caption: { contains: q, mode: 'insensitive' },
     author: { is_active: true, is_banned: false, deleted_at: null },
     ...(videoOnly ? { media_type: 'video' } : {}),
@@ -269,6 +270,7 @@ async function exploreHandler(req, res) {
   const { page, limit, offset } = pagination(req);
   const where = {
     is_draft: false,
+    moderation_hidden: false,
     visibility: 'public',
     author: { is_active: true, is_banned: false, deleted_at: null },
   };
@@ -303,7 +305,7 @@ async function hashtagHandler(req, res) {
   const tag = decodeURIComponent(req.params.tag).replace(/^#/, '');
   if (!tag) return fail(res, 400, 'validation_error', 'Hashtag is required');
   const { page, limit, offset } = pagination(req);
-  const where = { hashtag: tag, post: { is_draft: false } };
+  const where = { hashtag: tag, post: { is_draft: false, moderation_hidden: false } };
   const total = await db.postHashtag.count({ where });
   const rows = await db.postHashtag.findMany({
     where,

@@ -9,6 +9,7 @@ import { NameWithBadge, Avatar, EmptyState, ErrorState, Modal, Spinner, fmtCount
 import PostCard from '../components/PostCard'
 import ComposerForm from '../components/ComposerForm'
 import { usePhotoViewer } from '../components/PhotoViewer'
+import ReportDialog from '../components/ReportDialog'
 
 type Tab = 'posts' | 'about' | 'events' | 'members' | 'rules'
 
@@ -30,6 +31,7 @@ export default function GroupDetail() {
   const [showEvent, setShowEvent] = useState(false)
   const [showRule, setShowRule] = useState(false)
   const [showEdit, setShowEdit] = useState(false)
+  const [showReport, setShowReport] = useState(false)
   const [busy, setBusy] = useState(false)
   const { user } = useAuth()
   const { toast } = useToast()
@@ -191,6 +193,11 @@ export default function GroupDetail() {
                 </button>
               )}
               {canEdit && <button onClick={() => setShowEdit(true)} className="link text-sm">Edit group</button>}
+              {!isOwner && (
+                <button onClick={() => setShowReport(true)} className="text-sm font-medium text-ink-3 transition-colors hover:text-rose-600 hover:underline hover:underline-offset-2 dark:text-zinc-400 dark:hover:text-rose-400">
+                  🚩 Report group · الإبلاغ عن المجموعة
+                </button>
+              )}
               {isOwner && (
                 <button onClick={async () => {
                   if (!confirm('Delete this group permanently?')) return
@@ -421,6 +428,10 @@ export default function GroupDetail() {
             <button className="btn-primary w-full !py-2.5">Add rule</button>
           </form>
         </Modal>
+      )}
+      {showReport && group && (
+        <ReportDialog targetType="group" targetId={group.id} ownerId={group.owner_id}
+          ownerName={displayName(group.owner)} onClose={() => setShowReport(false)} />
       )}
       {showEdit && group && <EditGroupModal group={group} onClose={() => setShowEdit(false)} onSaved={(g) => { setGroup(g); setShowEdit(false); toast('Group updated', 'success') }} />}
     </div>

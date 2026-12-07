@@ -11,6 +11,7 @@ import { useMentionAutocomplete } from './MentionAutocomplete'
 import { IconArchive, IconBellOff, IconDots, IconPaperclip, IconPhone, IconPin, IconVideo } from './icons'
 import { EMOJIS, STICKERS, stickerEmoji } from '../lib/stickers'
 import GifPicker from './GifPicker'
+import ReportDialog from './ReportDialog'
 import { usePhotoViewer } from './PhotoViewer'
 
 const REACTIONS = ['❤️', '👍', '😂', '😮', '😢', '😡']
@@ -27,6 +28,7 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
   const [menuOpen, setMenuOpen] = useState(false)
   const [panel, setPanel] = useState<'emoji' | 'stickers' | 'gif' | null>(null)
   const [gifUrl, setGifUrl] = useState('')
+  const [reportMsg, setReportMsg] = useState<Message | null>(null)
   const knownIds = useRef<Set<number>>(new Set())
   const scrollRef = useRef<HTMLDivElement>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
@@ -466,6 +468,7 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
                       <button onClick={() => setReplyTo(m)} className="font-medium transition-colors hover:text-brand-600 dark:hover:text-brand-400">Reply</button>
                       {mine && <button onClick={() => { setEditing(m); setBody(m.body ?? '') }} className="font-medium transition-colors hover:text-brand-600 dark:hover:text-brand-400">Edit</button>}
                       {mine && <button onClick={() => remove(m)} className="font-medium transition-colors hover:text-rose-600 dark:hover:text-rose-400">Delete</button>}
+                      {!mine && <button onClick={() => setReportMsg(m)} className="font-medium transition-colors hover:text-rose-600 dark:hover:text-rose-400">Report · إبلاغ</button>}
                     </span>
                   )}
                 </div>
@@ -581,6 +584,12 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
         <button className="btn-primary shrink-0 !px-5 !py-2.5"
           disabled={!body.trim() && !file}>{editing ? 'Save' : 'Send'}</button>
       </form>
+      {reportMsg && (
+        <ReportDialog targetType="message" targetId={reportMsg.id}
+          ownerId={reportMsg.sender_id}
+          ownerName={displayName(memberById(reportMsg.sender_id))}
+          onClose={() => setReportMsg(null)} />
+      )}
     </div>
   )
 }

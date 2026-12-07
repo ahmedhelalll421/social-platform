@@ -6,6 +6,7 @@ import { useToast } from '../context/ToastContext'
 import { useAuth } from '../context/AuthContext'
 import { NameWithBadge, Avatar, timeAgo, fmtCount, normalizePage } from './ui'
 import { useMentionAutocomplete } from './MentionAutocomplete'
+import ReportDialog from './ReportDialog'
 
 const STORY_MS = 6000
 const REACTIONS = ['❤️', '🔥', '👏', '😮', '😂']
@@ -48,6 +49,7 @@ export default function StoryViewer({ stories, index, onClose, onNavigate, onVie
   const [sheetTab, setSheetTab] = useState<'viewers' | 'reactions'>('viewers')
   const [reactions, setReactions] = useState<{ id: number; emoji: string; created_at: string; user: User }[]>([])
   const [floatKey, setFloatKey] = useState(0)
+  const [showReport, setShowReport] = useState(false)
   const timer = useRef<number | null>(null)
   const progressRef = useRef(0)
   const videoRef = useRef<HTMLVideoElement | null>(null)
@@ -243,6 +245,12 @@ export default function StoryViewer({ stories, index, onClose, onNavigate, onVie
               title={expiryExact ? `Expires ${expiryExact}` : undefined}>
               {expiresInLabel(story.expires_at, nowMs)}
             </span>
+            {!isOwner && (
+              <button onClick={() => { setPaused(true); setShowReport(true) }} aria-label="Report story · الإبلاغ عن القصة"
+                className="press flex h-9 items-center justify-center rounded-full bg-black/45 px-3 text-xs font-semibold text-white ring-1 ring-white/15 backdrop-blur-md transition-colors hover:bg-black/60">
+                🚩 Report
+              </button>
+            )}
             <button onClick={onClose} aria-label="Close story" className="press flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-black/45 text-xl leading-none text-white ring-1 ring-white/15 backdrop-blur-md transition-colors hover:bg-black/60">×</button>
           </div>
         </div>
@@ -348,6 +356,11 @@ export default function StoryViewer({ stories, index, onClose, onNavigate, onVie
               <button onClick={closeViewers} className="w-full border-t border-line/80 py-3.5 text-sm font-bold text-brand-600 transition-colors hover:bg-brand-50 active:bg-brand-100 dark:border-zinc-800 dark:text-brand-400 dark:hover:bg-brand-500/10 dark:active:bg-brand-500/15">Close</button>
             </div>
           </div>
+        )}
+        {showReport && story && (
+          <ReportDialog targetType="story" targetId={story.id} ownerId={story.user_id}
+            ownerName={displayName(story.author)}
+            onClose={() => { setShowReport(false); setPaused(false) }} />
         )}
       </div>
     </div>
