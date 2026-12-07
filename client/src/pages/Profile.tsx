@@ -291,7 +291,7 @@ export default function Profile() {
       <div className="card mt-4 flex gap-1 p-1.5">
         {(['posts', 'videos', 'saved', 'liked'] as Tab[]).map((t) => (
           <button key={t} onClick={() => changeTab(t)}
-            className={`tab-btn capitalize ${tab === t ? 'tab-btn-active' : ''}`}>
+            className={`tab-btn flex-1 capitalize ${tab === t ? 'tab-btn-active' : ''}`}>
             {t === 'posts' ? 'Posts' : t === 'videos' ? 'Videos' : t === 'saved' ? 'Saved' : 'Liked'}
           </button>
         ))}

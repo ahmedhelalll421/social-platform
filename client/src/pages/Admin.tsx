@@ -507,6 +507,12 @@ export default function Admin() {
   const initialTab = (['overview', 'users', 'audience', 'verification', 'reports', 'logs'] as Tab[])
     .includes(searchParams.get('tab') as Tab) ? (searchParams.get('tab') as Tab) : 'overview'
   const [tab, setTab] = useState<Tab>(initialTab)
+  const tabBarRef = useRef<HTMLDivElement>(null)
+  // Keep the active tab visible in the horizontally scrolling mobile tab bar.
+  useEffect(() => {
+    tabBarRef.current?.querySelector('[data-active-tab="true"]')
+      ?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' })
+  }, [tab])
   const [overview, setOverview] = useState<AdminOverview | null>(null)
   const [showDeleted, setShowDeleted] = useState(false)
   const [userSearch, setUserSearch] = useState('')
@@ -657,7 +663,7 @@ export default function Admin() {
         </div>
       </div>
 
-      <div className="card no-scrollbar mt-5 flex gap-1 overflow-x-auto p-1.5">
+      <div ref={tabBarRef} className="card no-scrollbar mt-5 flex gap-1 overflow-x-auto scroll-smooth p-1.5">
         {([
           ['overview', 'Overview', 0],
           ['users', 'Users', 0],
@@ -666,7 +672,7 @@ export default function Admin() {
           ['reports', 'Reports', overview?.kpis.reports_open ?? 0],
           ['logs', 'Logs', 0],
         ] as [Tab, string, number][]).map(([t, label, badge]) => (
-          <button key={t} onClick={() => setTab(t)} className={`tab-btn relative whitespace-nowrap ${tab === t ? 'tab-btn-active' : ''}`}>
+          <button key={t} data-active-tab={tab === t} onClick={() => setTab(t)} className={`tab-btn relative ${tab === t ? 'tab-btn-active' : ''}`}>
             {label}
             {badge > 0 && (
               <span key={badge} className="ml-1.5 inline-flex min-w-5 animate-pop-in items-center justify-center rounded-full bg-rose-500 px-1.5 py-0.5 text-[11px] font-bold text-white">{badge}</span>
@@ -970,7 +976,7 @@ export default function Admin() {
             <div className="card flex gap-1 p-1.5">
               {(['pending', 'approved', 'rejected', 'all'] as const).map((st) => (
                 <button key={st} onClick={() => setVerifStatus(st)}
-                  className={`tab-btn capitalize ${verifStatus === st ? 'tab-btn-active' : ''}`}>{st}</button>
+                  className={`tab-btn flex-1 capitalize ${verifStatus === st ? 'tab-btn-active' : ''}`}>{st}</button>
               ))}
             </div>
 

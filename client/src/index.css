@@ -292,7 +292,7 @@ body::before {
   }
   /* segmented-control tabs */
   .tab-btn {
-    @apply min-h-11 min-w-0 flex-1 cursor-pointer whitespace-nowrap rounded-full px-2 py-2 text-[13px] font-semibold sm:px-3 sm:text-sm text-ink-2 transition-all duration-150
+    @apply min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-full px-3.5 py-2 text-[13px] font-semibold sm:px-3 sm:text-sm text-ink-2 transition-all duration-150
       hover:bg-zinc-900/5 hover:text-ink active:scale-[0.98]
       dark:text-zinc-400 dark:hover:bg-white/10 dark:hover:text-zinc-100;
   }

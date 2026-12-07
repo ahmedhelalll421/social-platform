@@ -524,7 +524,7 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
           <div className="mb-2 flex gap-1 rounded-full bg-surface-2 p-1 dark:bg-zinc-800/70">
             {([['emoji', '😀 Emoji'], ['stickers', '🎨 Stickers'], ['gif', 'GIF']] as const).map(([key, label]) => (
               <button key={key} type="button" onClick={() => setPanel(key)}
-                className={`tab-btn ${panel === key ? 'tab-btn-active' : ''}`}>{label}</button>
+                className={`tab-btn flex-1 ${panel === key ? 'tab-btn-active' : ''}`}>{label}</button>
             ))}
             <button type="button" onClick={() => setPanel(null)} aria-label="Close panel"
               className="ml-auto grid h-8 w-8 shrink-0 place-items-center rounded-full text-lg leading-none opacity-60 transition-opacity hover:opacity-100">×</button>

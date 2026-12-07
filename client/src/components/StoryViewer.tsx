@@ -317,8 +317,8 @@ export default function StoryViewer({ stories, index, onClose, onNavigate, onVie
                 <p className="section-title tabular-nums">👁 {fmtCount(viewCount)} {viewCount === 1 ? 'view' : 'views'}</p>
                 {expiryExact && <p className="mt-0.5 text-xs tabular-nums muted">Expires {expiryExact}</p>}
                 <div className="mt-3 flex gap-1 rounded-full bg-surface-2 p-1 dark:bg-zinc-800/70">
-                  <button onClick={() => setSheetTab('viewers')} className={`tab-btn ${sheetTab === 'viewers' ? 'tab-btn-active' : ''}`}>Viewers</button>
-                  <button onClick={() => setSheetTab('reactions')} className={`tab-btn ${sheetTab === 'reactions' ? 'tab-btn-active' : ''}`}>Reactions{reactions.length})</button>
+                  <button onClick={() => setSheetTab('viewers')} className={`tab-btn flex-1 ${sheetTab === 'viewers' ? 'tab-btn-active' : ''}`}>Viewers</button>
+                  <button onClick={() => setSheetTab('reactions')} className={`tab-btn flex-1 ${sheetTab === 'reactions' ? 'tab-btn-active' : ''}`}>Reactions ({reactions.length})</button>
                 </div>
               </div>
               <div className="overflow-y-auto px-3 py-2" style={{ maxHeight: '50vh' }}>

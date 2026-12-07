@@ -190,8 +190,8 @@ export default function Messages() {
               className="w-full rounded-full border border-transparent bg-surface-2 px-4 py-2.5 text-sm text-ink placeholder:text-ink-3 outline-none transition-all duration-150 focus:border-brand-500 focus:bg-surface focus:ring-4 focus:ring-brand-500/15 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:bg-zinc-900" />
           </div>
           <div className="mx-4 mb-2 flex gap-1 rounded-full bg-surface-2 p-1 dark:bg-zinc-800/70">
-            <button onClick={() => setTab('chats')} className={`tab-btn ${tab === 'chats' ? 'tab-btn-active' : ''}`}>Chats</button>
-            <button onClick={() => setTab('calls')} className={`tab-btn ${tab === 'calls' ? 'tab-btn-active' : ''}`}>Calls</button>
+            <button onClick={() => setTab('chats')} className={`tab-btn flex-1 ${tab === 'chats' ? 'tab-btn-active' : ''}`}>Chats</button>
+            <button onClick={() => setTab('calls')} className={`tab-btn flex-1 ${tab === 'calls' ? 'tab-btn-active' : ''}`}>Calls</button>
           </div>
           {tab === 'calls' ? (
             callsLoading ? <Spinner /> : calls.length === 0 ? (
@@ -363,8 +363,8 @@ function NewChatModal({ onClose, onCreated }: { onClose: () => void; onCreated: 
   return (
     <Modal title="New message" onClose={onClose}>
       <div className="mb-3 flex gap-1 rounded-full bg-surface-2 p-1 dark:bg-zinc-800/70">
-        <button onClick={() => setGroupMode(false)} className={`tab-btn ${!groupMode ? 'tab-btn-active' : ''}`}>Direct</button>
-        <button onClick={() => setGroupMode(true)} className={`tab-btn ${groupMode ? 'tab-btn-active' : ''}`}>Group chat</button>
+        <button onClick={() => setGroupMode(false)} className={`tab-btn flex-1 ${!groupMode ? 'tab-btn-active' : ''}`}>Direct</button>
+        <button onClick={() => setGroupMode(true)} className={`tab-btn flex-1 ${groupMode ? 'tab-btn-active' : ''}`}>Group chat</button>
       </div>
       {groupMode && (
         <>
