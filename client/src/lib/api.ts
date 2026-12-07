@@ -427,7 +427,8 @@ export const api = {
       .then((d) => ({ items: (d.items || []).map((x) => ({ ...x, post: normalizePost(x.post) })) })),
   dismissSuggestion: (kind: 'person' | 'group_post' | 'group' | 'people_section', targetId = 0) =>
     request('/api/suggestions/dismiss', { method: 'POST', body: { kind, target_id: targetId } }),
-  feed: (page = 1, limit = 20) => request<Page<Post>>(`/api/posts/feed${q({ page, limit })}`).then((d) => normalizePagePosts(d) as Page<Post>),
+  feed: (page = 1, limit = 20, tab: 'foryou' | 'following' = 'foryou', sessionId?: string) =>
+    request<Page<Post>>(`/api/posts/feed${q({ page, limit, tab, session_id: sessionId })}`).then((d) => normalizePagePosts(d) as Page<Post>),
   getPost: (id: number) => request<Post>(`/api/posts/${id}`).then(normalizePost),
   updatePost: (id: number, body: Partial<Post>) => request<Post>(`/api/posts/${id}`, { method: 'PATCH', body }).then(normalizePost),
   deletePost: (id: number) => request(`/api/posts/${id}`, { method: 'DELETE' }),

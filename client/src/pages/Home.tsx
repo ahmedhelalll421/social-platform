@@ -238,6 +238,10 @@ function RightRail() {
 }
 
 export default function Home() {
+  // For You = algorithmic ranking (interests + friends + engagement);
+  // Following = chronological from people you follow.
+  const [tab, setTab] = useState<'foryou' | 'following'>('foryou')
+  const feedSession = useRef(`feed-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`)
   const [posts, setPosts] = useState<Post[]>([])
   const [page, setPage] = useState(1)
   const [hasMore, setHasMore] = useState(true)
@@ -279,9 +283,13 @@ export default function Home() {
   const load = useCallback(async (p: number, append: boolean) => {
     if (append) setLoadingMore(true); else setLoading(true)
     try {
-      const data = await api.feed(p)
+      const data = await api.feed(p, 20, tab, feedSession.current)
       const { items, hasMore: more } = normalizePage<Post>(data)
-      setPosts((prev) => append ? [...prev, ...items] : items)
+      setPosts((prev) => {
+        if (!append) return items
+        const seen = new Set(prev.map((x) => x.id))
+        return [...prev, ...items.filter((x) => !seen.has(x.id))]
+      })
       setHasMore(more)
       setPage(p)
       setError('')
@@ -290,9 +298,9 @@ export default function Home() {
       if (!append) setError(msg)
       else toast(msg, 'error')
     } finally { setLoading(false); setLoadingMore(false) }
-  }, [toast])
+  }, [toast, tab])
 
-  useEffect(() => { load(1, false) }, [load])
+  useEffect(() => { setPosts([]); setPage(1); setHasMore(true); load(1, false) }, [load])
 
   useEffect(() => {
     const el = sentinel.current
@@ -307,8 +315,17 @@ export default function Home() {
   return (
     <div className="mx-auto flex max-w-[1220px] justify-center gap-6 px-0 sm:px-4">
       <div className="w-full min-w-0 max-w-[600px] flex-1 border-x border-line/80 bg-surface dark:border-zinc-800/80 dark:bg-zinc-950">
-        <header className="glass sticky top-0 z-30 border-b border-line/70 px-4 py-3.5 dark:border-zinc-800/70">
+        <header className="glass sticky top-0 z-30 border-b border-line/70 px-4 pb-0 pt-3.5 dark:border-zinc-800/70">
           <h1 className="page-title">Home</h1>
+          <div className="mt-2 flex" role="tablist" aria-label="Feed">
+            {([['foryou', 'For You'], ['following', 'Following']] as const).map(([key, label]) => (
+              <button key={key} role="tab" aria-selected={tab === key} onClick={() => setTab(key)}
+                className={`relative flex-1 pb-2.5 pt-1 text-[15px] transition-colors ${tab === key ? 'font-bold text-ink dark:text-white' : 'font-medium text-ink-3 hover:text-ink dark:text-zinc-500 dark:hover:text-zinc-200'}`}>
+                {label}
+                {tab === key && <span className="absolute inset-x-8 bottom-0 h-1 rounded-full bg-brand-600" />}
+              </button>
+            ))}
+          </div>
         </header>
         <StoryTray />
         <ComposerTrigger onOpen={() => setComposerOpen(true)} />

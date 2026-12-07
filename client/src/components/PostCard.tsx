@@ -10,7 +10,7 @@ import { useReelViewer } from './ReelViewer'
 import { FILTER_CSS, coverPoster } from '../lib/reelEdit'
 import {
   IconBookmark, IconBookmarkFilled, IconComment, IconDots, IconEye, IconEyeOff,
-  IconFlag, IconHeart, IconHeartFilled, IconPlay, IconRepeat, IconTrash,
+  IconFlag, IconHeart, IconHeartFilled, IconPlay, IconRepeat, IconSparkles, IconTrash,
 } from './icons'
 const CommentThread = lazy(() => import('./CommentThread'))
 const ReportDialog = lazy(() => import('./ReportDialog'))
@@ -252,6 +252,12 @@ export default function PostCard({ post: initial, onDeleted, onReposted, trackVi
               <button onClick={(e) => { e.stopPropagation(); setMenu((m) => !m) }} aria-label="Post options" className="icon-btn -mr-1.5 -mt-1 !p-1.5 text-ink-3 hover:!text-brand-600 dark:text-zinc-500 dark:hover:!text-brand-400"><IconDots size={18} /></button>
               {menu && (
                 <div className="menu right-0 mt-1.5 w-52" onClick={(e) => e.stopPropagation()}>
+                  {post.recommendation?.reasons?.length ? (
+                    <button onClick={() => {
+                      setMenu(false)
+                      toast(post.recommendation!.reasons.map((r) => r.label).join(' · '), 'success')
+                    }} className="menu-item"><IconSparkles size={17} /> Why this post?</button>
+                  ) : null}
                   <button disabled={busy} onClick={() => doMenu('hide')} className="menu-item"><IconEyeOff size={17} /> Hide post</button>
                   <button disabled={busy} onClick={() => doMenu('report')} className="menu-item"><IconFlag size={17} /> Report post</button>
                   {isOwner && <button disabled={busy} onClick={() => doMenu('delete')} className="menu-item !text-rose-600 hover:!bg-rose-50 hover:!text-rose-700 dark:!text-rose-400 dark:hover:!bg-rose-500/10 dark:hover:!text-rose-300"><IconTrash size={17} /> Delete post</button>}

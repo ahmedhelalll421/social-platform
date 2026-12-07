@@ -72,9 +72,15 @@ export default function Register() {
       toast('Account created — welcome!', 'success')
       navigate('/', { replace: true })
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'EMAIL_TAKEN') {
+        // Email already has an account: say so and send them to login
+        // with the email prefilled (password focused there).
+        toast('This email already exists — log in instead', 'error')
+        navigate('/login', { state: { email: email.trim(), emailExists: true } })
+        return
+      }
       if (err instanceof ApiError) {
-        if (err.code === 'EMAIL_TAKEN') setErrors({ email: MSG.emailTaken })
-        else if (err.code === 'USERNAME_TAKEN') { setErrors({ username: MSG.usernameTaken }); setUsernameState('taken') }
+        if (err.code === 'USERNAME_TAKEN') { setErrors({ username: MSG.usernameTaken }); setUsernameState('taken') }
         else if (err.code === 'RATE_LIMITED') setErrors({ form: MSG.rateLimited })
         else if (err.code === 'VALIDATION_ERROR') {
           // Server messages look like "email: Enter a valid email address".
@@ -150,7 +156,7 @@ export default function Register() {
             {fieldError('email')}
             {errors.email === MSG.emailTaken && (
               <p className="mt-1.5 text-sm muted">
-                <Link to="/login" className="link">Log in</Link>
+                <Link to="/login" state={{ email: email.trim(), emailExists: true }} className="link">Log in</Link>
                 {' · '}
                 <Link to="/forgot-password" className="link">Forgot password?</Link>
               </p>

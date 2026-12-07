@@ -203,6 +203,8 @@ export interface Post {
   edit_meta?: ReelEditMeta | null
   score?: number
   recommendation_reasons?: { code: string; label: string }[]
+  /** Home-feed ranking explanation (For You tab). */
+  recommendation?: { score: number; reasons: { code: string; label: string }[] }
   created_at: string
   updated_at?: string
 }

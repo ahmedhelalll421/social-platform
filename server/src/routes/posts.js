@@ -10,6 +10,8 @@ const { getSocketIo } = require('../services/notifications');
 const { parsePagination, pageResponse } = require('../utils/pagination');
 const { badRequest, notFound, forbidden, conflict } = require('../middleware/errorHandler');
 const soundsSvc = require('../services/sounds');
+const { scoreFeedPost, diversify, aggregateVideoStats } = require('../services/recommender');
+const { getViewerAffinity } = require('../services/interests');
 
 const router = express.Router();
 
@@ -369,31 +371,140 @@ router.post(
 );
 
 // ---------------------------------------------------------------- feed
-router.get('/feed', optionalAuth, validateQuery(paginationSchema), async (req, res, next) => {
+// Home feed, ranked per viewer like the reels algorithm:
+//   tab=foryou (default) — interest affinity + friends/follows + author
+//     affinity + engagement velocity + freshness + exploration, minus
+//     seen/muted/reported, with a diversity pass (no same-author spam).
+//   tab=following — chronological, only people the viewer follows (+ own).
+// Ranking is deterministic for a given session seed, so offset pagination
+// over the ranked candidate pool is stable with no duplicates.
+const feedQuerySchema = paginationSchema.extend({
+  tab: z.enum(['foryou', 'following']).default('foryou'),
+  session_id: z.string().max(80).optional(),
+});
+
+async function rankFeed(viewerId, rows, sessionSeed) {
+  const ids = rows.map((p) => p.id);
+  const authorIds = [...new Set(rows.map((p) => p.user_id))];
+  const emptyAffinity = { optedOut: true, categories: new Map(), authors: new Map(), hashtags: new Map(), sounds: new Map() };
+  const [stats, affinity, followsOut, followsIn, seenRows, likedMedia] = await Promise.all([
+    aggregateVideoStats(prisma, ids),
+    viewerId ? getViewerAffinity(viewerId).catch(() => emptyAffinity) : Promise.resolve(emptyAffinity),
+    viewerId
+      ? prisma.follow.findMany({ where: { follower_id: viewerId, following_id: { in: authorIds } }, select: { following_id: true } })
+      : Promise.resolve([]),
+    viewerId
+      ? prisma.follow.findMany({ where: { following_id: viewerId, follower_id: { in: authorIds } }, select: { follower_id: true } })
+      : Promise.resolve([]),
+    viewerId
+      ? prisma.postView.findMany({
+        where: { user_id: viewerId, post_id: { in: ids }, created_at: { gte: new Date(Date.now() - 3 * 86400000) } },
+        select: { post_id: true },
+      }).catch(() => [])
+      : Promise.resolve([]),
+    // Media-type preference from what the viewer liked/saved recently.
+    viewerId
+      ? prisma.like.findMany({
+        where: { user_id: viewerId, post_id: { not: null } },
+        orderBy: { created_at: 'desc' }, take: 200,
+        select: { post: { select: { media_type: true } } },
+      }).catch(() => [])
+      : Promise.resolve([]),
+  ]);
+  const followingSet = new Set(followsOut.map((f) => f.following_id));
+  const followerSet = new Set(followsIn.map((f) => f.follower_id));
+  const seenSet = new Set(seenRows.map((r) => r.post_id));
+  const mediaCounts = new Map();
+  for (const l of likedMedia) {
+    const t = l.post?.media_type || 'text';
+    mediaCounts.set(t, (mediaCounts.get(t) || 0) + 1);
+  }
+  const mediaTotal = [...mediaCounts.values()].reduce((a, b) => a + b, 0);
+  const ranked = rows.map((post) => {
+    const followsAuthor = followingSet.has(post.user_id);
+    const rec = scoreFeedPost({
+      post,
+      stats: stats.get(post.id),
+      affinity,
+      followsAuthor,
+      mutualFriend: followsAuthor && followerSet.has(post.user_id),
+      ownPost: post.user_id === viewerId,
+      seen: seenSet.has(post.id),
+      mediaPreference: mediaTotal >= 5
+        ? (mediaCounts.get(post.media_type || 'text') || 0) / mediaTotal : 0,
+      sessionSeed,
+    });
+    return { post, ...rec };
+  }).sort((a, b) => b.score - a.score || new Date(b.post.created_at) - new Date(a.post.created_at));
+  return diversify(ranked);
+}
+
+router.get('/feed', optionalAuth, validateQuery(feedQuerySchema), async (req, res, next) => {
   try {
     const pg = parsePagination(req.query);
     const viewerId = req.userId || null;
+    const tab = req.query.tab || 'foryou';
     const where = visibilityWhere(viewerId);
-    const [total, rows] = await Promise.all([
-      prisma.post.count({ where }),
-      prisma.post.findMany({
-        where,
-        include: { _count: { select: { likes: true, comments: true, shares: true } } },
+    if (tab === 'following' && viewerId) {
+      const followed = await prisma.follow.findMany({
+        where: { follower_id: viewerId }, select: { following_id: true },
+      });
+      where.user_id = { in: [...followed.map((f) => f.following_id), viewerId] };
+    }
+    // Muted authors never appear in the home feed (either tab).
+    let mutedIds = new Set();
+    if (viewerId) {
+      const mutes = await prisma.mute.findMany({
+        where: { muter_id: viewerId }, select: { muted_id: true },
+      }).catch(() => []);
+      mutedIds = new Set(mutes.map((m) => m.muted_id));
+    }
+    const include = {
+      _count: { select: { likes: true, comments: true, shares: true } },
+      hashtags: { select: { hashtag: true } },
+    };
+    let pageRows;
+    let total;
+    let recommendations = new Map();
+    if (tab === 'following') {
+      const [count, rows] = await Promise.all([
+        prisma.post.count({ where }),
+        prisma.post.findMany({
+          where, include,
+          orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+          take: pg.limit + mutedIds.size, skip: pg.offset,
+        }),
+      ]);
+      total = count;
+      pageRows = rows.filter((p) => !mutedIds.has(p.user_id)).slice(0, pg.limit);
+    } else {
+      // Candidate pool: most recent visible posts, then ranked per viewer.
+      const pool = await prisma.post.findMany({
+        where, include,
         orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
-        take: pg.limit,
-        skip: pg.offset,
-      }),
-    ]);
+        take: 500,
+      });
+      const candidates = pool.filter((p) => !mutedIds.has(p.user_id));
+      const sessionSeed = req.query.session_id
+        || `${viewerId || 'anon'}:${new Date().toISOString().slice(0, 10)}`;
+      const ranked = await rankFeed(viewerId, candidates, sessionSeed);
+      total = ranked.length;
+      const page = ranked.slice(pg.offset, pg.offset + pg.limit);
+      pageRows = page.map((r) => r.post);
+      recommendations = new Map(page.map((r) => [r.post.id, { score: r.score, reasons: r.reasons }]));
+    }
     const items = await Promise.all(
-      rows.map((p) => {
-        const { _count, ...rest } = p;
-        return serializePost(
+      pageRows.map(async (p) => {
+        const { _count, hashtags, ...rest } = p;
+        const item = await serializePost(
           { ...rest, like_count: _count.likes, comment_count: _count.comments, share_count: _count.shares },
           viewerId
         );
+        if (item && recommendations.has(p.id)) item.recommendation = recommendations.get(p.id);
+        return item;
       })
     );
-    res.json(pageResponse(items, total, pg));
+    res.json({ ...pageResponse(items, total, pg), tab });
   } catch (err) {
     next(err);
   }

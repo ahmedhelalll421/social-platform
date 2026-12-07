@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, useNavigate, useLocation } from 'react-router-dom'
+import { Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { api, ApiError } from '../lib/api'
@@ -14,8 +14,13 @@ interface PendingApproval {
 }
 
 export default function Login() {
-  const [email, setEmail] = useState('')
+  const location0 = useLocation()
+  const [searchParams] = useSearchParams()
+  const prefill = (location0.state as { email?: string; emailExists?: boolean } | null) || {}
+  const [email, setEmail] = useState(prefill.email || searchParams.get('email') || '')
+  const [emailExistsNotice] = useState(!!prefill.emailExists)
   const [password, setPassword] = useState('')
+  const passwordRef = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
   const [formError, setFormError] = useState('')
   const [verifyEmail, setVerifyEmail] = useState('')
@@ -28,8 +33,13 @@ export default function Login() {
   const { login, adoptSession } = useAuth()
   const { toast } = useToast()
   const navigate = useNavigate()
-  const location = useLocation()
-  const from = (location.state as { from?: string } | null)?.from || '/'
+  const from = (location0.state as { from?: string } | null)?.from || '/'
+
+  // Arrived from Register with an existing email: email is prefilled,
+  // put the cursor straight in the password field.
+  useEffect(() => {
+    if (emailExistsNotice) passwordRef.current?.focus()
+  }, [emailExistsNotice])
 
   const finishApproved = (data: { user?: never; accessToken?: string }) => {
     if (doneRef.current) return
@@ -174,6 +184,11 @@ export default function Login() {
       <div className="card !rounded-[1.75rem] p-6 shadow-lift sm:p-8">
         <h1 className="text-[26px] font-extrabold tracking-tight">Welcome back</h1>
         <p className="mt-1.5 text-[15px] muted">Sign in to your account to continue.</p>
+        {emailExistsNotice && (
+          <p className="mt-4 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm font-medium text-amber-600 dark:text-amber-400" role="alert">
+            This email already exists. Log in to continue.
+          </p>
+        )}
         <form onSubmit={submit} className="mt-7 space-y-4">
           <div>
             <label className="label" htmlFor="email">Email</label>
@@ -185,7 +200,7 @@ export default function Login() {
               <label className="label" htmlFor="password">Password</label>
               <Link to="/forgot-password" className="link text-sm">Forgot password?</Link>
             </div>
-            <input id="password" type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)}
+            <input id="password" ref={passwordRef} type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••" className="input mt-1.5" />
           </div>
           {formError && (

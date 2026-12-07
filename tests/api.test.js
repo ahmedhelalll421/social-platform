@@ -3632,3 +3632,88 @@ describe('feed suggestions — people you may know + suggested group posts', () 
     expect(res.status).toBe(401);
   });
 });
+
+describe('home feed ranking + register existing email', () => {
+  let viewer; let friend; let fitAuthor; let stranger;
+  let fitPost; let friendPost; let strangerPost;
+  const follow = async (from, to) => {
+    const r = await request(app).post(`/api/users/${to.id}/follow`).set(auth(from.token));
+    expect(r.status).toBe(200);
+  };
+
+  beforeAll(async () => {
+    viewer = await register('feedviewer', 'feedviewer@test.local', 'FeedView123!');
+    friend = await register('feedfriend', 'feedfriend@test.local', 'FeedFriend123!');
+    fitAuthor = await register('feedfit', 'feedfit@test.local', 'FeedFit123!');
+    stranger = await register('feedstranger', 'feedstranger@test.local', 'FeedStr123!');
+    // Mutual follow = friend.
+    await follow(viewer, friend);
+    await follow(friend, viewer);
+    // Interest signal: viewer likes several fitness posts.
+    for (let i = 0; i < 4; i += 1) {
+      const p = await createTextPost(fitAuthor.token, `gym workout fitness muscle protein day ${i}`);
+      const like = await request(app).post(`/api/posts/${p.id}/like`).set(auth(viewer.token));
+      expect(like.status).toBe(200);
+    }
+    // Candidate posts: fitness + friend first, stranger unrelated LAST
+    // (newest) — ranking must still put interest/friend above it.
+    fitPost = await createTextPost(fitAuthor.token, 'gym workout fitness tips for muscle');
+    friendPost = await createTextPost(friend.token, 'hello everyone nice day');
+    strangerPost = await createTextPost(stranger.token, 'random unrelated thoughts about nothing');
+  });
+
+  it('For You ranks interest + friend posts above a newer unrelated stranger post', async () => {
+    const res = await request(app)
+      .get('/api/posts/feed?tab=foryou&limit=50&session_id=feedtest1')
+      .set(auth(viewer.token));
+    expect(res.status).toBe(200);
+    expect(res.body.tab).toBe('foryou');
+    const ids = res.body.items.map((p) => p.id);
+    expect(ids).toContain(fitPost.id);
+    expect(ids).toContain(friendPost.id);
+    expect(ids).toContain(strangerPost.id);
+    expect(ids.indexOf(fitPost.id)).toBeLessThan(ids.indexOf(strangerPost.id));
+    expect(ids.indexOf(friendPost.id)).toBeLessThan(ids.indexOf(strangerPost.id));
+    const fit = res.body.items.find((p) => p.id === fitPost.id);
+    expect(fit.recommendation.reasons.length).toBeGreaterThan(0);
+    const fr = res.body.items.find((p) => p.id === friendPost.id);
+    expect(fr.recommendation.reasons.map((r) => r.code)).toContain('friend');
+  });
+
+  it('pagination is stable with no duplicates across pages', async () => {
+    const p1 = await request(app)
+      .get('/api/posts/feed?tab=foryou&limit=5&page=1&session_id=feedtest1')
+      .set(auth(viewer.token));
+    const p2 = await request(app)
+      .get('/api/posts/feed?tab=foryou&limit=5&page=2&session_id=feedtest1')
+      .set(auth(viewer.token));
+    expect(p1.status).toBe(200);
+    expect(p2.status).toBe(200);
+    const ids1 = p1.body.items.map((p) => p.id);
+    const ids2 = p2.body.items.map((p) => p.id);
+    expect(ids1.filter((id) => ids2.includes(id))).toHaveLength(0);
+    // Same session seed => page 1 order is repeatable.
+    const again = await request(app)
+      .get('/api/posts/feed?tab=foryou&limit=5&page=1&session_id=feedtest1')
+      .set(auth(viewer.token));
+    expect(again.body.items.map((p) => p.id)).toEqual(ids1);
+  });
+
+  it('Following tab is chronological and only followed authors + own', async () => {
+    const res = await request(app)
+      .get('/api/posts/feed?tab=following&limit=50')
+      .set(auth(viewer.token));
+    expect(res.status).toBe(200);
+    expect(res.body.tab).toBe('following');
+    const ids = res.body.items.map((p) => p.id);
+    expect(ids).toContain(friendPost.id);
+    expect(ids).not.toContain(strangerPost.id);
+    expect(ids).not.toContain(fitPost.id);
+  });
+
+  it('registering with an existing email returns EMAIL_TAKEN (client redirects to login prefilled)', async () => {
+    const { res } = await registerRaw('feeddupe', 'feedviewer@test.local', 'FeedDupe123!');
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('EMAIL_TAKEN');
+  });
+});

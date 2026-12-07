@@ -98,6 +98,44 @@ function scoreCandidate({ post, stats = {}, affinity, followsAuthor = false, see
       skipRate, freshness, exploration, categoryAffinity, authorAffinity, hashtagAffinity, soundAffinity } };
 }
 
+// Home-feed scoring: same personal-affinity core as reels, re-weighted for
+// feed posts (friends/follows and interests matter more, watch signals
+// only exist for videos) + engagement velocity + media-type preference.
+function scoreFeedPost({ post, stats = {}, affinity, followsAuthor = false,
+  mutualFriend = false, ownPost = false, seen = false, mediaPreference = 0,
+  sessionSeed = '', now = Date.now() }) {
+  const base = scoreCandidate({
+    post, stats, affinity, followsAuthor, seen: false, sessionSeed, now,
+  });
+  const ageHours = Math.max(0.25, (now - new Date(post.created_at).getTime()) / 3600000);
+  const engagement = (stats.likes || 0) + 2 * (stats.comments || 0)
+    + 3 * (stats.shares || 0) + 2 * (stats.saves || 0);
+  // Velocity: engagement per hour, log-scaled so one viral post cannot
+  // bury everything; decays as the post ages.
+  const velocity = clamp01(Math.log1p(engagement / ageHours) / 2.2);
+  const reasons = [...base.reasons];
+  const addReason = (code, label) => {
+    if (!reasons.some((r) => r.code === code)) reasons.unshift({ code, label });
+  };
+  if (mutualFriend) addReason('friend', 'From your friend');
+  else if (followsAuthor) addReason('following', 'From someone you follow');
+  if (velocity >= 0.45) addReason('trending', 'Getting a lot of engagement');
+  if (ownPost) addReason('own', 'Your post');
+  const score = base.score
+    // Feed is personal-first: interests/authors outweigh freshness and
+    // exploration (which dominate the reels weighting in scoreCandidate).
+    + (base.signals.categoryAffinity || 0) * 0.3
+    + (base.signals.authorAffinity || 0) * 0.15
+    + (base.signals.hashtagAffinity || 0) * 0.1
+    + (mutualFriend ? 0.22 : followsAuthor ? 0.13 : 0)
+    + velocity * 0.12
+    + clamp01(mediaPreference) * 0.05
+    + (ownPost ? 0.04 : 0)
+    - (seen ? 0.3 : 0);
+  return { score: Number(score.toFixed(6)), reasons: reasons.slice(0, 3),
+    signals: { ...base.signals, velocity, mutualFriend, followsAuthor } };
+}
+
 function diversify(ranked, limit = ranked.length) {
   const remaining = [...ranked]; const out = [];
   const authorCounts = new Map(); const soundCounts = new Map(); const hashtagCounts = new Map();
@@ -179,5 +217,5 @@ async function followedAuthorIds(prisma, viewerId, authorIds) {
   return new Set(rows.map((r) => r.following_id));
 }
 
-module.exports = { WEIGHTS, scoreVideo, scoreBreakdown, rankVideos, scoreCandidate, diversify,
-  aggregateVideoStats, followedAuthorIds, hash01 };
+module.exports = { WEIGHTS, scoreVideo, scoreBreakdown, rankVideos, scoreCandidate, scoreFeedPost,
+  diversify, aggregateVideoStats, followedAuthorIds, hash01 };
