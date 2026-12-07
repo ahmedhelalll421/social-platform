@@ -192,11 +192,17 @@ router.patch(
       notify_group: z.boolean().optional(),
       show_online_status: z.boolean().optional(),
       personalized_ads: z.boolean().optional(),
+      login_approval_enabled: z.boolean().optional(),
     })
   ),
   async (req, res, next) => {
     try {
       if (!Object.keys(req.body).length) throw badRequest('Nothing to update');
+      // Login approvals are mandatory for admin/super_admin accounts.
+      if (req.body.login_approval_enabled === false
+        && (req.user.role === 'admin' || req.user.role === 'super_admin')) {
+        throw forbidden('Login approvals cannot be turned off for admin accounts', 'LOGIN_APPROVAL_REQUIRED');
+      }
       const row = await prisma.userSetting.upsert({
         where: { user_id: req.userId },
         update: { ...req.body },

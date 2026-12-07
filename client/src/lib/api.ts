@@ -1,7 +1,7 @@
 import type {
   AdminStats, AuditLog, CallHistoryItem, Comment, Conversation, GifPage, Group, GroupEvent, GroupMember,
   GroupRule, LoginAttempt, MediaStatus, Message, AppNotification, Page, Post,
-  Report, SessionInfo, Story, User, UserSettings, VerificationInfo, VerificationRequest,
+  LoginApproval, Report, SessionInfo, Story, TrustedDevice, User, UserSettings, VerificationInfo, VerificationRequest,
 } from './types'
 
 import { startUpload } from './uploadProgress'
@@ -338,7 +338,16 @@ export const api = {
   checkUsernamePublic: (username: string) =>
     request<{ available: boolean; reason?: string }>(`/api/auth/check-username${q({ username })}`),
   login: (body: { email: string; password: string }) =>
-    request<{ user: User; accessToken?: string; token?: string }>('/api/auth/login', { method: 'POST', body }),
+    request<{ user?: User; accessToken?: string; token?: string; approvalRequired?: boolean; pendingToken?: string; expiresAt?: string; deviceLabel?: string; location?: string | null; message?: string }>('/api/auth/login', { method: 'POST', body }),
+  loginApprovalStatus: (pendingToken: string) =>
+    request<{ status: string; expiresAt?: string; user?: User; accessToken?: string }>('/api/auth/login-approval/status', { method: 'POST', body: { pendingToken } }),
+  loginApprovalEmailCode: (pendingToken: string, code: string) =>
+    request<{ status: string; user?: User; accessToken?: string }>('/api/auth/login-approval/email-code', { method: 'POST', body: { pendingToken, code } }),
+  pendingLoginApprovals: () => request<{ items: LoginApproval[] }>('/api/auth/login-approvals'),
+  approveLogin: (id: number) => request<{ ok: boolean; status: string }>(`/api/auth/login-approvals/${id}/approve`, { method: 'POST' }),
+  denyLogin: (id: number) => request<{ ok: boolean; status: string; suggestPasswordChange?: boolean }>(`/api/auth/login-approvals/${id}/deny`, { method: 'POST' }),
+  trustedDevices: () => request<{ items: TrustedDevice[] }>('/api/auth/trusted-devices'),
+  revokeTrustedDevice: (id: number) => request<{ ok: boolean }>(`/api/auth/trusted-devices/${id}`, { method: 'DELETE' }),
   logout: () => request('/api/auth/logout', { method: 'POST' }),
   logoutAll: () => request('/api/auth/logout-all', { method: 'POST' }),
   logoutOthers: () => request<{ ok: boolean; revoked: number }>('/api/auth/logout-others', { method: 'POST' }),

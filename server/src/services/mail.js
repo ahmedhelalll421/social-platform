@@ -92,4 +92,22 @@ async function sendPasswordResetEmail(user, code) {
   });
 }
 
-module.exports = { sendMail, sendVerificationCodeEmail, sendPasswordResetEmail, isMailConfigured, verifySmtpConnection };
+async function sendLoginApprovalEmail(user, code, details = {}) {
+  const where = [details.deviceLabel, details.location, details.ip].filter(Boolean).join(' · ');
+  return sendMail({
+    to: user.email,
+    subject: 'New login attempt — approval needed',
+    text: `Hi ${user.display_name || user.username},\n\nSomeone signed in with your password from a new device${where ? ` (${where})` : ''} at ${details.time || new Date().toUTCString()}.\n\nIf this was you, approve it from a device where you are already signed in, or enter this code on the new device:\n\n${code}\n\nThe code is valid for 10 minutes.\n\nIf this was NOT you, deny the request in the app and change your password immediately. Do not share this code with anyone.`,
+  });
+}
+
+async function sendLoginDeniedEmail(user, details = {}) {
+  const where = [details.deviceLabel, details.location, details.ip].filter(Boolean).join(' · ');
+  return sendMail({
+    to: user.email,
+    subject: 'Login attempt denied',
+    text: `Hi ${user.display_name || user.username},\n\nA login attempt from a new device${where ? ` (${where})` : ''} was denied and did not get access to your account.\n\nIf you did not try to sign in, change your password now and review your active sessions in Settings.`,
+  });
+}
+
+module.exports = { sendMail, sendVerificationCodeEmail, sendPasswordResetEmail, sendLoginApprovalEmail, sendLoginDeniedEmail, isMailConfigured, verifySmtpConnection };

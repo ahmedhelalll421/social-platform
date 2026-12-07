@@ -16,6 +16,7 @@ const ICONS: Record<string, typeof IconBell> = {
   report_new: IconFlag, report_outcome: IconFlag,
   admin_warning: IconShield, admin_moderation: IconShield, admin_suspend: IconShield,
   admin_ban: IconShield, admin_restore: IconShield, admin_verify: IconVerified, admin_role: IconShield,
+  login_approval: IconShield, login_denied: IconShield,
 }
 
 // New notification bodies are verb phrases ("liked your post") rendered
@@ -36,7 +37,8 @@ function cleanBody(n: AppNotification): string {
 export default function NotificationItem({ n, onRead }: { n: AppNotification; onRead?: (id: number) => void }) {
   const actor = notificationActor(n)
   const TypeIcon = ICONS[n.type] ?? IconBell
-  const target = n.type === 'report_new' ? '/admin?tab=reports'
+  const target = n.type === 'login_approval' || n.type === 'login_denied' ? '/settings#login-security'
+    : n.type === 'report_new' ? '/admin?tab=reports'
     : n.type === 'verification_request' || n.type === 'verification_trial_started' && n.actor_id !== n.user_id ? '/admin?tab=verification'
     : n.type.startsWith('verification_') ? '/settings#get-verified'
     : (n.entity_type === 'post' || n.entity_type === 'comment') && n.entity_id ? `/post/${n.entity_id}`
@@ -82,6 +84,8 @@ function defaultBody(type: string): string {
     case 'story_reply': return 'replied to your story.'
     case 'story_reaction': return 'reacted to your story.'
     case 'missed_call': return 'called you — missed call'
+    case 'login_approval': return 'New login attempt — approve or deny it'
+    case 'login_denied': return 'A login attempt was denied'
     default: return 'sent you a notification.'
   }
 }

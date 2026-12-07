@@ -118,4 +118,11 @@ const usernameCheckLimiter = rateLimit(limiterOptions({
   skip: skipInTest,
 }, 'rl:username-check:'));
 
-module.exports = { authLimiter, loginLimiter, apiLimiter, usernameCheckLimiter };
+/** Login-approval polling from the waiting device (every ~3s, max 10 min). */
+const approvalPollLimiter = rateLimit(limiterOptions({
+  windowMs: 15 * 60 * 1000,
+  max: 300,
+  skip: skipInTest,
+}, 'rl:approval-poll:'));
+
+module.exports = { authLimiter, loginLimiter, apiLimiter, usernameCheckLimiter, approvalPollLimiter };

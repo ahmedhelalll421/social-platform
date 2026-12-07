@@ -458,7 +458,34 @@ export interface LoginAttempt {
   email: string
   ip?: string | null
   success: number
+  device_info?: string | null
+  location?: string | null
+  outcome?: string | null
   attempted_at: string
+}
+
+export interface LoginApproval {
+  id: number
+  status: string
+  device_label?: string | null
+  user_agent?: string | null
+  ip?: string | null
+  location?: string | null
+  decided_via?: string | null
+  decided_at?: string | null
+  expires_at: string
+  created_at: string
+}
+
+export interface TrustedDevice {
+  id: number
+  label?: string | null
+  user_agent?: string | null
+  ip?: string | null
+  location?: string | null
+  last_used_at?: string | null
+  created_at: string
+  current?: boolean
 }
 
 export interface UserSettings {
@@ -475,6 +502,7 @@ export interface UserSettings {
   notify_group?: number
   show_online_status?: boolean | number
   personalized_ads?: boolean | number
+  login_approval_enabled?: boolean | number
   interests_reset_at?: string | null
 }
 

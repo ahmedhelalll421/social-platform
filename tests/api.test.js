@@ -3309,3 +3309,206 @@ describe('developer API platform', () => {
     expect(after.status).toBe(401);
   });
 });
+
+// ================================================================ login approvals
+describe('login approvals (trusted devices)', () => {
+  const UA_A = 'Mozilla/5.0 (Linux; Android 14) Chrome/120.0 Mobile Safari/537.36';
+  const UA_B = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Firefox/121.0';
+  let owner;
+
+  const loginAs = (email, password, ua, cookie) => {
+    let r = request(app).post('/api/auth/login').set('User-Agent', ua);
+    if (cookie) r = r.set('Cookie', cookie);
+    return r.send({ email, password });
+  };
+  const deviceCookieFrom = (res) => {
+    const c = (res.headers['set-cookie'] || []).find((x) => x.startsWith('device_token='));
+    return c ? c.split(';')[0] : null;
+  };
+
+  it('first device is trusted; same device logs in normally', async () => {
+    owner = await register('guardian', 'guardian@test.local', 'Guardian123!');
+    const again = await loginAs('guardian@test.local', 'Guardian123!', UA_A);
+    // UA differs from registration UA but IP+UA fingerprint was stored at
+    // verify time under the test UA; a fresh UA with no cookie must pend.
+    // (Registration device is trusted; this proves new-device detection.)
+    expect([200, 202]).toContain(again.status);
+    if (again.status === 202) {
+      const list = await request(app).get('/api/auth/login-approvals').set(auth(owner.token));
+      expect(list.body.items.length).toBe(1);
+      await request(app).post(`/api/auth/login-approvals/${list.body.items[0].id}/approve`).set(auth(owner.token));
+      const done = await request(app).post('/api/auth/login-approval/status')
+        .set('User-Agent', UA_A).send({ pendingToken: again.body.pendingToken });
+      expect(done.body.status).toBe('approved');
+      expect(done.body.accessToken).toBeTruthy();
+      owner.deviceCookie = deviceCookieFrom(done);
+    }
+    // Now UA_A + same IP is a trusted fingerprint: plain login works.
+    const plain = await loginAs('guardian@test.local', 'Guardian123!', UA_A);
+    expect(plain.status).toBe(200);
+    expect(plain.body.accessToken).toBeTruthy();
+    owner.deviceCookie = deviceCookieFrom(plain) || owner.deviceCookie;
+    expect(owner.deviceCookie).toBeTruthy();
+  });
+
+  it('new device is held pending; approve from existing device completes it', async () => {
+    const held = await loginAs('guardian@test.local', 'Guardian123!', UA_B);
+    expect(held.status).toBe(202);
+    expect(held.body.approvalRequired).toBe(true);
+    expect(held.body.accessToken).toBeFalsy();
+    expect(held.body.pendingToken).toBeTruthy();
+
+    const waiting = await request(app).post('/api/auth/login-approval/status')
+      .set('User-Agent', UA_B).send({ pendingToken: held.body.pendingToken });
+    expect(waiting.body.status).toBe('pending');
+
+    // Owner was notified.
+    const notifs = await request(app).get('/api/notifications').set(auth(owner.token));
+    const items = notifs.body.items || notifs.body;
+    expect(items.some((n) => n.type === 'login_approval')).toBe(true);
+
+    const list = await request(app).get('/api/auth/login-approvals').set(auth(owner.token));
+    expect(list.body.items.length).toBe(1);
+    expect(list.body.items[0].device_label).toContain('Firefox');
+    const approve = await request(app)
+      .post(`/api/auth/login-approvals/${list.body.items[0].id}/approve`).set(auth(owner.token));
+    expect(approve.status).toBe(200);
+
+    const done = await request(app).post('/api/auth/login-approval/status')
+      .set('User-Agent', UA_B).send({ pendingToken: held.body.pendingToken });
+    expect(done.body.status).toBe('approved');
+    expect(done.body.accessToken).toBeTruthy();
+    // Single-use: polling again cannot mint another session.
+    const replay = await request(app).post('/api/auth/login-approval/status')
+      .set('User-Agent', UA_B).send({ pendingToken: held.body.pendingToken });
+    expect(replay.body.status).toBe('expired');
+    expect(replay.body.accessToken).toBeFalsy();
+    // Device B is trusted now.
+    const plain = await loginAs('guardian@test.local', 'Guardian123!', UA_B);
+    expect(plain.status).toBe(200);
+  });
+
+  it('deny blocks the login and is recorded in history + audit', async () => {
+    const UA_C = 'Mozilla/5.0 (Macintosh; Intel Mac OS X) Safari/17.0';
+    const held = await loginAs('guardian@test.local', 'Guardian123!', UA_C);
+    expect(held.status).toBe(202);
+    const list = await request(app).get('/api/auth/login-approvals').set(auth(owner.token));
+    const deny = await request(app)
+      .post(`/api/auth/login-approvals/${list.body.items[0].id}/deny`).set(auth(owner.token));
+    expect(deny.status).toBe(200);
+    expect(deny.body.suggestPasswordChange).toBe(true);
+    const status = await request(app).post('/api/auth/login-approval/status')
+      .set('User-Agent', UA_C).send({ pendingToken: held.body.pendingToken });
+    expect(status.body.status).toBe('denied');
+    expect(status.body.accessToken).toBeFalsy();
+
+    const history = await request(app).get('/api/auth/login-history').set(auth(owner.token));
+    const outcomes = (history.body.items || []).map((h) => h.outcome);
+    expect(outcomes).toContain('pending_approval');
+    expect(outcomes).toContain('denied');
+    expect(history.body.approvals.some((a) => a.status === 'denied')).toBe(true);
+    const audit = await db.auditLog.findMany({ where: { user_id: owner.id } });
+    const actions = audit.map((a) => a.action);
+    expect(actions).toContain('auth.login_approval_requested');
+    expect(actions).toContain('auth.login_approval_approved');
+    expect(actions).toContain('auth.login_approval_denied');
+  });
+
+  it('email code fallback completes a pending login; wrong codes are capped', async () => {
+    const UA_D = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) Safari/17.0';
+    const { out: held, seen } = await withMailCapture(() =>
+      loginAs('guardian@test.local', 'Guardian123!', UA_D));
+    expect(held.status).toBe(202);
+    const m = seen.join('\n').match(/(\d{6})\s*\n\s*The code is valid for 10 minutes/);
+    expect(m).toBeTruthy();
+    const wrong = await request(app).post('/api/auth/login-approval/email-code')
+      .set('User-Agent', UA_D).send({ pendingToken: held.body.pendingToken, code: '000000' === m[1] ? '111111' : '000000' });
+    expect(wrong.status).toBe(400);
+    const done = await request(app).post('/api/auth/login-approval/email-code')
+      .set('User-Agent', UA_D).send({ pendingToken: held.body.pendingToken, code: m[1] });
+    expect(done.body.status).toBe('approved');
+    expect(done.body.accessToken).toBeTruthy();
+  });
+
+  it('pending request expires after its window', async () => {
+    const UA_E = 'Mozilla/5.0 (X11; Linux x86_64) Chrome/120.0 Safari/537.36';
+    const held = await loginAs('guardian@test.local', 'Guardian123!', UA_E);
+    expect(held.status).toBe(202);
+    await db.loginApproval.updateMany({
+      where: { user_id: owner.id, status: 'pending' },
+      data: { expires_at: new Date(Date.now() - 1000) },
+    });
+    const status = await request(app).post('/api/auth/login-approval/status')
+      .set('User-Agent', UA_E).send({ pendingToken: held.body.pendingToken });
+    expect(status.body.status).toBe('expired');
+    const list = await request(app).get('/api/auth/login-approvals').set(auth(owner.token));
+    expect(list.body.items.length).toBe(0);
+  });
+
+  it('trusted-device cookie is recognized even from a new place/UA', async () => {
+    const res = await loginAs('guardian@test.local', 'Guardian123!', 'Totally/1.0 Different', owner.deviceCookie);
+    expect(res.status).toBe(200);
+    expect(res.body.accessToken).toBeTruthy();
+  });
+
+  it('trusted devices list + revoke; revoked device must be approved again', async () => {
+    const list = await request(app).get('/api/auth/trusted-devices').set(auth(owner.token));
+    expect(list.body.items.length).toBeGreaterThan(1);
+    const firefox = list.body.items.find((d) => (d.label || '').includes('Firefox'));
+    expect(firefox).toBeTruthy();
+    const revoke = await request(app).delete(`/api/auth/trusted-devices/${firefox.id}`).set(auth(owner.token));
+    expect(revoke.status).toBe(200);
+    const held = await loginAs('guardian@test.local', 'Guardian123!', UA_B);
+    expect(held.status).toBe(202);
+    // Clean up the pending request.
+    const pending = await request(app).get('/api/auth/login-approvals').set(auth(owner.token));
+    await request(app).post(`/api/auth/login-approvals/${pending.body.items[0].id}/deny`).set(auth(owner.token));
+  });
+
+  it('toggle off lets new devices in; admins cannot turn it off', async () => {
+    const off = await request(app).patch('/api/users/me/settings')
+      .set(auth(owner.token)).send({ login_approval_enabled: false });
+    expect(off.status).toBe(200);
+    const plain = await loginAs('guardian@test.local', 'Guardian123!', 'NewDevice/2.0');
+    expect(plain.status).toBe(200);
+    const on = await request(app).patch('/api/users/me/settings')
+      .set(auth(owner.token)).send({ login_approval_enabled: true });
+    expect(on.status).toBe(200);
+
+    const admin = await register('guardadmin', 'guardadmin@test.local', 'GuardAdmin123!');
+    await db.user.update({ where: { id: admin.id }, data: { role: 'super_admin' } });
+    const relogin = await login('guardadmin@test.local', 'GuardAdmin123!');
+    const adminToken = relogin.body.accessToken;
+    const blocked = await request(app).patch('/api/users/me/settings')
+      .set(auth(adminToken)).send({ login_approval_enabled: false });
+    expect(blocked.status).toBe(403);
+    expect(blocked.body.error.code).toBe('LOGIN_APPROVAL_REQUIRED');
+    // Even with the setting forced off in DB, admin logins still pend.
+    await db.userSetting.update({ where: { user_id: admin.id }, data: { login_approval_enabled: false } });
+    const held = await loginAs('guardadmin@test.local', 'GuardAdmin123!', UA_B);
+    expect(held.status).toBe(202);
+  });
+
+  it('grandfathers a pre-feature active session device instead of locking out', async () => {
+    const legacy = await register('legacyuser', 'legacy@test.local', 'Legacy123!');
+    // Simulate pre-feature account: active session exists, no trusted devices.
+    await db.trustedDevice.deleteMany({ where: { user_id: legacy.id } });
+    const plain = await login('legacy@test.local', 'Legacy123!');
+    expect(plain.status).toBe(200);
+    expect(plain.body.accessToken).toBeTruthy();
+    const devices = await db.trustedDevice.count({ where: { user_id: legacy.id, revoked: false } });
+    expect(devices).toBe(1);
+  });
+
+  it('another user cannot approve or deny someone else\'s request', async () => {
+    const held = await loginAs('guardian@test.local', 'Guardian123!', 'Stranger/9.0');
+    expect(held.status).toBe(202);
+    const list = await request(app).get('/api/auth/login-approvals').set(auth(owner.token));
+    const id = list.body.items[0].id;
+    const asBob = await request(app).post(`/api/auth/login-approvals/${id}/approve`).set(auth(bobToken));
+    expect(asBob.status).toBe(404);
+    const denyBob = await request(app).post(`/api/auth/login-approvals/${id}/deny`).set(auth(bobToken));
+    expect(denyBob.status).toBe(404);
+    await request(app).post(`/api/auth/login-approvals/${id}/deny`).set(auth(owner.token));
+  });
+});

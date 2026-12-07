@@ -6,13 +6,14 @@ const jwt = require('jsonwebtoken');
 const prisma = require('../db/prisma');
 const { z, validateBody } = require('../middleware/validate');
 const { requireAuth, signAccessToken } = require('../middleware/auth');
-const { authLimiter, loginLimiter, usernameCheckLimiter } = require('../middleware/rateLimit');
+const { authLimiter, loginLimiter, usernameCheckLimiter, approvalPollLimiter } = require('../middleware/rateLimit');
 const { requireCookieCsrfProtection } = require('../middleware/security');
 const { disconnectSessionSockets } = require('../socket');
 const { writeAudit } = require('../middleware/audit');
 const { hashToken, randomToken, expiresIn, isExpired } = require('../utils/tokens');
 const { publicUser } = require('../utils/users');
-const { sendVerificationCodeEmail, sendPasswordResetEmail } = require('../services/mail');
+const { sendVerificationCodeEmail, sendPasswordResetEmail, sendLoginApprovalEmail, sendLoginDeniedEmail } = require('../services/mail');
+const { createNotification, getSocketIo } = require('../services/notifications');
 const { ApiError, badRequest, unauthorized, forbidden, notFound, conflict } = require('../middleware/errorHandler');
 const { parsePagination, pageResponse } = require('../utils/pagination');
 
@@ -79,7 +80,7 @@ function sessionFamilyId(session) {
 }
 
 /** Creates a session row in a login family + returns raw token and row. */
-async function createSession(userId, req, tx, familyId = crypto.randomUUID()) {
+async function createSession(userId, req, tx, familyId = crypto.randomUUID(), trustedDeviceId = null) {
   const raw = randomToken();
   const client = tx || prisma;
   const session = await client.session.create({
@@ -89,6 +90,7 @@ async function createSession(userId, req, tx, familyId = crypto.randomUUID()) {
       family_id: familyId,
       device_info: req.headers['user-agent'] || null,
       ip: req.ip || null,
+      trusted_device_id: trustedDeviceId,
       expires_at: new Date(expiresIn(REFRESH_DAYS * 24 * 60)),
       last_used_at: new Date(),
     },
@@ -96,8 +98,8 @@ async function createSession(userId, req, tx, familyId = crypto.randomUUID()) {
   return { raw, session };
 }
 
-async function issueTokens(user, req, res) {
-  const { raw, session } = await createSession(user.id, req);
+async function issueTokens(user, req, res, trustedDeviceId = null) {
+  const { raw, session } = await createSession(user.id, req, null, crypto.randomUUID(), trustedDeviceId);
   setRefreshCookie(req, res, raw);
   return { accessToken: signAccessToken(user, session.id), session };
 }
@@ -136,12 +138,15 @@ async function revokeAllSessions(userId, reason, tx, exceptFamilyId = null) {
   return ids.length;
 }
 
-async function recordLoginAttempt(email, ip, success) {
+async function recordLoginAttempt(email, ip, success, details = {}) {
   await prisma.loginAttempt.create({
     data: {
       email: email ? email.toLowerCase() : null,
       ip: ip || null,
       success: !!success,
+      device_info: details.device_info || null,
+      location: details.location || null,
+      outcome: details.outcome || (success ? 'success' : 'failed'),
     },
   });
 }
@@ -151,6 +156,10 @@ async function failedAttemptsInWindow(email) {
     where: {
       email: email.toLowerCase(),
       success: false,
+      // A correct-password login held for approval (or denied/expired by
+      // the owner) is not a brute-force failure and must not lock the
+      // account. Only plain failed attempts count.
+      OR: [{ outcome: null }, { outcome: 'failed' }],
       attempted_at: { gte: new Date(Date.now() - LOCKOUT_WINDOW_MIN * 60 * 1000) },
     },
   });
@@ -187,6 +196,193 @@ async function verificationResendWaitSec(userId) {
   if (!last) return 0;
   const elapsed = (Date.now() - new Date(last.created_at).getTime()) / 1000;
   return Math.max(0, Math.ceil(VERIFY_RESEND_COOLDOWN_SEC - elapsed));
+}
+
+
+// ------------------------------------------------- login approvals
+// Facebook-style: a correct-password login from an unrecognized device is
+// held pending until the owner approves from an existing signed-in device
+// or enters the code emailed to the account address. Recognized devices
+// carry a long-lived httpOnly device-token cookie (hash stored server-side).
+const APPROVAL_TTL_MIN = 10;
+const DEVICE_COOKIE_DAYS = 365;
+
+function deviceCookieName() {
+  return process.env.NODE_ENV === 'production' ? '__Host-device_token' : 'device_token';
+}
+function setDeviceCookie(req, res, raw) {
+  res.cookie(deviceCookieName(), raw, {
+    httpOnly: true,
+    secure: requestIsSecure(req),
+    sameSite: 'lax',
+    path: '/',
+    maxAge: DEVICE_COOKIE_DAYS * 24 * 60 * 60 * 1000,
+  });
+}
+function readDeviceCookie(req) {
+  const cookies = req.cookies || {};
+  return cookies[deviceCookieName()] || cookies.device_token || null;
+}
+
+/** Human label like "Chrome on Android" from a user-agent string. */
+function deviceLabel(ua) {
+  const s = String(ua || '');
+  const browser = /Edg\//.test(s) ? 'Edge'
+    : /OPR\/|Opera/.test(s) ? 'Opera'
+    : /Firefox\//.test(s) ? 'Firefox'
+    : /CriOS|Chrome\//.test(s) ? 'Chrome'
+    : /Safari\//.test(s) ? 'Safari'
+    : 'Browser';
+  const os = /Android/.test(s) ? 'Android'
+    : /iPhone|iPad|iOS/.test(s) ? 'iOS'
+    : /Windows/.test(s) ? 'Windows'
+    : /Mac OS X|Macintosh/.test(s) ? 'Mac'
+    : /Linux/.test(s) ? 'Linux'
+    : null;
+  return os ? `${browser} on ${os}` : browser;
+}
+
+/** Approximate location from CDN/proxy geo headers when present. */
+function locationFromReq(req) {
+  const h = req.headers || {};
+  const city = h['x-vercel-ip-city'] || h['cf-ipcity'] || null;
+  const country = h['cf-ipcountry'] || h['x-vercel-ip-country'] || h['x-country-code'] || null;
+  const parts = [city ? decodeURIComponent(String(city)) : null, country ? String(country).toUpperCase() : null]
+    .filter((x) => x && x !== 'XX');
+  return parts.length ? parts.join(', ') : null;
+}
+
+function isAdminUser(user) {
+  return user && (user.role === 'admin' || user.role === 'super_admin');
+}
+
+/** Admins/super-admins can never turn login approvals off. */
+async function loginApprovalEnabled(user) {
+  if (isAdminUser(user)) return true;
+  const settings = await prisma.userSetting.findUnique({
+    where: { user_id: user.id },
+    select: { login_approval_enabled: true },
+  }).catch(() => null);
+  return !settings || settings.login_approval_enabled !== false;
+}
+
+/**
+ * Recognize this device for the user, or null when it is new.
+ *  1. Device-token cookie matches a non-revoked trusted device.
+ *  2. Cookie missing/cleared but user-agent + IP exactly match a trusted
+ *     device (same browser, same place) — token is rotated and reissued.
+ *  3. Grandfathering: the user has no trusted devices yet (pre-feature
+ *     account) and an already-active session exists from this exact
+ *     user-agent — that browser was signed in before approvals existed,
+ *     so it becomes trusted instead of locking the owner out.
+ */
+async function recognizeDevice(user, req, res) {
+  const ua = req.headers['user-agent'] || 'unknown';
+  const raw = readDeviceCookie(req);
+  if (raw) {
+    const device = await prisma.trustedDevice.findUnique({
+      where: { device_token_hash: hashToken(raw) },
+    });
+    if (device && device.user_id === user.id && !device.revoked) {
+      await prisma.trustedDevice.update({
+        where: { id: device.id },
+        data: { last_used_at: new Date(), ip: req.ip || device.ip, location: locationFromReq(req) || device.location },
+      }).catch(() => {});
+      return device;
+    }
+  }
+  if (ua && req.ip) {
+    const match = await prisma.trustedDevice.findFirst({
+      where: { user_id: user.id, revoked: false, user_agent: ua, ip: req.ip },
+      orderBy: { last_used_at: 'desc' },
+    });
+    if (match) {
+      const fresh = randomToken();
+      const updated = await prisma.trustedDevice.update({
+        where: { id: match.id },
+        data: { device_token_hash: hashToken(fresh), last_used_at: new Date(), location: locationFromReq(req) || match.location },
+      });
+      setDeviceCookie(req, res, fresh);
+      return updated;
+    }
+  }
+  const trustedCount = await prisma.trustedDevice.count({ where: { user_id: user.id } });
+  if (trustedCount === 0) {
+    const active = await prisma.session.findFirst({
+      where: {
+        user_id: user.id, revoked: false, expires_at: { gt: new Date() },
+        OR: [{ device_info: ua }, ...(ua === 'unknown' ? [{ device_info: null }] : [])],
+      },
+      select: { id: true },
+    });
+    if (active) return trustCurrentDevice(user, req, res);
+  }
+  return null;
+}
+
+/** Mark this browser as trusted: create the row + set the device cookie. */
+async function trustCurrentDevice(user, req, res) {
+  const raw = randomToken();
+  const ua = req.headers['user-agent'] || 'unknown';
+  const device = await prisma.trustedDevice.create({
+    data: {
+      user_id: user.id,
+      device_token_hash: hashToken(raw),
+      label: deviceLabel(ua),
+      user_agent: ua,
+      ip: req.ip || null,
+      location: locationFromReq(req),
+      last_used_at: new Date(),
+    },
+  });
+  setDeviceCookie(req, res, raw);
+  return device;
+}
+
+/** Finish a login: history, audit, session tokens. Returns access token. */
+async function completeLogin(user, req, res, device, outcome = 'success') {
+  await recordLoginAttempt(user.email, req.ip, true, {
+    device_info: req.headers['user-agent'] || null,
+    location: locationFromReq(req),
+    outcome,
+  });
+  writeAudit(user.id, 'auth.login', { outcome }, req.ip);
+  const { accessToken } = await issueTokens(user, req, res, device ? device.id : null);
+  return accessToken;
+}
+
+function approvalJson(row) {
+  return {
+    id: row.id,
+    status: row.status,
+    device_label: row.device_label,
+    user_agent: row.user_agent,
+    ip: row.ip,
+    location: row.location,
+    decided_via: row.decided_via,
+    decided_at: row.decided_at,
+    expires_at: row.expires_at,
+    created_at: row.created_at,
+  };
+}
+
+/** Lazily expire a pending approval whose window has passed. */
+async function expireApprovalIfNeeded(row) {
+  if (row && row.status === 'pending' && isExpired(row.expires_at)) {
+    const updated = await prisma.loginApproval.update({
+      where: { id: row.id },
+      data: { status: 'expired', decided_at: new Date() },
+    });
+    const user = await prisma.user.findUnique({ where: { id: row.user_id }, select: { email: true } });
+    if (user) {
+      await recordLoginAttempt(user.email, row.ip, false, {
+        device_info: row.user_agent, location: row.location, outcome: 'expired',
+      }).catch(() => {});
+    }
+    writeAudit(row.user_id, 'auth.login_approval_expired', { approvalId: row.id }, row.ip);
+    return updated;
+  }
+  return row;
 }
 
 // ------------------------------------------------- public username check
@@ -332,15 +528,302 @@ router.post(
         }
       }
 
-      await recordLoginAttempt(email, req.ip, true);
-      writeAudit(user.id, 'auth.login', {}, req.ip);
-      const { accessToken } = await issueTokens(user, req, res);
-      res.json({ user: publicUser(user), accessToken });
+      // Login approval gate: recognized device (or approvals off) signs
+      // in normally. A brand-new account's first login becomes its first
+      // trusted device. Anything else is held pending owner approval.
+      const recognized = await recognizeDevice(user, req, res);
+      if (recognized || !(await loginApprovalEnabled(user))) {
+        const device = recognized || (await trustCurrentDevice(user, req, res));
+        const accessToken = await completeLogin(user, req, res, device);
+        return res.json({ user: publicUser(user), accessToken });
+      }
+      const [trustedCount, priorSuccess] = await Promise.all([
+        prisma.trustedDevice.count({ where: { user_id: user.id } }),
+        prisma.loginAttempt.count({ where: { email: user.email, success: true } }),
+      ]);
+      if (trustedCount === 0 && priorSuccess === 0) {
+        const device = await trustCurrentDevice(user, req, res);
+        const accessToken = await completeLogin(user, req, res, device);
+        return res.json({ user: publicUser(user), accessToken });
+      }
+
+      // New device: hold the login, alert every existing device + email.
+      await prisma.loginApproval.updateMany({
+        where: { user_id: user.id, status: 'pending' },
+        data: { status: 'expired', decided_at: new Date() },
+      });
+      const pendingRaw = randomToken();
+      const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+      const ua = req.headers['user-agent'] || 'unknown';
+      const label = deviceLabel(ua);
+      const location = locationFromReq(req);
+      const approval = await prisma.loginApproval.create({
+        data: {
+          user_id: user.id,
+          token_hash: hashToken(pendingRaw),
+          device_label: label,
+          user_agent: ua,
+          ip: req.ip || null,
+          location,
+          email_code_hash: hashToken(`${user.id}:login-approval:${code}`),
+          expires_at: new Date(expiresIn(APPROVAL_TTL_MIN)),
+        },
+      });
+      await recordLoginAttempt(email, req.ip, false, {
+        device_info: ua, location, outcome: 'pending_approval',
+      });
+      writeAudit(user.id, 'auth.login_approval_requested', { approvalId: approval.id, device: label }, req.ip);
+      const where = [label, location].filter(Boolean).join(' · ');
+      await createNotification({
+        recipientId: user.id,
+        actorId: null,
+        type: 'login_approval',
+        entityType: 'login_approval',
+        entityId: approval.id,
+        body: `New login attempt from ${where || 'a new device'} — approve or deny it`,
+        allowSelf: true,
+      }).catch(() => null);
+      const io = getSocketIo();
+      if (io) io.to(`user:${user.id}`).emit('login:approval', approvalJson(approval));
+      await sendLoginApprovalEmail(user, code, {
+        deviceLabel: label, location, ip: req.ip, time: new Date().toUTCString(),
+      }).catch(() => null);
+      return res.status(202).json({
+        approvalRequired: true,
+        pendingToken: pendingRaw,
+        expiresAt: approval.expires_at,
+        deviceLabel: label,
+        location,
+        message: 'New device detected. Approve this login from a device where you are already signed in, or enter the code sent to your email.',
+      });
     } catch (err) {
       next(err);
     }
   }
 );
+
+
+// ------------------------------------------------- login approval endpoints
+// Waiting device: poll with the single-use pending token it was given.
+router.post(
+  '/login-approval/status',
+  approvalPollLimiter,
+  validateBody(z.object({ pendingToken: z.string().min(10) })),
+  async (req, res, next) => {
+    try {
+      let row = await prisma.loginApproval.findUnique({
+        where: { token_hash: hashToken(req.body.pendingToken) },
+      });
+      if (!row) throw unauthorized('Invalid or expired login request', 'APPROVAL_NOT_FOUND');
+      // Bind the pending token to the browser that started the login.
+      if (row.user_agent && row.user_agent !== (req.headers['user-agent'] || 'unknown')) {
+        throw unauthorized('Invalid or expired login request', 'APPROVAL_NOT_FOUND');
+      }
+      row = await expireApprovalIfNeeded(row);
+      if (row.status === 'pending') {
+        return res.json({ status: 'pending', expiresAt: row.expires_at });
+      }
+      if (row.status === 'denied') return res.json({ status: 'denied' });
+      if (row.status === 'expired' || row.status === 'consumed') {
+        return res.json({ status: 'expired' });
+      }
+      // approved → consume exactly once and complete the login here.
+      const claimed = await prisma.loginApproval.updateMany({
+        where: { id: row.id, status: 'approved' },
+        data: { status: 'consumed' },
+      });
+      if (claimed.count !== 1) return res.json({ status: 'expired' });
+      const user = await prisma.user.findUnique({ where: { id: row.user_id } });
+      if (!user || !user.is_active || user.deleted_at || user.is_banned) {
+        throw unauthorized('Account unavailable');
+      }
+      const device = await trustCurrentDevice(user, req, res);
+      const accessToken = await completeLogin(user, req, res, device, 'approved');
+      writeAudit(user.id, 'auth.login_approval_completed', { approvalId: row.id, via: row.decided_via }, req.ip);
+      return res.json({ status: 'approved', user: publicUser(user), accessToken });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// Waiting device fallback: the 6-digit code emailed to the account owner,
+// so nobody is locked out when no other device is signed in.
+router.post(
+  '/login-approval/email-code',
+  authLimiter,
+  validateBody(z.object({ pendingToken: z.string().min(10), code: z.string().regex(/^\d{6}$/) })),
+  async (req, res, next) => {
+    try {
+      let row = await prisma.loginApproval.findUnique({
+        where: { token_hash: hashToken(req.body.pendingToken) },
+      });
+      if (!row) throw unauthorized('Invalid or expired login request', 'APPROVAL_NOT_FOUND');
+      if (row.user_agent && row.user_agent !== (req.headers['user-agent'] || 'unknown')) {
+        throw unauthorized('Invalid or expired login request', 'APPROVAL_NOT_FOUND');
+      }
+      row = await expireApprovalIfNeeded(row);
+      if (row.status !== 'pending') {
+        throw badRequest('This login request is no longer pending', 'APPROVAL_NOT_PENDING');
+      }
+      if (row.email_attempts >= 5) {
+        throw badRequest('Too many incorrect codes — start the login again', 'APPROVAL_CODE_LOCKED');
+      }
+      const expected = hashToken(`${row.user_id}:login-approval:${req.body.code}`);
+      const ok = row.email_code_hash
+        && crypto.timingSafeEqual(Buffer.from(row.email_code_hash), Buffer.from(expected));
+      if (!ok) {
+        await prisma.loginApproval.update({
+          where: { id: row.id },
+          data: { email_attempts: { increment: 1 } },
+        });
+        writeAudit(row.user_id, 'auth.login_approval_code_failed', { approvalId: row.id }, req.ip);
+        throw badRequest('Invalid code', 'INVALID_APPROVAL_CODE');
+      }
+      const claimed = await prisma.loginApproval.updateMany({
+        where: { id: row.id, status: 'pending' },
+        data: { status: 'consumed', decided_via: 'email_code', decided_at: new Date() },
+      });
+      if (claimed.count !== 1) throw badRequest('This login request is no longer pending', 'APPROVAL_NOT_PENDING');
+      const user = await prisma.user.findUnique({ where: { id: row.user_id } });
+      if (!user || !user.is_active || user.deleted_at || user.is_banned) {
+        throw unauthorized('Account unavailable');
+      }
+      const device = await trustCurrentDevice(user, req, res);
+      const accessToken = await completeLogin(user, req, res, device, 'approved');
+      writeAudit(user.id, 'auth.login_approval_completed', { approvalId: row.id, via: 'email_code' }, req.ip);
+      return res.json({ status: 'approved', user: publicUser(user), accessToken });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// Signed-in owner: list pending requests to approve/deny.
+router.get('/login-approvals', requireAuth, async (req, res, next) => {
+  try {
+    const rows = await prisma.loginApproval.findMany({
+      where: { user_id: req.userId, status: 'pending' },
+      orderBy: { created_at: 'desc' },
+      take: 10,
+    });
+    const items = [];
+    for (const row of rows) {
+      const fresh = await expireApprovalIfNeeded(row);
+      if (fresh.status === 'pending') items.push(approvalJson(fresh));
+    }
+    res.json({ items });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/login-approvals/:id/approve', requireAuth, async (req, res, next) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isInteger(id)) throw badRequest('Invalid approval id');
+    let row = await prisma.loginApproval.findFirst({ where: { id, user_id: req.userId } });
+    if (!row) throw notFound('Login request not found');
+    row = await expireApprovalIfNeeded(row);
+    if (row.status !== 'pending') throw badRequest('This login request is no longer pending', 'APPROVAL_NOT_PENDING');
+    const claimed = await prisma.loginApproval.updateMany({
+      where: { id: row.id, status: 'pending' },
+      data: { status: 'approved', decided_via: 'session', decided_at: new Date() },
+    });
+    if (claimed.count !== 1) throw badRequest('This login request is no longer pending', 'APPROVAL_NOT_PENDING');
+    writeAudit(req.userId, 'auth.login_approval_approved', { approvalId: id }, req.ip);
+    res.json({ ok: true, status: 'approved' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/login-approvals/:id/deny', requireAuth, async (req, res, next) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isInteger(id)) throw badRequest('Invalid approval id');
+    let row = await prisma.loginApproval.findFirst({ where: { id, user_id: req.userId } });
+    if (!row) throw notFound('Login request not found');
+    row = await expireApprovalIfNeeded(row);
+    if (row.status !== 'pending') throw badRequest('This login request is no longer pending', 'APPROVAL_NOT_PENDING');
+    const claimed = await prisma.loginApproval.updateMany({
+      where: { id: row.id, status: 'pending' },
+      data: { status: 'denied', decided_via: 'session', decided_at: new Date() },
+    });
+    if (claimed.count !== 1) throw badRequest('This login request is no longer pending', 'APPROVAL_NOT_PENDING');
+    await recordLoginAttempt(req.user.email, row.ip, false, {
+      device_info: row.user_agent, location: row.location, outcome: 'denied',
+    });
+    writeAudit(req.userId, 'auth.login_approval_denied', { approvalId: id }, req.ip);
+    await createNotification({
+      recipientId: req.userId,
+      actorId: null,
+      type: 'login_denied',
+      entityType: 'login_approval',
+      entityId: id,
+      body: 'A login attempt was denied. If this was not you, change your password.',
+      allowSelf: true,
+    }).catch(() => null);
+    await sendLoginDeniedEmail(req.user, {
+      deviceLabel: row.device_label, location: row.location, ip: row.ip,
+    }).catch(() => null);
+    res.json({ ok: true, status: 'denied', suggestPasswordChange: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Trusted devices list + revoke (revoking also signs out its sessions).
+router.get('/trusted-devices', requireAuth, async (req, res, next) => {
+  try {
+    const rows = await prisma.trustedDevice.findMany({
+      where: { user_id: req.userId, revoked: false },
+      orderBy: [{ last_used_at: 'desc' }, { created_at: 'desc' }],
+      take: 50,
+    });
+    const raw = readDeviceCookie(req);
+    const currentHash = raw ? hashToken(raw) : null;
+    res.json({
+      items: rows.map((d) => ({
+        id: d.id,
+        label: d.label,
+        user_agent: d.user_agent,
+        ip: d.ip,
+        location: d.location,
+        last_used_at: d.last_used_at,
+        created_at: d.created_at,
+        current: !!currentHash && d.device_token_hash === currentHash,
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/trusted-devices/:id', requireAuth, async (req, res, next) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isInteger(id)) throw badRequest('Invalid device id');
+    const device = await prisma.trustedDevice.findFirst({
+      where: { id, user_id: req.userId, revoked: false },
+    });
+    if (!device) throw notFound('Trusted device not found');
+    await prisma.trustedDevice.update({ where: { id }, data: { revoked: true } });
+    const sessions = await prisma.session.findMany({
+      where: { user_id: req.userId, trusted_device_id: id, revoked: false },
+      select: { id: true, family_id: true },
+    });
+    const families = [...new Set(sessions.map((s) => sessionFamilyId(s)))];
+    for (const familyId of families) {
+      // eslint-disable-next-line no-await-in-loop
+      await revokeSessionFamily(req.userId, familyId, 'device_revoked');
+    }
+    writeAudit(req.userId, 'auth.trusted_device_revoked', { deviceId: id }, req.ip);
+    res.json({ ok: true, sessionsRevoked: families.length });
+  } catch (err) {
+    next(err);
+  }
+});
 
 // ---------------------------------------------------------------- refresh
 router.post('/refresh', requireCookieCsrfProtection, async (req, res, next) => {
@@ -496,7 +979,8 @@ router.post(
         await revokeAllSessions(user.id, 'password_changed', tx);
       });
       disconnectSessionSockets({ userId: user.id });
-      const { accessToken } = await issueTokens(user, req, res);
+      const device = (await recognizeDevice(user, req, res)) || (await trustCurrentDevice(user, req, res));
+      const { accessToken } = await issueTokens(user, req, res, device.id);
       writeAudit(user.id, 'auth.password_changed', {}, req.ip);
       res.json({ ok: true, accessToken, user: publicUser(user), message: 'Password changed. Other sessions were signed out.' });
     } catch (err) {
@@ -559,7 +1043,8 @@ router.post(
         return tx.user.update({ where: { id: user.id }, data: { email_verified: true } });
       });
       writeAudit(user.id, 'auth.email_verified', {}, req.ip);
-      const { accessToken } = await issueTokens(verified, req, res);
+      const device = await trustCurrentDevice(verified, req, res);
+      const { accessToken } = await issueTokens(verified, req, res, device.id);
       res.json({ ok: true, user: publicUser(verified), accessToken, message: 'Email verified' });
     } catch (err) {
       next(err);
@@ -729,6 +1214,7 @@ router.post(
         prisma.passwordReset.update({ where: { id: row.id }, data: { used: true } }),
         prisma.user.update({ where: { id: row.user_id }, data: { password_hash } }),
         prisma.session.updateMany({ where: { user_id: row.user_id, revoked: false }, data: { revoked: true, revoked_reason: 'password_reset' } }),
+        prisma.loginApproval.updateMany({ where: { user_id: row.user_id, status: 'pending' }, data: { status: 'denied', decided_at: new Date() } }),
       ]);
       disconnectSessionSockets({ userId: row.user_id });
       clearRefreshCookie(req, res);
@@ -887,10 +1373,10 @@ router.get('/login-history', requireAuth, async (req, res, next) => {
   try {
     const { page, limit, offset } = parsePagination(req.query);
     const email = req.user.email;
-    const [attempts, total, audit] = await Promise.all([
+    const [attempts, total, audit, approvals] = await Promise.all([
       prisma.loginAttempt.findMany({
         where: { email },
-        select: { id: true, email: true, ip: true, success: true, attempted_at: true },
+        select: { id: true, email: true, ip: true, success: true, device_info: true, location: true, outcome: true, attempted_at: true },
         orderBy: { attempted_at: 'desc' },
         take: limit,
         skip: offset,
@@ -902,6 +1388,11 @@ router.get('/login-history', requireAuth, async (req, res, next) => {
         orderBy: { created_at: 'desc' },
         take: 20,
       }),
+      prisma.loginApproval.findMany({
+        where: { user_id: req.userId },
+        orderBy: { created_at: 'desc' },
+        take: 20,
+      }),
     ]);
     res.json({
       ...pageResponse(
@@ -910,6 +1401,7 @@ router.get('/login-history', requireAuth, async (req, res, next) => {
         { page, limit }
       ),
       audit,
+      approvals: approvals.map(approvalJson),
     });
   } catch (err) {
     next(err);

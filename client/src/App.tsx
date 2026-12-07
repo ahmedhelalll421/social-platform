@@ -10,6 +10,7 @@ import { ThemeProvider } from './context/ThemeContext'
 // did nothing.
 import CallModal from './components/CallModal'
 import IncomingCallBanner from './components/IncomingCallBanner'
+import LoginApprovalModal from './components/LoginApprovalModal'
 import OutgoingCallBanner from './components/OutgoingCallBanner'
 import Navbar from './components/Navbar'
 import { PhotoViewerProvider } from './components/PhotoViewer'
@@ -117,6 +118,7 @@ export default function App() {
               <PhotoViewerProvider>
                 <ReelViewerProvider>
                   <Shell />
+                  <LoginApprovalModal />
                 </ReelViewerProvider>
               </PhotoViewerProvider>
             </BrowserRouter>

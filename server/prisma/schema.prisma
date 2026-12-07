@@ -121,6 +121,8 @@ model User {
   reel_watch_events        ReelWatchEvent[]
   search_events            SearchEvent[]
   developer_apps           DeveloperApp[] @relation("DeveloperAppOwner")
+  trusted_devices          TrustedDevice[]
+  login_approvals          LoginApproval[]
 
   @@map("users")
 }
@@ -165,6 +167,8 @@ model Session {
   revoked_reason     String?
   device_info        String?
   ip                 String?
+  trusted_device_id  Int?
+  trusted_device     TrustedDevice? @relation(fields: [trusted_device_id], references: [id], onDelete: SetNull)
   expires_at         DateTime
   revoked            Boolean   @default(false)
   last_used_at       DateTime?
@@ -181,6 +185,10 @@ model LoginAttempt {
   email        String?
   ip           String?
   success      Boolean  @default(false)
+  device_info  String?
+  location     String?
+  // success | failed | pending_approval | approved | denied | expired
+  outcome      String?
   attempted_at DateTime @default(now())
   created_at   DateTime @default(now())
   updated_at   DateTime @updatedAt
@@ -188,6 +196,56 @@ model LoginAttempt {
   @@index([email])
   @@index([ip])
   @@map("login_attempts")
+}
+
+
+// A browser/device the user has approved (or that was grandfathered from a
+// pre-feature active session). The raw device token lives only in an
+// httpOnly cookie on that device; only its SHA-256 hash is stored here.
+model TrustedDevice {
+  id              Int       @id @default(autoincrement())
+  user_id         Int
+  user            User      @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  device_token_hash String  @unique
+  label           String?
+  user_agent      String?
+  ip              String?
+  location        String?
+  revoked         Boolean   @default(false)
+  last_used_at    DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  sessions        Session[]
+
+  @@index([user_id, revoked])
+  @@map("trusted_devices")
+}
+
+// A correct-password login from an unrecognized device, held until the
+// owner approves from an existing session or enters the emailed code.
+// The pending token (hashed here) is held by the waiting device only.
+model LoginApproval {
+  id              Int       @id @default(autoincrement())
+  user_id         Int
+  user            User      @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  token_hash      String    @unique
+  // pending | approved | denied | expired | consumed
+  status          String    @default("pending")
+  device_label    String?
+  user_agent      String?
+  ip              String?
+  location        String?
+  email_code_hash String?
+  email_attempts  Int       @default(0)
+  decided_via     String?   // session | email_code
+  decided_at      DateTime?
+  expires_at      DateTime
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@index([user_id, status])
+  @@map("login_approvals")
 }
 
 model AuditLog {
@@ -219,6 +277,7 @@ model UserSetting {
   notify_group       Boolean @default(true)
   show_online_status Boolean @default(true)
   personalized_ads Boolean @default(true)
+  login_approval_enabled Boolean @default(true)
   interests_reset_at DateTime?
   created_at         DateTime @default(now())
   updated_at         DateTime @updatedAt

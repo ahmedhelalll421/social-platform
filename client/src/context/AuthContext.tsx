@@ -6,7 +6,8 @@ import { connectSocket, disconnectSocket } from '../lib/socket'
 interface AuthCtx {
   user: User | null
   loading: boolean
-  login: (email: string, password: string) => Promise<void>
+  login: (email: string, password: string) => Promise<{ approvalRequired?: boolean; pendingToken?: string; expiresAt?: string; deviceLabel?: string; location?: string | null }>
+  adoptSession: (data: { user?: User; accessToken?: string; token?: string }) => void
   register: (username: string, email: string, password: string, displayName?: string) => Promise<{ verificationRequired?: boolean; email?: string }>
   verifyEmailCode: (email: string, code: string) => Promise<void>
   logout: () => Promise<void>
@@ -16,7 +17,7 @@ interface AuthCtx {
 
 const Ctx = createContext<AuthCtx>({
   user: null, loading: true,
-  login: async () => {}, register: async () => ({}), verifyEmailCode: async () => {}, logout: async () => {}, changePassword: async () => {}, refreshUser: async () => {},
+  login: async () => ({}), adoptSession: () => {}, register: async () => ({}), verifyEmailCode: async () => {}, logout: async () => {}, changePassword: async () => {}, refreshUser: async () => {},
 })
 export const useAuth = () => useContext(Ctx)
 
@@ -50,11 +51,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  const adoptSession = (data: { user?: User; accessToken?: string; token?: string }) => {
+    storeAuth(data)
+    if (data.user) setUser(data.user)
+    connectSocket()
+  }
+
   const login = async (email: string, password: string) => {
     const data = await api.login({ email, password })
-    storeAuth(data)
-    setUser(data.user)
-    connectSocket()
+    // New device: login is held pending owner approval — no session yet.
+    if (data.approvalRequired) return data
+    adoptSession(data)
+    return data
   }
 
   const register = async (username: string, email: string, password: string, displayName?: string) => {
@@ -86,7 +94,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     disconnectSocket()
   }
 
-  return <Ctx.Provider value={{ user, loading, login, register, verifyEmailCode, logout, changePassword, refreshUser }}>{children}</Ctx.Provider>
+  return <Ctx.Provider value={{ user, loading, login, adoptSession, register, verifyEmailCode, logout, changePassword, refreshUser }}>{children}</Ctx.Provider>
 }
 
 export function useApiErrorMessage(e: unknown): string {

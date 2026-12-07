@@ -75,6 +75,7 @@ function pushUrlFor(entityType, entityId, type) {
   if (type === 'verification_request') return '/admin?tab=verification';
   if (type === 'report_new') return '/admin?tab=reports';
   if (type === 'report_outcome') return '/notifications';
+  if (type === 'login_approval' || type === 'login_denied') return '/settings#login-security';
   if (type && type.startsWith('verification_')) return '/settings#get-verified';
   switch (entityType) {
     case 'post': case 'comment': return entityId ? `/post/${entityId}` : '/notifications';
@@ -208,6 +209,8 @@ async function defaultBody(actorId, type, entityType) {
     case 'group_announcement': return 'posted an announcement in your group';
     case 'story_reply': return 'replied to your story';
     case 'story_reaction': return 'reacted to your story';
+    case 'login_approval': return 'New login attempt — approve or deny it';
+    case 'login_denied': return 'A login attempt was denied';
     default: return 'interacted with you';
   }
 }

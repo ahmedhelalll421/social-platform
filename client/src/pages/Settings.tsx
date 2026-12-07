@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../lib/api'
 import { disablePush, enablePush, getPushStatus, type PushStatus } from '../lib/push'
-import type { LoginAttempt, SessionInfo, UserSettings } from '../lib/types'
+import type { LoginApproval, LoginAttempt, SessionInfo, TrustedDevice, UserSettings } from '../lib/types'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { EmptyState, Modal, Spinner, normalizePage, timeAgo } from '../components/ui'
@@ -19,6 +19,8 @@ export default function Settings() {
   const [settings, setSettings] = useState<UserSettings | null>(null)
   const [sessions, setSessions] = useState<SessionInfo[]>([])
   const [history, setHistory] = useState<LoginAttempt[]>([])
+  const [devices, setDevices] = useState<TrustedDevice[]>([])
+  const [approvals, setApprovals] = useState<LoginApproval[]>([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [confirm, setConfirm] = useState<'deactivate' | 'delete' | null>(null)
@@ -37,19 +39,21 @@ export default function Settings() {
   const load = async () => {
     setLoading(true)
     try {
-      const [s, sess, hist] = await Promise.all([
+      const [s, sess, hist, devs, appr] = await Promise.all([
         api.settings(),
         api.sessions().then((d) => normalizePage<SessionInfo>(d).items).catch(() => []),
         api.loginHistory().then((d) => normalizePage<LoginAttempt>(d).items).catch(() => []),
+        api.trustedDevices().then((d) => d.items).catch(() => []),
+        api.pendingLoginApprovals().then((d) => d.items).catch(() => []),
       ])
-      setSettings(s); setSessions(sess); setHistory(hist)
+      setSettings(s); setSessions(sess); setHistory(hist); setDevices(devs); setApprovals(appr)
     } catch (e) { toast(e instanceof Error ? e.message : 'Could not load settings', 'error') }
     finally { setLoading(false) }
   }
   useEffect(() => { load() }, [])
   useEffect(() => { getPushStatus().then(setPushStatus).catch(() => {}) }, [])
   useEffect(() => {
-    if (window.location.hash === '#get-verified' || window.location.hash === '#developers') {
+    if (['#get-verified', '#developers', '#login-security'].includes(window.location.hash)) {
       const id = window.location.hash.slice(1)
       const t = setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 150)
       return () => clearTimeout(t)
@@ -273,6 +277,83 @@ export default function Settings() {
         </form>
       </section>
 
+
+      <section id="login-security" className="card scroll-mt-20 p-5 sm:p-6">
+        <h2 className="section-title">Login security</h2>
+        <p className="mt-1 text-sm muted">
+          When someone signs in with your password from a new device or place, the login is held
+          until you approve it from a signed-in device or enter the code sent to your email.
+        </p>
+        <label className="mt-2 flex cursor-pointer items-center justify-between gap-3 py-3 text-sm">
+          <span className="font-medium">Login approvals
+            <span className="block text-xs font-normal muted">
+              {user?.role === 'admin' || user?.role === 'super_admin'
+                ? 'Always on for admin accounts.'
+                : 'Ask before a new device can open your account.'}
+            </span>
+          </span>
+          <input type="checkbox"
+            disabled={user?.role === 'admin' || user?.role === 'super_admin'}
+            checked={settings?.login_approval_enabled !== false && settings?.login_approval_enabled !== 0}
+            onChange={(e) => update({ login_approval_enabled: e.target.checked })}
+            className="relative h-6 w-11 shrink-0 cursor-pointer appearance-none rounded-full bg-zinc-300 transition-colors duration-200 checked:bg-brand-600 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-zinc-700 dark:checked:bg-brand-500 after:absolute after:left-0.5 after:top-0.5 after:h-5 after:w-5 after:rounded-full after:bg-white after:shadow after:transition-transform after:duration-200 checked:after:translate-x-5" />
+        </label>
+
+        {approvals.length > 0 && (
+          <div className="mt-2 rounded-2xl border border-amber-300/60 bg-amber-50/70 p-4 dark:border-amber-900/60 dark:bg-amber-950/20">
+            <h3 className="text-sm font-bold">Pending login requests</h3>
+            <ul className="mt-2 divide-y divide-amber-200/70 dark:divide-amber-900/50">
+              {approvals.map((a) => (
+                <li key={a.id} className="flex items-center justify-between gap-3 py-3 text-sm">
+                  <span className="min-w-0">
+                    <span className="block truncate font-medium">{a.device_label || 'New device'}</span>
+                    <span className="text-xs tabular-nums faint">
+                      {[a.location, a.ip].filter(Boolean).join(' · ') || 'Unknown location'} · {timeAgo(a.created_at)}
+                    </span>
+                  </span>
+                  <span className="flex shrink-0 gap-2">
+                    <button className="btn-danger !px-3 !py-1.5 !text-xs" onClick={async () => {
+                      try { await api.denyLogin(a.id); toast('Login denied. If this was not you, change your password.', 'success'); load() }
+                      catch (e) { toast(e instanceof Error ? e.message : 'Could not deny', 'error') }
+                    }}>Deny</button>
+                    <button className="btn-primary !px-3 !py-1.5 !text-xs" onClick={async () => {
+                      try { await api.approveLogin(a.id); toast('Login approved', 'success'); load() }
+                      catch (e) { toast(e instanceof Error ? e.message : 'Could not approve', 'error') }
+                    }}>Approve</button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        <h3 className="mt-4 text-sm font-bold">Trusted devices</h3>
+        {devices.length === 0 ? <p className="mt-1 text-sm muted">No trusted devices yet.</p> : (
+          <ul className="mt-1 divide-y divide-line/70 dark:divide-zinc-800">
+            {devices.map((d) => (
+              <li key={d.id} className="flex items-center justify-between gap-3 py-3 text-sm">
+                <span className="min-w-0">
+                  <span className="block truncate font-medium">
+                    {d.label || 'Device'}
+                    {d.current && <span className="ml-2 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-900/60">This device</span>}
+                  </span>
+                  <span className="text-xs tabular-nums faint">
+                    {[d.location, d.ip].filter(Boolean).join(' · ') || 'Unknown location'}
+                    {d.last_used_at ? ` · last used ${timeAgo(d.last_used_at)}` : ''}
+                  </span>
+                </span>
+                {!d.current && (
+                  <button className="btn-secondary shrink-0 !px-3 !py-1.5 !text-xs" onClick={async () => {
+                    try { await api.revokeTrustedDevice(d.id); toast('Device removed and signed out', 'success'); load() }
+                    catch (e) { toast(e instanceof Error ? e.message : 'Could not remove device', 'error') }
+                  }}>Remove</button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
       <section className="card p-5 sm:p-6">
         <h2 className="section-title">Active sessions</h2>
         <p className="mt-1 text-sm muted">A profile or post link never signs anyone in. Only a browser that already completed login has a session below.</p>
@@ -318,8 +399,8 @@ export default function Settings() {
           <ul className="mt-2 divide-y divide-line/70 dark:divide-zinc-800">
             {history.slice(0, 10).map((h) => (
               <li key={h.id} className="flex items-center justify-between gap-3 py-3 text-sm">
-                <span className="min-w-0 truncate">{h.email} · {h.ip || 'unknown IP'}</span>
-                <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums ring-1 ring-inset ${h.success ? 'bg-emerald-50 text-emerald-700 ring-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-900/60' : 'bg-rose-50 text-rose-700 ring-rose-100 dark:bg-rose-950/50 dark:text-rose-300 dark:ring-rose-900/60'}`}>{h.success ? 'Success' : 'Failed'} · {timeAgo(h.attempted_at)}</span>
+                <span className="min-w-0 truncate">{h.location || h.ip || 'unknown location'}{h.device_info ? ` · ${h.device_info}` : ''}</span>
+                <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums ring-1 ring-inset ${h.success ? 'bg-emerald-50 text-emerald-700 ring-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-900/60' : 'bg-rose-50 text-rose-700 ring-rose-100 dark:bg-rose-950/50 dark:text-rose-300 dark:ring-rose-900/60'}`}>{h.outcome === 'pending_approval' ? 'Pending approval' : h.outcome === 'denied' ? 'Denied' : h.outcome === 'expired' ? 'Expired' : h.outcome === 'approved' ? 'Approved' : h.success ? 'Success' : 'Failed'} · {timeAgo(h.attempted_at)}</span>
               </li>
             ))}
           </ul>
