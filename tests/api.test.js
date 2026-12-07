@@ -2686,4 +2686,68 @@ describe('admin dashboard — overview KPIs, deleted filter, readable logs', () 
     expect(row.target.username).toBe('dashplain');
     expect(typeof row.details).toBe('object');
   });
+
+  it('overview returns deltas, category breakdown, verification funnel, top content', async () => {
+    const res = await request(app).get('/api/admin/overview').set(auth(admin.token));
+    expect(res.status).toBe(200);
+    for (const k of ['users', 'posts', 'comments', 'likes']) {
+      expect(typeof res.body.deltas[k].current).toBe('number');
+      expect(typeof res.body.deltas[k].previous).toBe('number');
+      expect(typeof res.body.deltas[k].pct).toBe('number');
+    }
+    expect(res.body.series[29]).toHaveProperty('comments');
+    expect(res.body.series[29]).toHaveProperty('likes');
+    expect(Array.isArray(res.body.reports_by_category)).toBe(true);
+    for (const k of ['pending', 'approved', 'rejected', 'trials_active', 'trials_total', 'verified_total']) {
+      expect(typeof res.body.verification[k]).toBe('number');
+    }
+    expect(Array.isArray(res.body.top_content)).toBe(true);
+    for (const post of res.body.top_content) {
+      expect(typeof post.likes).toBe('number');
+      expect(typeof post.comments).toBe('number');
+    }
+  });
+
+  it('system notifications carry platform identity, never Unknown', async () => {
+    // report_outcome + report_new are created with actor_id null.
+    await db.notification.create({
+      data: {
+        user_id: plain.id, actor_id: null, type: 'report_outcome',
+        entity_type: 'report', entity_id: 1,
+        body: 'راجعنا بلاغك · We reviewed your report', is_read: false,
+      },
+    });
+    await db.notification.create({
+      data: {
+        user_id: admin.id, actor_id: null, type: 'report_new',
+        entity_type: 'report', entity_id: 1,
+        body: 'بلاغ جديد · New report', is_read: false,
+      },
+    });
+    // Deleted actor -> "Deleted user", not the anonymised username.
+    await db.notification.create({
+      data: {
+        user_id: plain.id, actor_id: ghost.id, type: 'like',
+        entity_type: 'post', entity_id: 1, body: 'liked your post', is_read: false,
+      },
+    });
+    const mine = await request(app).get('/api/notifications?limit=50').set(auth(plain.token));
+    expect(mine.status).toBe(200);
+    const outcome = mine.body.items.find((n) => n.type === 'report_outcome');
+    expect(outcome.actor).toBeTruthy();
+    expect(outcome.actor.is_system).toBe(true);
+    expect(outcome.actor.display_name).toContain('إدارة المنصة');
+    const deleted = mine.body.items.find((n) => n.type === 'like' && n.actor_id === ghost.id);
+    expect(deleted.actor.is_deleted).toBe(true);
+    expect(deleted.actor.display_name).toContain('مستخدم محذوف');
+    for (const n of mine.body.items) {
+      expect(n.actor).toBeTruthy();
+      expect(n.actor.display_name || n.actor.username).toBeTruthy();
+      expect(n.actor.display_name).not.toBe('Unknown');
+    }
+    const adminNotifs = await request(app).get('/api/notifications?limit=50').set(auth(admin.token));
+    const fresh = adminNotifs.body.items.find((n) => n.type === 'report_new');
+    expect(fresh.actor.is_system).toBe(true);
+    expect(fresh.actor.display_name).toContain('Social');
+  });
 });

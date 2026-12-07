@@ -21,6 +21,54 @@
 
 const { getDb, nowIso, isBlocked } = require('./_shims');
 
+// Platform identity for system notifications (report outcomes, new-report
+// admin alerts, admin actions, verification/trial events...). These are
+// created with actorId: null, which used to render as "Unknown / UN" in
+// the client. They now always carry this actor summary instead.
+const SYSTEM_ACTOR = {
+  id: 0,
+  username: 'social',
+  display_name: 'Social · إدارة المنصة',
+  avatar_url: null,
+  is_verified: true,
+  is_system: true,
+};
+const DELETED_ACTOR = {
+  id: 0,
+  username: null,
+  display_name: 'Deleted user · مستخدم محذوف',
+  avatar_url: null,
+  is_verified: false,
+  is_deleted: true,
+};
+
+/**
+ * Resolve the actor summary to ship with a notification payload.
+ * Real actor when one exists and is alive; platform identity for
+ * system events (actor_id null); "Deleted user" when the actor row is
+ * gone/anonymised. Never null, so the client never renders "Unknown".
+ */
+function resolveNotificationActor(actorId, actorUser) {
+  if (actorId && actorUser && !actorUser.deleted_at) {
+    const { deleted_at, ...summary } = actorUser;
+    return summary;
+  }
+  if (actorId) return { ...DELETED_ACTOR, id: actorId };
+  return { ...SYSTEM_ACTOR };
+}
+
+async function fetchNotificationActor(prisma, actorId) {
+  if (!actorId) return resolveNotificationActor(null, null);
+  const user = await prisma.user.findUnique({
+    where: { id: actorId },
+    select: {
+      id: true, username: true, display_name: true, avatar_url: true,
+      is_verified: true, deleted_at: true,
+    },
+  }).catch(() => null);
+  return resolveNotificationActor(actorId, user);
+}
+
 // Push is fire-and-forget and lazily required so a missing VAPID config
 // (or a test env without the table) can never break notification creation.
 function pushUrlFor(entityType, entityId, type) {
@@ -40,14 +88,10 @@ function pushUrlFor(entityType, entityId, type) {
 async function sendPushForNotification(row) {
   try {
     const push = require('./push');
-    let title = 'Social';
+    let title = SYSTEM_ACTOR.display_name;
     if (row.actor_id) {
-      const prisma = getDb();
-      const u = await prisma.user.findUnique({
-        where: { id: row.actor_id },
-        select: { username: true, display_name: true },
-      });
-      if (u) title = u.display_name || u.username;
+      const actor = await fetchNotificationActor(getDb(), row.actor_id);
+      title = actor.display_name || actor.username || title;
     }
     push.sendPushToUser(row.user_id, {
       title,
@@ -135,13 +179,7 @@ async function createNotification(opts) {
   if (io && row) {
     // Include the actor summary in the live payload so the client can
     // toast/prepend without a refetch round-trip over the slow tunnel.
-    let actor = null;
-    if (row.actor_id) {
-      actor = await prisma.user.findUnique({
-        where: { id: row.actor_id },
-        select: { id: true, username: true, display_name: true, avatar_url: true, is_verified: true },
-      }).catch(() => null);
-    }
+    const actor = await fetchNotificationActor(prisma, row.actor_id);
     emitNotification(io, row, actor);
   }
   // Web Push: recipient must have a subscription AND the preference check
@@ -197,7 +235,7 @@ function emitNotification(io, notification, actor) {
     entity_id: notification.entity_id,
     is_read: notification.is_read ? 1 : 0,
     created_at: notification.created_at,
-    actor: actor || null,
+    actor: actor || resolveNotificationActor(notification.actor_id, null),
   });
   emitUnreadCount(io, notification.user_id);
 }
@@ -215,6 +253,10 @@ function emitUnreadCount(io, userId) {
 }
 
 module.exports = {
+  SYSTEM_ACTOR,
+  DELETED_ACTOR,
+  resolveNotificationActor,
+  fetchNotificationActor,
   createNotification,
   getUnreadCount,
   preferenceAllows,

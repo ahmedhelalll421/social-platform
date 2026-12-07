@@ -89,12 +89,16 @@ router.get('/overview', readOnly, asyncHandler(async (req, res) => {
   const now = new Date();
   const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const weekAgo = new Date(now.getTime() - 7 * 24 * 3600 * 1000);
+  const twoWeeksAgo = new Date(now.getTime() - 14 * 24 * 3600 * 1000);
   const thirtyAgo = new Date(startToday.getTime() - 29 * 24 * 3600 * 1000);
   const alive = { deleted_at: null };
   const [
     usersTotal, usersActive, newToday, newWeek, posts, videos, comments, likes,
     groups, reportsOpen, verificationPending, trialsActive, sessionsActive,
     signupRows, postRows, recentLogs,
+    commentRows, likeRows, reportCategoryRows, verifStatusRows,
+    trialsTotal, verifiedTotal, priceSetting, topPostRows,
+    prevUsers, prevPosts, prevComments, prevLikes,
   ] = await Promise.all([
     db.user.count({ where: alive }),
     db.user.count({ where: { ...alive, is_active: true, is_banned: false } }),
@@ -112,11 +116,34 @@ router.get('/overview', readOnly, asyncHandler(async (req, res) => {
     db.user.findMany({ where: { created_at: { gte: thirtyAgo } }, select: { created_at: true } }),
     db.post.findMany({ where: { created_at: { gte: thirtyAgo }, is_draft: false }, select: { created_at: true } }),
     db.auditLog.findMany({ orderBy: [{ created_at: 'desc' }, { id: 'desc' }], take: 10 }),
+    db.comment.findMany({ where: { created_at: { gte: thirtyAgo } }, select: { created_at: true } }),
+    db.like.findMany({ where: { created_at: { gte: thirtyAgo } }, select: { created_at: true } }),
+    db.report.groupBy({ by: ['category'], where: { status: 'open' }, _count: { _all: true } }),
+    db.verificationRequest.groupBy({ by: ['status'], _count: { _all: true } }),
+    db.user.count({ where: { ...alive, verification_trial_started_at: { not: null } } }),
+    db.user.count({ where: { ...alive, verified_permanent: true } }),
+    db.appSetting.findUnique({ where: { key: 'verification_price' } }),
+    db.post.findMany({
+      where: { is_draft: false, moderation_hidden: false },
+      orderBy: [{ likes: { _count: 'desc' } }, { view_count: 'desc' }],
+      take: 5,
+      select: {
+        id: true, caption: true, media_type: true, view_count: true, created_at: true,
+        author: { select: { id: true, username: true, display_name: true, avatar_url: true, is_verified: true } },
+        media: { take: 1, select: { url: true, kind: true, thumbnail_url: true } },
+        _count: { select: { likes: true, comments: true } },
+      },
+    }),
+    // Previous 7-day window (for ▲▼ deltas vs the last 7 days).
+    db.user.count({ where: { ...alive, created_at: { gte: twoWeeksAgo, lt: weekAgo } } }),
+    db.post.count({ where: { is_draft: false, created_at: { gte: twoWeeksAgo, lt: weekAgo } } }),
+    db.comment.count({ where: { created_at: { gte: twoWeeksAgo, lt: weekAgo } } }),
+    db.like.count({ where: { created_at: { gte: twoWeeksAgo, lt: weekAgo } } }),
   ]);
   const days = [];
   for (let i = 29; i >= 0; i -= 1) {
     const d = new Date(startToday.getTime() - i * 24 * 3600 * 1000);
-    days.push({ date: d.toISOString().slice(0, 10), signups: 0, posts: 0 });
+    days.push({ date: d.toISOString().slice(0, 10), signups: 0, posts: 0, comments: 0, likes: 0 });
   }
   const bucket = (rows, key) => {
     for (const r of rows) {
@@ -126,6 +153,49 @@ router.get('/overview', readOnly, asyncHandler(async (req, res) => {
   };
   bucket(signupRows, 'signups');
   bucket(postRows, 'posts');
+  bucket(commentRows, 'comments');
+  bucket(likeRows, 'likes');
+  // Last-7-days vs previous-7-days deltas for KPI cards.
+  const last7 = (key) => days.slice(-7).reduce((a, d) => a + d[key], 0);
+  const delta = (current, previous) => ({
+    current,
+    previous,
+    pct: previous === 0 ? (current === 0 ? 0 : 100) : Math.round(((current - previous) / previous) * 100),
+  });
+  const deltas = {
+    users: delta(last7('signups'), prevUsers),
+    posts: delta(last7('posts'), prevPosts),
+    comments: delta(last7('comments'), prevComments),
+    likes: delta(last7('likes'), prevLikes),
+  };
+  const reportsByCategory = reportCategoryRows
+    .map((r) => ({ category: r.category || 'other', count: r._count._all }))
+    .sort((a, b) => b.count - a.count);
+  const verifByStatus = Object.fromEntries(verifStatusRows.map((r) => [r.status, r._count._all]));
+  const priceNumber = parseFloat(String(priceSetting?.value || '').replace(/[^\d.]/g, ''));
+  const verification = {
+    pending: verifByStatus.pending || 0,
+    approved: verifByStatus.approved || 0,
+    rejected: verifByStatus.rejected || 0,
+    trials_active: trialsActive,
+    trials_total: trialsTotal,
+    verified_total: verifiedTotal,
+    price: priceSetting?.value || '',
+    // Indicative only: approved requests × numeric price (manual payments).
+    revenue_estimate: Number.isFinite(priceNumber) && priceNumber > 0
+      ? Math.round(priceNumber * (verifByStatus.approved || 0)) : null,
+  };
+  const topContent = topPostRows.map((p) => ({
+    id: p.id,
+    caption: (p.caption || '').slice(0, 120),
+    media_type: p.media_type,
+    view_count: p.view_count,
+    likes: p._count.likes,
+    comments: p._count.comments,
+    created_at: p.created_at,
+    author: p.author,
+    image_url: p.media?.[0]?.thumbnail_url || (p.media?.[0]?.kind === 'image' ? p.media[0].url : null),
+  }));
   const activity = [];
   for (const r of recentLogs) activity.push(await enrichLog(db, r));
   let dbOk = true;
@@ -139,6 +209,10 @@ router.get('/overview', readOnly, asyncHandler(async (req, res) => {
       trials_active: trialsActive, sessions_active: sessionsActive,
     },
     series: days,
+    deltas,
+    reports_by_category: reportsByCategory,
+    verification,
+    top_content: topContent,
     recent_activity: activity,
     health: { api: 'ok', db: dbOk ? 'ok' : 'error', uptime_seconds: Math.round(process.uptime()), time: nowIso() },
   });

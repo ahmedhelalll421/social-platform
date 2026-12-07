@@ -619,8 +619,27 @@ export function avatarUrl(u?: User | null): string | undefined {
   return mediaUrl(u?.avatar_url)
 }
 
+/** Platform identity shipped by the server for system notifications. */
+export const SYSTEM_ACTOR: User = {
+  id: 0, username: 'social', display_name: 'Social · إدارة المنصة',
+  avatar_url: null, is_verified: true, is_system: true,
+}
+export const DELETED_ACTOR: User = {
+  id: 0, username: '', display_name: 'Deleted user · مستخدم محذوف',
+  avatar_url: null, is_verified: false, is_deleted: true,
+}
+
+/** Guarantee a renderable actor on any notification payload (incl. legacy). */
+export function notificationActor(n: AppNotification): User {
+  if (n.actor && (n.actor.display_name || n.actor.username)) return n.actor
+  return n.actor_id ? { ...DELETED_ACTOR, id: n.actor_id } : SYSTEM_ACTOR
+}
+
 export function displayName(u?: User | null): string {
-  return u?.display_name || u?.username || 'Unknown'
+  // System notifications carry the platform identity (is_system); a
+  // missing actor means the account is gone — never render "Unknown".
+  if (u?.is_system) return u.display_name || 'Social · إدارة المنصة'
+  return u?.display_name || u?.username || 'Deleted user · مستخدم محذوف'
 }
 
 /** The server returns `liked`/`saved`; the UI reads `is_liked`/`is_saved`. Normalize. */

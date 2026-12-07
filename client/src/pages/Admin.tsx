@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api, displayName } from '../lib/api'
 import type { AdminOverview, AuditLog, Post, ReportGroup, User, VerificationRequest, VerificationTrial } from '../lib/types'
@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { Avatar, EmptyState, ErrorState, NameWithBadge, Spinner, VerifiedBadge, fmtCount, normalizePage, timeAgo } from '../components/ui'
 import { mediaUrl } from '../lib/api'
+import { onSocket } from '../lib/socket'
 
 type Tab = 'overview' | 'users' | 'verification' | 'reports' | 'logs'
 
@@ -51,41 +52,133 @@ function LogRow({ l }: { l: AuditLog }) {
   )
 }
 
-function KpiCard({ icon, label, value, sub, onClick }: { icon: string; label: string; value: number; sub?: string; onClick?: () => void }) {
+/** Animated count-up (respects prefers-reduced-motion). */
+function useCountUp(value: number, duration = 750): number {
+  const [shown, setShown] = useState(value)
+  const prev = useRef(0)
+  useEffect(() => {
+    const from = prev.current
+    prev.current = value
+    if (from === value) { setShown(value); return }
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) { setShown(value); return }
+    let raf = 0
+    const t0 = performance.now()
+    const tick = (t: number) => {
+      const k = Math.min(1, (t - t0) / duration)
+      const eased = 1 - Math.pow(1 - k, 3)
+      setShown(Math.round(from + (value - from) * eased))
+      if (k < 1) raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [value, duration])
+  return shown
+}
+
+function DeltaChip({ delta }: { delta?: { current: number; previous: number; pct: number } }) {
+  if (!delta) return null
+  const up = delta.pct > 0
+  const flat = delta.pct === 0
+  return (
+    <span title={`Last 7 days: ${delta.current} · Previous 7 days: ${delta.previous}`}
+      className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums ring-1 ring-inset ${flat
+        ? 'bg-surface-2 text-ink-3 ring-line dark:bg-zinc-800 dark:text-zinc-400 dark:ring-zinc-700'
+        : up
+          ? 'bg-emerald-50 text-emerald-700 ring-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-900/60'
+          : 'bg-rose-50 text-rose-700 ring-rose-100 dark:bg-rose-950/50 dark:text-rose-300 dark:ring-rose-900/60'}`}>
+      {flat ? '— 0%' : `${up ? '▲' : '▼'} ${Math.abs(delta.pct)}%`}
+      <span className="font-medium opacity-70">7d</span>
+    </span>
+  )
+}
+
+/** Tiny inline trend line for KPI cards. */
+function Sparkline({ data, color }: { data: number[]; color: string }) {
+  if (data.length < 2) return null
+  const max = Math.max(1, ...data)
+  const W = 96; const H = 28
+  const pts = data.map((v, i) => `${(i / (data.length - 1)) * W},${H - 2 - (v / max) * (H - 6)}`).join(' ')
+  const area = `0,${H} ${pts} ${W},${H}`
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="h-7 w-full" preserveAspectRatio="none" aria-hidden>
+      <polygon points={area} fill={color} opacity="0.14" />
+      <polyline points={pts} fill="none" stroke={color} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function KpiCard({ icon, label, value, sub, onClick, delta, spark, sparkColor = '#6366f1', index = 0 }: {
+  icon: string; label: string; value: number; sub?: string; onClick?: () => void
+  delta?: { current: number; previous: number; pct: number }; spark?: number[]; sparkColor?: string; index?: number
+}) {
+  const shown = useCountUp(value)
   const inner = (
     <>
       <div className="flex items-center justify-between gap-2">
-        <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-brand-50 text-lg ring-1 ring-inset ring-brand-100 dark:bg-brand-500/10 dark:ring-brand-500/20" aria-hidden>{icon}</span>
-        {onClick && <span className="text-xs font-semibold text-brand-600 dark:text-brand-300">Open ←</span>}
+        <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-brand-50 text-lg ring-1 ring-inset ring-brand-100 transition-transform duration-300 group-hover:scale-110 group-hover:-rotate-6 dark:bg-brand-500/10 dark:ring-brand-500/20" aria-hidden>{icon}</span>
+        <DeltaChip delta={delta} />
+        {onClick && !delta && <span className="text-xs font-semibold text-brand-600 dark:text-brand-300">Open ←</span>}
       </div>
-      <p className="mt-3 text-[28px] font-bold leading-none tracking-tight tabular-nums">{fmtCount(value)}</p>
+      <p className="mt-3 text-[28px] font-bold leading-none tracking-tight tabular-nums">{fmtCount(shown)}</p>
       <p className="mt-1.5 text-xs font-semibold uppercase tracking-wider faint">{label}</p>
       {sub && <p className="mt-1 text-xs muted">{sub}</p>}
+      {spark && <div className="mt-2"><Sparkline data={spark} color={sparkColor} /></div>}
     </>
   )
+  const cls = 'card-hover group animate-card-in p-4 text-left transition-transform duration-300 hover:-translate-y-0.5 active:scale-[0.985] sm:p-5'
+  const style = { animationDelay: `${Math.min(index, 11) * 55}ms` }
   return onClick
-    ? <button onClick={onClick} className="card-hover p-4 text-left sm:p-5">{inner}</button>
-    : <div className="card-hover p-4 sm:p-5">{inner}</div>
+    ? <button onClick={onClick} className={cls} style={style}>{inner}</button>
+    : <div className={cls} style={style}>{inner}</div>
 }
 
-/** Lightweight SVG bar chart (no chart library). */
+/** Interactive SVG bar chart: animated bars, hover/tap tooltip, legend. */
 function BarChart({ title, data, color }: { title: string; data: { date: string; value: number }[]; color: string }) {
+  const [active, setActive] = useState<number | null>(null)
   const max = Math.max(1, ...data.map((d) => d.value))
-  const W = 560; const H = 140; const pad = 6
+  const W = 560; const H = 150; const pad = 6
   const bw = (W - pad * 2) / Math.max(1, data.length)
+  const total = data.reduce((a, d) => a + d.value, 0)
+  const peak = data.every((d) => !d.value) ? 0 : max
+  const sel = active !== null ? data[active] : null
   return (
     <div>
-      <p className="text-sm font-semibold">{title}</p>
-      <svg viewBox={`0 0 ${W} ${H}`} className="mt-2 w-full" role="img" aria-label={title}>
+      <div className="flex items-center justify-between gap-2">
+        <p className="flex items-center gap-2 text-sm font-semibold">
+          <span className="h-2.5 w-2.5 rounded-full" style={{ background: color }} aria-hidden />
+          {title}
+        </p>
+        <span className={`rounded-full px-2.5 py-1 text-xs font-bold tabular-nums ring-1 ring-inset transition-all duration-200 ${sel
+          ? 'bg-brand-50 text-brand-700 ring-brand-100 dark:bg-brand-500/10 dark:text-brand-300 dark:ring-brand-500/20'
+          : 'bg-surface-2 text-ink-3 ring-line dark:bg-zinc-800 dark:text-zinc-400 dark:ring-zinc-700'}`}>
+          {sel ? `${sel.date} · ${fmtCount(sel.value)}` : `Total · الإجمالي ${fmtCount(total)}`}
+        </span>
+      </div>
+      <svg viewBox={`0 0 ${W} ${H}`} className="mt-2 w-full touch-manipulation" role="img" aria-label={title}
+        onMouseLeave={() => setActive(null)}>
+        {[0.25, 0.5, 0.75, 1].map((f) => (
+          <line key={f} x1={pad} x2={W - pad} y1={H - 20 - f * (H - 42)} y2={H - 20 - f * (H - 42)}
+            stroke="currentColor" strokeWidth="1" opacity="0.08" strokeDasharray="3 4" />
+        ))}
         {data.map((d, i) => {
-          const h = Math.max(2, (d.value / max) * (H - 28))
+          const h = Math.max(2, (d.value / max) * (H - 42))
+          const isActive = active === i
           return (
-            <g key={d.date}>
-              <rect x={pad + i * bw + 1} y={H - 18 - h} width={Math.max(2, bw - 2)} height={h} rx={3} fill={color} opacity={d.value ? 1 : 0.25}>
+            <g key={d.date} className="cursor-pointer"
+              onMouseEnter={() => setActive(i)}
+              onClick={() => setActive(isActive ? null : i)}>
+              <rect x={pad + i * bw} y={0} width={bw} height={H - 18} fill="transparent" />
+              <rect x={pad + i * bw + 1} y={H - 20 - h} width={Math.max(2, bw - 2)} height={h} rx={3}
+                fill={color} opacity={active === null || isActive ? (d.value ? 1 : 0.22) : 0.35}
+                className="animate-bar-grow transition-opacity duration-200"
+                style={{ transformOrigin: `${pad + i * bw + bw / 2}px ${H - 20}px`, animationDelay: `${i * 18}ms` }}>
                 <title>{d.date}: {d.value}</title>
               </rect>
+              {isActive && (
+                <circle cx={pad + i * bw + bw / 2} cy={H - 26 - h} r={4} fill={color} stroke="white" strokeWidth="2" />
+              )}
               {(i === 0 || i === data.length - 1 || i % Math.ceil(data.length / 5) === 0) && (
-                <text x={pad + i * bw + bw / 2} y={H - 4} textAnchor="middle" fontSize="10" fill="currentColor" opacity="0.55">
+                <text x={pad + i * bw + bw / 2} y={H - 5} textAnchor="middle" fontSize="10" fill="currentColor" opacity="0.55">
                   {d.date.slice(5)}
                 </text>
               )}
@@ -93,7 +186,62 @@ function BarChart({ title, data, color }: { title: string; data: { date: string;
           )
         })}
       </svg>
-      <p className="text-xs faint">Total · الإجمالي: {fmtCount(data.reduce((a, d) => a + d.value, 0))} · Peak/day · أعلى يوم: {fmtCount(max === 1 && data.every((d) => !d.value) ? 0 : max)}</p>
+      <p className="text-xs faint">Peak/day · أعلى يوم: {fmtCount(peak)} · Avg/day · المتوسط: {data.length ? (total / data.length).toFixed(1) : 0} — tap a bar · دوس على عمود</p>
+    </div>
+  )
+}
+
+/** Animated proportion rows (reports by category, verification funnel). */
+function ProgressRows({ rows }: { rows: { label: string; count: number; color: string; onClick?: () => void }[] }) {
+  const max = Math.max(1, ...rows.map((r) => r.count))
+  return (
+    <ul className="mt-3 space-y-2.5">
+      {rows.map((r, i) => {
+        const inner = (
+          <>
+            <span className="flex items-center justify-between gap-2 text-sm">
+              <span className="min-w-0 truncate font-medium">{r.label}</span>
+              <span className="shrink-0 font-bold tabular-nums">{fmtCount(r.count)}</span>
+            </span>
+            <span className="mt-1 block h-2 overflow-hidden rounded-full bg-surface-2 dark:bg-zinc-800">
+              <span className="block h-full rounded-full transition-[width] duration-700 ease-out"
+                style={{ width: `${Math.max(r.count ? 4 : 0, (r.count / max) * 100)}%`, background: r.color, transitionDelay: `${i * 70}ms` }} />
+            </span>
+          </>
+        )
+        return (
+          <li key={r.label} className="animate-card-in" style={{ animationDelay: `${i * 55}ms` }}>
+            {r.onClick
+              ? <button onClick={r.onClick} className="block w-full text-left transition-transform duration-200 hover:translate-x-0.5 active:scale-[0.99]">{inner}</button>
+              : inner}
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+function DashboardSkeleton() {
+  return (
+    <div className="mt-6 space-y-4" role="status" aria-label="Loading dashboard · جارٍ التحميل">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {Array.from({ length: 8 }).map((_, i) => (
+          <div key={i} className="card animate-card-in p-4 sm:p-5" style={{ animationDelay: `${i * 55}ms` }}>
+            <div className="h-10 w-10 animate-pulse rounded-2xl bg-surface-2 dark:bg-zinc-800" />
+            <div className="mt-3 h-7 w-20 animate-pulse rounded-lg bg-surface-2 dark:bg-zinc-800" />
+            <div className="mt-2 h-3 w-28 animate-pulse rounded bg-surface-2 dark:bg-zinc-800" />
+            <div className="mt-3 h-7 w-full animate-pulse rounded-lg bg-surface-2/70 dark:bg-zinc-800/70" />
+          </div>
+        ))}
+      </div>
+      <div className="card p-5">
+        <div className="h-4 w-36 animate-pulse rounded bg-surface-2 dark:bg-zinc-800" />
+        <div className="mt-4 flex h-36 items-end gap-1.5">
+          {[35, 55, 40, 70, 48, 85, 60, 92, 66, 78, 52, 88, 72, 96].map((h, i) => (
+            <div key={i} className="flex-1 animate-pulse rounded-t-md bg-brand-100 dark:bg-brand-500/20" style={{ height: `${h}%`, animationDelay: `${i * 60}ms` }} />
+          ))}
+        </div>
+      </div>
     </div>
   )
 }
@@ -125,6 +273,8 @@ export default function Admin() {
   const [verifInstructions, setVerifInstructions] = useState('')
   const [verifBusy, setVerifBusy] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
+  const [liveFlash, setLiveFlash] = useState('')
   const [error, setError] = useState('')
   const { toast } = useToast()
 
@@ -133,7 +283,7 @@ export default function Admin() {
   const loadTab = async (t: Tab) => {
     setLoading(true)
     try {
-      if (t === 'overview') setOverview(await api.adminOverview())
+      if (t === 'overview') { setOverview(await api.adminOverview()); setLastUpdated(new Date()) }
       if (t === 'users') setUsers(normalizePage<User>(await api.adminUsers(1, showDeleted)).items)
       if (t === 'reports') {
         const [grouped, settings] = await Promise.all([
@@ -163,7 +313,29 @@ export default function Admin() {
     finally { setLoading(false) }
   }
   useEffect(() => { if (isAdmin) loadTab(tab) }, [tab, isAdmin, verifStatus, reportStatus, reportType, showDeleted])
-  useEffect(() => { if (isAdmin && !overview) api.adminOverview().then(setOverview).catch(() => {}) }, [isAdmin])
+  useEffect(() => { if (isAdmin && !overview) api.adminOverview().then((o) => { setOverview(o); setLastUpdated(new Date()) }).catch(() => {}) }, [isAdmin])
+
+  // Live dashboard: admin-relevant notifications (new report, verification
+  // request/trial) refresh the numbers + badges instantly with a toast;
+  // a quiet 60s poll keeps everything else fresh.
+  useEffect(() => {
+    if (!isAdmin) return
+    const refresh = () => api.adminOverview()
+      .then((o) => { setOverview(o); setLastUpdated(new Date()) })
+      .catch(() => {})
+    const off = onSocket('notification:new', (n) => {
+      if (n.type === 'report_new' || n.type === 'verification_request' || n.type === 'verification_trial_started') {
+        setLiveFlash(n.type)
+        toast(n.type === 'report_new'
+          ? '🚩 New report · بلاغ جديد — dashboard updated'
+          : '✔️ Verification activity · نشاط توثيق — dashboard updated', 'info')
+        refresh()
+        window.setTimeout(() => setLiveFlash(''), 4000)
+      }
+    })
+    const t = window.setInterval(refresh, 60000)
+    return () => { off(); window.clearInterval(t) }
+  }, [isAdmin, toast])
   useEffect(() => {
     const t = searchParams.get('tab') as Tab | null
     if (t && ['overview', 'users', 'verification', 'reports', 'logs'].includes(t)) setTab(t)
@@ -209,12 +381,23 @@ export default function Admin() {
           <h1 className="page-title">Admin dashboard · لوحة التحكم</h1>
           <p className="mt-1 text-sm muted">Signed in as {displayName(user)} ({user?.role})</p>
         </div>
-        {overview && (
-          <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ring-inset ${overview.health.db === 'ok' ? 'bg-emerald-50 text-emerald-700 ring-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-900/60' : 'bg-rose-50 text-rose-700 ring-rose-100 dark:bg-rose-950/50 dark:text-rose-300 dark:ring-rose-900/60'}`}>
-            <span className="h-2 w-2 rounded-full bg-current" />
-            API {overview.health.api} · DB {overview.health.db}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ring-inset transition-all duration-300 ${liveFlash
+            ? 'bg-brand-600 text-white ring-brand-600 shadow-brand'
+            : 'bg-emerald-50 text-emerald-700 ring-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-900/60'}`}>
+            <span className="h-2 w-2 animate-live-dot rounded-full bg-current" />
+            Live · مباشر{lastUpdated ? ` · ${lastUpdated.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : ''}
           </span>
-        )}
+          {overview && (
+            <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ring-inset ${overview.health.db === 'ok' ? 'bg-emerald-50 text-emerald-700 ring-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-900/60' : 'bg-rose-50 text-rose-700 ring-rose-100 dark:bg-rose-950/50 dark:text-rose-300 dark:ring-rose-900/60'}`}>
+              <span className="h-2 w-2 rounded-full bg-current" />
+              API {overview.health.api} · DB {overview.health.db}
+            </span>
+          )}
+          <button onClick={() => loadTab(tab)} className="btn-secondary !px-3 !py-1.5 !text-xs active:scale-95">
+            ⟳ Refresh · تحديث
+          </button>
+        </div>
       </div>
 
       <div className="card no-scrollbar mt-5 flex gap-1 overflow-x-auto p-1.5">
@@ -228,16 +411,17 @@ export default function Admin() {
           <button key={t} onClick={() => setTab(t)} className={`tab-btn relative whitespace-nowrap ${tab === t ? 'tab-btn-active' : ''}`}>
             {label}
             {badge > 0 && (
-              <span className="ml-1.5 inline-flex min-w-5 items-center justify-center rounded-full bg-rose-500 px-1.5 py-0.5 text-[11px] font-bold text-white">{badge}</span>
+              <span key={badge} className="ml-1.5 inline-flex min-w-5 animate-pop-in items-center justify-center rounded-full bg-rose-500 px-1.5 py-0.5 text-[11px] font-bold text-white">{badge}</span>
             )}
           </button>
         ))}
       </div>
 
-      {loading ? <div className="mt-6"><Spinner /></div>
+      {loading && tab === 'overview' && !overview ? <DashboardSkeleton />
+        : loading ? <div className="mt-6"><Spinner /></div>
         : error ? <div className="mt-6"><ErrorState message={error} onRetry={() => loadTab(tab)} /></div>
         : tab === 'overview' && overview ? (
-          <div className="mt-6 space-y-4">
+          <div key="overview" className="mt-6 animate-fade-in space-y-4">
             {(overview.kpis.reports_open > 0 || overview.kpis.verification_pending > 0) && (
               <div className="grid gap-3 sm:grid-cols-2">
                 <button onClick={() => setTab('reports')} className="card-hover flex items-center gap-3.5 p-4 text-left">
@@ -258,14 +442,19 @@ export default function Admin() {
             )}
 
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-              <KpiCard icon="👥" label="Total users · المستخدمين" value={overview.kpis.users_total} sub={`${fmtCount(overview.kpis.users_active)} active · نشط`} onClick={() => setTab('users')} />
-              <KpiCard icon="✨" label="New today · جداد النهارده" value={overview.kpis.new_users_today} sub={`${fmtCount(overview.kpis.new_users_week)} this week · الأسبوع ده`} />
-              <KpiCard icon="📝" label="Posts · المنشورات" value={overview.kpis.posts} sub={`${fmtCount(overview.kpis.videos)} videos/reels · فيديو`} />
-              <KpiCard icon="💬" label="Comments · التعليقات" value={overview.kpis.comments} />
-              <KpiCard icon="❤️" label="Likes · الإعجاب" value={overview.kpis.likes} />
-              <KpiCard icon="🚩" label="Open reports · بلاغات مفتوحة" value={overview.kpis.reports_open} onClick={() => setTab('reports')} />
-              <KpiCard icon="✔️" label="Verification pending · توثيق منتظر" value={overview.kpis.verification_pending} sub={`${fmtCount(overview.kpis.trials_active)} free weeks active · أسبوع مجاني شغال`} onClick={() => setTab('verification')} />
-              <KpiCard icon="🟢" label="Active sessions · جلسات نشطة" value={overview.kpis.sessions_active} sub={`${fmtCount(overview.kpis.groups)} groups · مجموعة`} />
+              <KpiCard index={0} icon="👥" label="Total users · المستخدمين" value={overview.kpis.users_total} sub={`${fmtCount(overview.kpis.users_active)} active · نشط`}
+                delta={overview.deltas?.users} spark={overview.series.slice(-14).map((d) => d.signups)} sparkColor="#6366f1" onClick={() => setTab('users')} />
+              <KpiCard index={1} icon="✨" label="New today · جداد النهارده" value={overview.kpis.new_users_today} sub={`${fmtCount(overview.kpis.new_users_week)} this week · الأسبوع ده`}
+                spark={overview.series.slice(-14).map((d) => d.signups)} sparkColor="#8b5cf6" />
+              <KpiCard index={2} icon="📝" label="Posts · المنشورات" value={overview.kpis.posts} sub={`${fmtCount(overview.kpis.videos)} videos/reels · فيديو`}
+                delta={overview.deltas?.posts} spark={overview.series.slice(-14).map((d) => d.posts)} sparkColor="#10b981" />
+              <KpiCard index={3} icon="💬" label="Comments · التعليقات" value={overview.kpis.comments}
+                delta={overview.deltas?.comments} spark={overview.series.slice(-14).map((d) => d.comments ?? 0)} sparkColor="#0ea5e9" />
+              <KpiCard index={4} icon="❤️" label="Likes · الإعجاب" value={overview.kpis.likes}
+                delta={overview.deltas?.likes} spark={overview.series.slice(-14).map((d) => d.likes ?? 0)} sparkColor="#f43f5e" />
+              <KpiCard index={5} icon="🚩" label="Open reports · بلاغات مفتوحة" value={overview.kpis.reports_open} onClick={() => setTab('reports')} />
+              <KpiCard index={6} icon="✔️" label="Verification pending · توثيق منتظر" value={overview.kpis.verification_pending} sub={`${fmtCount(overview.kpis.trials_active)} free weeks active · أسبوع مجاني شغال`} onClick={() => setTab('verification')} />
+              <KpiCard index={7} icon="🟢" label="Active sessions · جلسات نشطة" value={overview.kpis.sessions_active} sub={`${fmtCount(overview.kpis.groups)} groups · مجموعة`} />
             </div>
 
             <section className="card p-4 sm:p-5">
@@ -278,12 +467,76 @@ export default function Admin() {
                 </div>
               </div>
               <div className="mt-4 grid gap-6 lg:grid-cols-2">
-                <BarChart title="Signups · تسجيلات جديدة" color="#6366f1"
+                <BarChart key={`signups-${chartRange}`} title="Signups · تسجيلات جديدة" color="#6366f1"
                   data={overview.series.slice(-chartRange).map((d) => ({ date: d.date, value: d.signups }))} />
-                <BarChart title="Posts · منشورات" color="#10b981"
+                <BarChart key={`posts-${chartRange}`} title="Posts · منشورات" color="#10b981"
                   data={overview.series.slice(-chartRange).map((d) => ({ date: d.date, value: d.posts }))} />
               </div>
             </section>
+
+            <div className="grid gap-4 lg:grid-cols-3">
+              <section className="card animate-card-in p-4 sm:p-5" style={{ animationDelay: '120ms' }}>
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="section-title">🚩 Reports by category · البلاغات حسب النوع</h2>
+                  <button onClick={() => setTab('reports')} className="text-xs font-semibold text-brand-600 hover:underline dark:text-brand-300">Open ←</button>
+                </div>
+                {(overview.reports_by_category?.length ?? 0) === 0
+                  ? <p className="mt-3 text-sm muted">No open reports 🎉 · مفيش بلاغات مفتوحة</p>
+                  : <ProgressRows rows={(overview.reports_by_category ?? []).map((r, i) => ({
+                      label: r.category.replace(/_/g, ' '), count: r.count,
+                      color: ['#f43f5e', '#f59e0b', '#8b5cf6', '#0ea5e9', '#10b981', '#6366f1'][i % 6],
+                      onClick: () => setTab('reports'),
+                    }))} />}
+              </section>
+
+              <section className="card animate-card-in p-4 sm:p-5" style={{ animationDelay: '180ms' }}>
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="section-title">✔️ Verification · التوثيق</h2>
+                  <button onClick={() => setTab('verification')} className="text-xs font-semibold text-brand-600 hover:underline dark:text-brand-300">Open ←</button>
+                </div>
+                <ProgressRows rows={[
+                  { label: 'Pending · منتظر', count: overview.verification?.pending ?? overview.kpis.verification_pending, color: '#f59e0b', onClick: () => setTab('verification') },
+                  { label: 'Free week active · أسبوع مجاني شغال', count: overview.verification?.trials_active ?? overview.kpis.trials_active, color: '#0ea5e9' },
+                  { label: 'Approved · اتوافق', count: overview.verification?.approved ?? 0, color: '#10b981' },
+                  { label: 'Rejected · اترفض', count: overview.verification?.rejected ?? 0, color: '#f43f5e' },
+                  { label: 'Verified accounts · حسابات موثقة', count: overview.verification?.verified_total ?? 0, color: '#6366f1' },
+                ]} />
+                <p className="mt-3 text-xs muted">
+                  Price · السعر: <span className="font-bold text-ink dark:text-zinc-100">{overview.verification?.price || '—'}</span>
+                  {overview.verification?.revenue_estimate != null && (
+                    <> · Est. revenue · إيراد تقديري: <span className="font-bold text-emerald-600 dark:text-emerald-400">{fmtCount(overview.verification.revenue_estimate)}</span></>
+                  )}
+                  {' '}· Trials used · تجارب مستخدمة: {fmtCount(overview.verification?.trials_total ?? 0)}
+                </p>
+              </section>
+
+              <section className="card animate-card-in p-4 sm:p-5" style={{ animationDelay: '240ms' }}>
+                <h2 className="section-title">🔥 Top content · أعلى المحتوى</h2>
+                {(overview.top_content?.length ?? 0) === 0
+                  ? <p className="mt-3 text-sm muted">No posts yet. · لسه مفيش منشورات</p>
+                  : (
+                    <ul className="mt-3 space-y-2">
+                      {(overview.top_content ?? []).map((post, i) => (
+                        <li key={post.id} className="animate-card-in" style={{ animationDelay: `${i * 60}ms` }}>
+                          <Link to={`/post/${post.id}`}
+                            className="flex items-center gap-3 rounded-2xl p-2 transition-all duration-200 hover:bg-surface-2 hover:translate-x-0.5 active:scale-[0.99] dark:hover:bg-zinc-800/70">
+                            <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-black ${i === 0 ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300' : 'bg-surface-2 text-ink-3 dark:bg-zinc-800 dark:text-zinc-400'}`}>{i + 1}</span>
+                            {post.image_url
+                              ? <img src={mediaUrl(post.image_url)} alt="" className="h-11 w-11 shrink-0 rounded-xl object-cover ring-1 ring-black/5 dark:ring-white/10" />
+                              : <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-lg dark:bg-zinc-800" aria-hidden>{post.media_type === 'video' ? '🎬' : '📝'}</span>}
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-sm font-semibold">{post.caption || '(no caption · بدون نص)'}</span>
+                              <span className="block truncate text-xs muted">
+                                {post.author ? `@${post.author.username}` : ''} · ❤️ {fmtCount(post.likes)} · 💬 {fmtCount(post.comments)} · 👁 {fmtCount(post.view_count)}
+                              </span>
+                            </span>
+                          </Link>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+              </section>
+            </div>
 
             <div className="grid gap-4 lg:grid-cols-5">
               <section className="card p-4 sm:p-5 lg:col-span-3">

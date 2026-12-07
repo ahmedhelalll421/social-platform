@@ -6,9 +6,9 @@
 const express = require('express');
 const {
   getDb, fail, asyncHandler, pagination, paginated, parseId,
-  requireAuth, authorSummary,
+  requireAuth,
 } = require('../services/_shims');
-const { getSocketIo, emitUnreadCount } = require('../services/notifications');
+const { getSocketIo, emitUnreadCount, fetchNotificationActor } = require('../services/notifications');
 
 // Push the fresh unread count to every tab/device of this user so badges
 // stay correct after a mark-read anywhere.
@@ -25,7 +25,9 @@ async function notificationJson(db, n) {
     ...n,
     // Legacy wire format: is_read is 0/1 (SQLite) — keep it that way.
     is_read: n.is_read ? 1 : 0,
-    actor: n.actor_id ? await authorSummary(db, n.actor_id) : null,
+    // System events (actor_id null) ship the platform identity, deleted
+    // actors ship "Deleted user" — never null/"Unknown".
+    actor: await fetchNotificationActor(db, n.actor_id),
     isRead: !!n.is_read,
   };
 }

@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { avatarUrl, displayName } from '../lib/api'
 import type { Page, User } from '../lib/types'
-import { IconVerified, IconX } from './icons'
+import { IconShield, IconUsers, IconVerified, IconX } from './icons'
 
 export function VerifiedBadge({ size = 16 }: { size?: number }) {
   return (
@@ -35,14 +35,28 @@ export function Avatar({ user, size = 40, className = '', link = false, onClick 
   const src = avatarUrl(user)
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
   const initials = (displayName(user).slice(0, 2) || '??').toUpperCase()
-  const inner = src && failedSrc !== src ? (
+  // Platform identity (system notifications): shield on brand gradient.
+  // Deleted/missing user: muted people icon — never "UN" initials.
+  const inner = user?.is_system ? (
+    <div role="img" aria-label={displayName(user)} title={displayName(user)}
+      className={`rounded-full bg-gradient-to-br from-brand-500 via-brand-600 to-accent-500 text-white flex items-center justify-center shrink-0 shadow-brand ring-1 ring-black/[0.06] dark:ring-white/10 ${className}`}
+      style={{ width: size, height: size }}>
+      <IconShield size={Math.round(size * 0.52)} />
+    </div>
+  ) : !user || user.is_deleted || (!user.username && !user.display_name) ? (
+    <div role="img" aria-label={displayName(user)} title={displayName(user)}
+      className={`rounded-full bg-zinc-300 text-zinc-500 flex items-center justify-center shrink-0 ring-1 ring-black/[0.06] dark:bg-zinc-700 dark:text-zinc-400 dark:ring-white/10 ${className}`}
+      style={{ width: size, height: size }}>
+      <IconUsers size={Math.round(size * 0.52)} />
+    </div>
+  ) : src && failedSrc !== src ? (
     <img src={src} alt={displayName(user)} width={size} height={size} loading="lazy" decoding="async" onError={() => setFailedSrc(src)}
       className={`rounded-full object-cover shrink-0 bg-surface-2 ring-1 ring-black/[0.06] dark:bg-zinc-800 dark:ring-white/10 ${className}`} style={{ width: size, height: size }} />
   ) : (
     <div className={`rounded-full bg-gradient-to-br from-brand-500 via-brand-600 to-accent-500 text-white flex items-center justify-center font-bold shrink-0 shadow-[inset_0_1px_0_rgb(255_255_255/0.25)] ring-1 ring-black/[0.06] dark:ring-white/10 ${className}`}
       style={{ width: size, height: size, fontSize: size * 0.36 }}>{initials}</div>
   )
-  if (!link || !user?.username) return inner
+  if (!link || !user?.username || user.is_system || user.is_deleted) return inner
   return (
     <Link to={`/profile/${user.username}`} aria-label={`View ${displayName(user)}'s profile`} title={displayName(user)}
       onClick={(e) => { e.stopPropagation(); onClick?.() }}

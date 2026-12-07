@@ -72,6 +72,9 @@
   --animate-typing-in: typing-in 0.25s cubic-bezier(0.22, 1, 0.36, 1);
   --animate-badge-shine: badge-shine 2.8s ease-in-out infinite;
   --animate-badge-float: badge-float 3.2s ease-in-out infinite;
+  --animate-card-in: card-in 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-bar-grow: bar-grow 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-live-dot: live-dot 1.8s ease-in-out infinite;
 
   @keyframes fade-in { from { opacity: 0 } to { opacity: 1 } }
   @keyframes slide-up { from { opacity: 0; transform: translateY(14px) scale(0.99) } to { opacity: 1; transform: translateY(0) scale(1) } }
@@ -105,6 +108,10 @@
   /* Light sweep across the verified promo badge tile. */
   @keyframes badge-shine { 0% { transform: translateX(-160%) skewX(-18deg) } 55%, 100% { transform: translateX(260%) skewX(-18deg) } }
   @keyframes badge-float { 0%, 100% { transform: translateY(0) } 50% { transform: translateY(-4px) } }
+  /* Admin dashboard: staggered card entrance + chart bars growing up. */
+  @keyframes card-in { from { opacity: 0; transform: translateY(14px) scale(0.985) } to { opacity: 1; transform: translateY(0) scale(1) } }
+  @keyframes bar-grow { from { transform: scaleY(0) } to { transform: scaleY(1) } }
+  @keyframes live-dot { 0%, 100% { opacity: 1; transform: scale(1) } 50% { opacity: 0.45; transform: scale(0.8) } }
   @keyframes float-up {
     0% { opacity: 0; transform: translateY(0) scale(0.6) rotate(0deg) }
     12% { opacity: 1; transform: translateY(-40px) scale(1.15) rotate(-6deg) }

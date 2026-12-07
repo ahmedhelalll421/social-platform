@@ -20,6 +20,10 @@ export interface User {
   verification_trial_ends_at?: string | null
   role?: string
   deleted_at?: string | null
+  /** Platform identity actor on system notifications (Social · إدارة المنصة). */
+  is_system?: boolean
+  /** Actor account was deleted/anonymised. */
+  is_deleted?: boolean
   followers_count?: number
   following_count?: number
   posts_count?: number
@@ -312,7 +316,19 @@ export interface AdminOverview {
     reports_open: number; verification_pending: number
     trials_active: number; sessions_active: number
   }
-  series: { date: string; signups: number; posts: number }[]
+  series: { date: string; signups: number; posts: number; comments?: number; likes?: number }[]
+  deltas?: Record<'users' | 'posts' | 'comments' | 'likes', { current: number; previous: number; pct: number }>
+  reports_by_category?: { category: string; count: number }[]
+  verification?: {
+    pending: number; approved: number; rejected: number
+    trials_active: number; trials_total: number; verified_total: number
+    price: string; revenue_estimate: number | null
+  }
+  top_content?: {
+    id: number; caption: string; media_type?: string | null; view_count: number
+    likes: number; comments: number; created_at: string
+    author?: User | null; image_url?: string | null
+  }[]
   recent_activity: AuditLog[]
   health: { api: string; db: string; uptime_seconds: number; time: string }
 }
