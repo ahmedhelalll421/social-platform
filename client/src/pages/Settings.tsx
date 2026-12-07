@@ -8,6 +8,10 @@ import { useToast } from '../context/ToastContext'
 import { EmptyState, Modal, Spinner, normalizePage, timeAgo } from '../components/ui'
 import GetVerified from '../components/GetVerified'
 import DevelopersSection from '../components/DevelopersSection'
+import {
+  IconBell, IconDownload, IconEye, IconFileText, IconKey, IconLock,
+  IconSearch, IconSettings, IconShield, IconSparkles, IconTrash,
+} from '../components/icons'
 
 const PRIVACY_OPTIONS = [
   { value: 'everyone', label: 'Everyone' },
@@ -32,6 +36,7 @@ export default function Settings() {
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [passwordBusy, setPasswordBusy] = useState(false)
+  const [query, setQuery] = useState('')
   const { user, logout, changePassword } = useAuth()
   const { toast } = useToast()
   const navigate = useNavigate()
@@ -116,18 +121,49 @@ export default function Settings() {
     </label>
   )
 
+  const q = query.trim().toLowerCase()
+  const show = (keywords: string) => !q || keywords.toLowerCase().includes(q)
+  const head = (Icon: typeof IconSettings, title: string, sub?: string) => (
+    <div className="flex items-center gap-3">
+      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-brand-500/10 text-brand-600 dark:bg-brand-500/15 dark:text-brand-300">
+        <Icon size={20} />
+      </span>
+      <span className="min-w-0">
+        <h2 className="section-title !text-[17px] leading-tight">{title}</h2>
+        {sub && <span className="block text-xs muted">{sub}</span>}
+      </span>
+    </div>
+  )
+
   return (
     <div className="mx-auto max-w-2xl space-y-4 px-3 py-4 animate-fade-in sm:px-4 sm:py-5">
-      <h1 className="page-title">Settings {saving && <span className="ml-1 align-middle text-xs font-medium tabular-nums faint">Saving…</span>}</h1>
-
-      <div id="get-verified" className="scroll-mt-20">
-        <GetVerified />
+      <div className="flex items-center gap-3">
+        <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-b from-brand-500 to-brand-600 text-white shadow-brand">
+          <IconSettings size={22} />
+        </span>
+        <div>
+          <h1 className="page-title !text-[26px] leading-none">Settings</h1>
+          <p className="mt-1 text-sm muted">Account, privacy, security and more{saving ? ' · Saving…' : ''}</p>
+        </div>
+      </div>
+      <div className="group relative">
+        <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-ink-3 transition-colors group-focus-within:text-brand-500">
+          <IconSearch size={18} />
+        </span>
+        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search settings…"
+          className="w-full rounded-full border border-line bg-surface py-3 pl-11 pr-4 text-sm shadow-card outline-none transition-all placeholder:text-zinc-400 focus:border-brand-500 focus:ring-4 focus:ring-brand-500/15 dark:border-zinc-800 dark:bg-zinc-900" />
       </div>
 
-      <DevelopersSection />
+      {show('verified badge get verified free week payment') && (
+      <div id="get-verified" className="scroll-mt-20">
+        <GetVerified />
+      </div>)}
 
-      <section className="card p-5 sm:p-6">
-        <h2 className="section-title">Privacy</h2>
+      {show('developers api key app webhook') && <DevelopersSection />}
+
+            {show('privacy messages comments mentions tags stories online status') && (
+<section className="card p-5 sm:p-6">
+        {head(IconEye, 'Privacy', 'Who can reach you and see your activity')}
         <div className="mt-2 divide-y divide-line/70 dark:divide-zinc-800">
           {([
             ['allow_messages_from', 'Who can message you'],
@@ -153,10 +189,12 @@ export default function Settings() {
               className="relative h-6 w-11 shrink-0 cursor-pointer appearance-none rounded-full bg-zinc-300 transition-colors duration-200 checked:bg-brand-600 dark:bg-zinc-700 dark:checked:bg-brand-500 after:absolute after:left-0.5 after:top-0.5 after:h-5 after:w-5 after:rounded-full after:bg-white after:shadow after:transition-transform after:duration-200 checked:after:translate-x-5" />
           </label>
         </div>
-      </section>
+      </section>)}
 
-      <section className="card p-5 sm:p-6">
-        <h2 className="section-title">Recommendations & ads privacy</h2>
+
+            {show('recommendations ads personalized interests for you') && (
+<section className="card p-5 sm:p-6">
+        {head(IconSparkles, 'Recommendations & ads privacy', 'How your activity personalizes For You')}
         <p className="mt-2 text-sm leading-relaxed muted">
           We use only your activity inside this app — watch time, completion, likes, comments, shares, saves,
           follows, searches, hashtags, sounds and groups — to rank For You reels and build internal audience
@@ -184,10 +222,12 @@ export default function Settings() {
         }}>
           Reset my interests
         </button>
-      </section>
+      </section>)}
 
-      <section className="card p-5 sm:p-6">
-        <h2 className="section-title">Notifications</h2>
+
+            {show('notifications followers likes comments mentions messages groups') && (
+<section className="card p-5 sm:p-6">
+        {head(IconBell, 'Notifications', 'What you get notified about')}
         <div className="mt-2 divide-y divide-line/70 dark:divide-zinc-800">
           {notifyRow('notify_follow', 'New followers')}
           {notifyRow('notify_like', 'Likes')}
@@ -196,10 +236,12 @@ export default function Settings() {
           {notifyRow('notify_message', 'Messages')}
           {notifyRow('notify_group', 'Group activity')}
         </div>
-      </section>
+      </section>)}
 
-      <section className="card p-5 sm:p-6">
-        <h2 className="section-title">Push notifications</h2>
+
+            {show('push notifications browser alerts') && (
+<section className="card p-5 sm:p-6">
+        {head(IconBell, 'Push notifications', 'Alerts in this browser, even when the tab is closed')}
         <p className="mt-1 text-sm muted">
           Get notified in your browser even when this tab is closed. Uses Web Push (VAPID).
         </p>
@@ -219,10 +261,12 @@ export default function Settings() {
             </button>
           </div>
         )}
-      </section>
+      </section>)}
 
-      <section className="card p-5 sm:p-6">
-        <h2 className="section-title">Two-factor authentication</h2>
+
+            {show('two-factor authentication 2fa authenticator security') && (
+<section className="card p-5 sm:p-6">
+        {head(IconShield, 'Two-factor authentication', 'Extra sign-in protection with an authenticator app')}
         <p className="mt-1 text-sm muted">Add an extra layer of security with an authenticator app.</p>
         {twoFa ? (
           <form onSubmit={async (e) => {
@@ -251,10 +295,12 @@ export default function Settings() {
             }} className="btn-secondary">Disable 2FA</button>
           </div>
         )}
-      </section>
+      </section>)}
 
-      <section className="card p-5 sm:p-6">
-        <h2 className="section-title">Change password</h2>
+
+            {show('change password security') && (
+<section className="card p-5 sm:p-6">
+        {head(IconLock, 'Change password', 'Signs out every other browser')}
         <p className="mt-1 text-sm muted">Changing your password signs out every other browser/device. This browser stays signed in with a fresh session.</p>
         <form className="mt-4 space-y-3" onSubmit={async (e) => {
           e.preventDefault()
@@ -275,11 +321,13 @@ export default function Settings() {
           <input type="password" autoComplete="new-password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="Confirm new password" className="w-full input" required />
           <button disabled={passwordBusy} className="btn-primary">{passwordBusy ? 'Changing…' : 'Change password'}</button>
         </form>
-      </section>
+      </section>)}
 
 
-      <section id="login-security" className="card scroll-mt-20 p-5 sm:p-6">
-        <h2 className="section-title">Login security</h2>
+
+            {show('login security approvals trusted devices new device') && (
+<section id="login-security" className="card scroll-mt-20 p-5 sm:p-6">
+        {head(IconKey, 'Login security', 'Approve new devices before they can sign in')}
         <p className="mt-1 text-sm muted">
           When someone signs in with your password from a new device or place, the login is held
           until you approve it from a signed-in device or enter the code sent to your email.
@@ -352,10 +400,12 @@ export default function Settings() {
             ))}
           </ul>
         )}
-      </section>
+      </section>)}
 
-      <section className="card p-5 sm:p-6">
-        <h2 className="section-title">Active sessions</h2>
+
+            {show('active sessions sign out devices browsers') && (
+<section className="card p-5 sm:p-6">
+        {head(IconShield, 'Active sessions', 'Browsers currently signed in to your account')}
         <p className="mt-1 text-sm muted">A profile or post link never signs anyone in. Only a browser that already completed login has a session below.</p>
         {sessions.length === 0 ? <div className="mt-2"><EmptyState title="No active sessions" /></div> : (
           <ul className="mt-2 divide-y divide-line/70 dark:divide-zinc-800">
@@ -391,10 +441,12 @@ export default function Settings() {
             catch (e) { toast(e instanceof Error ? e.message : 'Could not sign out everywhere', 'error') }
           }} className="btn-secondary">Sign out of all sessions</button>
         </div>
-      </section>
+      </section>)}
 
-      <section className="card p-5 sm:p-6">
-        <h2 className="section-title">Login history</h2>
+
+            {show('login history attempts') && (
+<section className="card p-5 sm:p-6">
+        {head(IconFileText, 'Login history', 'Recent sign-in attempts')}
         {history.length === 0 ? <p className="mt-2 text-sm muted">No login attempts recorded.</p> : (
           <ul className="mt-2 divide-y divide-line/70 dark:divide-zinc-800">
             {history.slice(0, 10).map((h) => (
@@ -405,31 +457,45 @@ export default function Settings() {
             ))}
           </ul>
         )}
-      </section>
+      </section>)}
 
-      <section className="card p-5 sm:p-6">
-        <h2 className="section-title">Legal</h2>
+
+            {show('legal privacy policy terms') && (
+<section className="card p-5 sm:p-6">
+        {head(IconFileText, 'Legal', 'Privacy Policy and Terms of Service')}
         <p className="mt-2 flex gap-4 text-sm">
           <a href="/privacy" className="link">Privacy Policy</a>
           <a href="/terms" className="link">Terms of Service</a>
         </p>
-      </section>
+      </section>)}
 
-      <section className="card p-5 sm:p-6">
-        <h2 className="section-title">Your data</h2>
+
+            {show('your data download export verification email') && (
+<section className="card p-5 sm:p-6">
+        {head(IconDownload, 'Your data', 'Download a copy of your information')}
         <p className="mt-1 text-sm muted">Download a copy of everything we store about you.</p>
         <button onClick={downloadData} className="btn-primary mt-3">Download my data (JSON)</button>
         <button onClick={() => api.resendVerification().then(() => toast('Verification email sent', 'success')).catch((e) => toast(e.message, 'error'))}
           className="btn-secondary ml-2 mt-3">Resend verification email</button>
-      </section>
+      </section>)}
 
-      <section className="rounded-card border border-rose-200/80 bg-rose-50/70 p-5 shadow-card dark:border-rose-900/60 dark:bg-rose-950/20 sm:p-6">
-        <h2 className="section-title text-rose-700 dark:text-rose-300">Danger zone</h2>
+
+            {show('danger zone deactivate delete account') && (
+<section className="rounded-card border border-rose-200/80 bg-rose-50/70 p-5 shadow-card dark:border-rose-900/60 dark:bg-rose-950/20 sm:p-6">
+        <div className="flex items-center gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-rose-500/10 text-rose-600 dark:text-rose-300"><IconTrash size={20} /></span>
+          <h2 className="section-title !text-[17px] text-rose-700 dark:text-rose-300">Danger zone</h2>
+        </div>
         <div className="mt-3 flex flex-wrap gap-2">
           <button onClick={() => setConfirm('deactivate')} className="rounded-full bg-gradient-to-b from-amber-500 to-amber-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition-all hover:from-amber-600 hover:to-amber-700 active:scale-[0.97]">Deactivate account</button>
           <button onClick={() => setConfirm('delete')} className="btn-danger">Delete account</button>
         </div>
-      </section>
+      </section>)}
+
+
+      {q && !['verified','developers','privacy','recommendations','notifications','push','two-factor','password','login','sessions','history','legal','data','danger'].some((k) => show(k)) && (
+        <p className="card p-6 text-center text-sm muted">No settings match “{query}”.</p>
+      )}
 
       {confirm && (
         <Modal title={confirm === 'delete' ? 'Delete your account?' : 'Deactivate your account?'} onClose={() => setConfirm(null)}>

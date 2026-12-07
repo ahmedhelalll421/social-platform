@@ -12,6 +12,7 @@ const { badRequest, notFound, forbidden, conflict } = require('../middleware/err
 const soundsSvc = require('../services/sounds');
 const { scoreFeedPost, diversify, aggregateVideoStats } = require('../services/recommender');
 const { getViewerAffinity } = require('../services/interests');
+const { getSiteSettings } = require('../services/siteSettings');
 
 const router = express.Router();
 
@@ -494,7 +495,10 @@ router.get('/feed', optionalAuth, validateQuery(feedQuerySchema), async (req, re
       const candidates = pool.filter((p) => !mutedIds.has(p.user_id));
       const sessionSeed = req.query.session_id
         || `${viewerId || 'anon'}:${new Date().toISOString().slice(0, 10)}`;
-      const ranked = await rankFeed(viewerId, candidates, sessionSeed);
+      const algoOn = (await getSiteSettings().catch(() => ({}))).feed_algorithm_enabled !== false;
+      const ranked = algoOn
+        ? await rankFeed(viewerId, candidates, sessionSeed)
+        : candidates.map((post) => ({ post, score: 0, reasons: [] }));
       total = ranked.length;
       const page = ranked.slice(pg.offset, pg.offset + pg.limit);
       pageRows = page.map((r) => r.post);

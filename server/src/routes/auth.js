@@ -16,6 +16,7 @@ const { sendVerificationCodeEmail, sendPasswordResetEmail, sendLoginApprovalEmai
 const { createNotification, getSocketIo } = require('../services/notifications');
 const { ApiError, badRequest, unauthorized, forbidden, notFound, conflict } = require('../middleware/errorHandler');
 const { parsePagination, pageResponse } = require('../utils/pagination');
+const { getSiteSettings } = require('../services/siteSettings');
 
 const router = express.Router();
 
@@ -436,6 +437,10 @@ router.post(
   async (req, res, next) => {
     try {
       const { username, email, password, display_name } = req.body;
+      const site = await getSiteSettings();
+      if (!site.registration_open) {
+        throw forbidden('Registration is currently closed. Please try again later.', 'REGISTRATION_CLOSED');
+      }
       if (isUndeliverableEmail(email)) {
         throw badRequest('Enter a real email address — this domain cannot receive mail', 'EMAIL_UNDELIVERABLE');
       }
@@ -452,6 +457,7 @@ router.post(
           email: email.toLowerCase(),
           password_hash,
           display_name: display_name || username,
+          email_verified: !site.email_verification_required,
         },
       });
       await prisma.userSetting.upsert({
@@ -459,8 +465,17 @@ router.post(
         update: {},
         create: { user_id: user.id },
       });
-      const { mail } = await createEmailVerificationCode(user);
+      const { mail } = site.email_verification_required
+        ? await createEmailVerificationCode(user) : { mail: null };
       writeAudit(user.id, 'auth.register', { username }, req.ip);
+      if (!site.email_verification_required) {
+        return res.status(201).json({
+          user: publicUser(user),
+          verificationRequired: false,
+          email: user.email,
+          message: 'Account created. You can sign in now.',
+        });
+      }
       // No session until the email code is verified. If the mail provider
       // rejected the send, say so plainly instead of leaving the user
       // waiting for a code that will never arrive.
@@ -519,6 +534,11 @@ router.post(
         throw forbidden('Account is banned', 'ACCOUNT_BANNED');
       }
 
+      if (!user.email_verified && !(await getSiteSettings()).email_verification_required) {
+        // Admin turned email verification off: activate on sign-in.
+        user.email_verified = true;
+        await prisma.user.update({ where: { id: user.id }, data: { email_verified: true } }).catch(() => {});
+      }
       if (!user.email_verified) {
         // Correct password but email not verified yet: no session.
         // Send a fresh code if the cooldown allows, then tell the

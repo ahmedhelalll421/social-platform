@@ -628,3 +628,26 @@ export interface SuggestedGroupPost {
   friend_members: User[]
   reason: string
 }
+
+export interface PublicSiteSettings {
+  site_name: string
+  site_tagline: string
+  registration_open: boolean
+  email_verification_required: boolean
+  maintenance_mode: boolean
+  maintenance_message: string
+  announcement_enabled: boolean
+  announcement_text: string
+  max_upload_mb: number
+}
+
+export interface SiteSettings extends PublicSiteSettings {
+  feed_algorithm_enabled: boolean
+  reels_algorithm_enabled: boolean
+  verification_price: string
+  verification_instructions: string
+  verification_promo_enabled: boolean
+  verification_promo_headline: string
+  verification_trial_enabled: boolean
+  report_auto_hide_threshold: number
+}

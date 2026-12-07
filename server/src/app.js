@@ -96,6 +96,29 @@ function createApp() {
     res.json({ ok: true, status: 'healthy', time: new Date().toISOString() });
   });
 
+  // Maintenance mode (admin site setting): non-admins get 503 on the API.
+  // Auth + public site settings stay open so admins can sign in and turn
+  // it off; a valid admin/super_admin token passes through.
+  app.use('/api', async (req, res, next) => {
+    try {
+      if (req.path.startsWith('/auth') || req.path.startsWith('/site-settings') || req.path === '/health') return next();
+      const { getSiteSettings } = require('./services/siteSettings');
+      const site = await getSiteSettings();
+      if (!site.maintenance_mode) return next();
+      const header = req.headers.authorization || '';
+      if (header.startsWith('Bearer ')) {
+        try {
+          const { verifyAccessToken } = require('./middleware/auth');
+          const payload = verifyAccessToken(header.slice(7));
+          if (['admin', 'super_admin'].includes(payload.role)) return next();
+        } catch (_) { /* fall through to maintenance response */ }
+      }
+      return res.status(503).json({
+        error: { code: 'MAINTENANCE', message: site.maintenance_message || 'The site is under maintenance.' },
+      });
+    } catch (_) { return next(); }
+  });
+
   app.use('/api', compressApi);
   app.use('/api', apiLimiter);
 

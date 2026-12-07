@@ -3,6 +3,7 @@ import { Link, NavLink, useNavigate } from 'react-router-dom'
 import { api } from '../lib/api'
 import { useAuth } from '../context/AuthContext'
 import { useTheme } from '../context/ThemeContext'
+import { useSite } from '../context/SiteContext'
 import { onSocket } from '../lib/socket'
 import { useToast } from '../context/ToastContext'
 import { Avatar } from './ui'
@@ -31,6 +32,7 @@ const MOBILE_TABS = [
 export default function Navbar() {
   const { user, logout } = useAuth()
   const { dark, toggle } = useTheme()
+  const { site } = useSite()
   const [unread, setUnread] = useState(0)
   const [adminPending, setAdminPending] = useState(0)
   const isAdmin = !!user && ['admin', 'super_admin'].includes(user.role ?? '')
@@ -76,10 +78,10 @@ export default function Navbar() {
   )
 
   const topBarBtn = ({ isActive }: { isActive: boolean }) =>
-    `flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-all duration-150 active:scale-90 ${
+    `relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors duration-150 active:scale-90 ${
       isActive
-        ? 'bg-brand-500/12 text-brand-600 ring-1 ring-inset ring-brand-500/25 dark:bg-brand-500/20 dark:text-brand-300 dark:ring-brand-400/30'
-        : 'bg-zinc-900/[0.045] text-ink-2 ring-1 ring-inset ring-zinc-900/[0.04] hover:bg-zinc-900/[0.08] hover:text-ink dark:bg-white/[0.07] dark:text-zinc-200 dark:ring-white/[0.06] dark:hover:bg-white/[0.12] dark:hover:text-white'
+        ? 'text-ink after:absolute after:bottom-1 after:h-1 after:w-1 after:rounded-full after:bg-brand-500 dark:text-white'
+        : 'text-zinc-600 hover:bg-zinc-900/[0.06] hover:text-ink dark:text-zinc-300 dark:hover:bg-white/10 dark:hover:text-white'
     }`
 
   const navItem = ({ isActive }: { isActive: boolean }) =>
@@ -96,8 +98,8 @@ export default function Navbar() {
         <Link to="/" className="group flex items-center gap-2.5 px-2 pb-5">
           <span className="transition-transform duration-200 group-hover:scale-105 group-hover:-rotate-3"><Logo size={40} /></span>
           <span className="leading-none">
-            <span className="block text-[22px] font-extrabold tracking-tight">Social</span>
-            <span className="mt-0.5 block text-[11px] font-medium tracking-wide text-ink-3 dark:text-zinc-500">Connect · Share · Belong</span>
+            <span className="block text-[22px] font-extrabold tracking-tight">{site.site_name}</span>
+            <span className="mt-0.5 block text-[11px] font-medium tracking-wide text-ink-3 dark:text-zinc-500">{site.site_tagline}</span>
           </span>
         </Link>
 
@@ -171,19 +173,19 @@ export default function Navbar() {
       {/* ---------- Mobile top bar ---------- */}
       <header className="glass sticky top-0 z-40 border-b border-line/70 lg:hidden dark:border-zinc-800/70">
         <div className="flex h-[57px] items-center gap-2 px-3">
-          <Link to="/" className="flex shrink-0 items-center gap-2" aria-label="Social home">
+          <Link to="/" className="flex shrink-0 items-center gap-2" aria-label={`${site.site_name} home`}>
             <Logo size={34} />
-            <span className="hidden text-lg font-extrabold tracking-tight min-[400px]:block">Social</span>
+            <span className="hidden text-lg font-extrabold tracking-tight min-[400px]:block">{site.site_name}</span>
           </Link>
           {/* Uniform circular icon buttons: same 40px hit area, 20px icon,
               subtle surface, brand-tinted active state. */}
-          <div className="ml-auto flex items-center gap-1.5">
+          <div className="ml-auto flex items-center gap-0.5">
             <NavLink to="/search" aria-label="Search" title="Search" className={topBarBtn}>
-              <IconSearch size={20} />
+              <IconSearch size={22} />
             </NavLink>
             {isAdmin && (
               <NavLink to="/admin?tab=verification" aria-label="Admin — pending verification requests" title="Admin" className={({ isActive }) => `${topBarBtn({ isActive })} relative`}>
-                <IconShield size={20} />
+                <IconShield size={22} />
                 {adminPending > 0 && (
                   <span className="badge-count absolute -right-0.5 -top-0.5 !h-4 !min-w-4 px-1 !text-[10px] animate-pop-in">
                     {adminPending > 99 ? '99+' : adminPending}
@@ -192,18 +194,18 @@ export default function Navbar() {
               </NavLink>
             )}
             <NavLink to="/groups" aria-label="Groups" title="Groups" className={topBarBtn}>
-              <IconUsers size={20} />
+              <IconUsers size={22} />
             </NavLink>
             <button onClick={toggle} aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'} title={dark ? 'Light mode' : 'Dark mode'}
               className={topBarBtn({ isActive: false })}>
-              {dark ? <IconSun size={20} /> : <IconMoon size={20} />}
+              {dark ? <IconSun size={22} /> : <IconMoon size={22} />}
             </button>
             <NavLink to="/settings" aria-label="Settings" title="Settings" className={topBarBtn}>
-              <IconSettings size={20} />
+              <IconSettings size={22} />
             </NavLink>
             <NavLink to={user ? `/profile/${user.username}` : '/login'} aria-label="My profile" title="My profile"
-              className={({ isActive }) => `ml-0.5 shrink-0 rounded-full transition-all duration-150 active:scale-95 ${isActive ? 'ring-2 ring-brand-500 ring-offset-2 ring-offset-surface dark:ring-offset-zinc-950' : 'ring-1 ring-zinc-900/10 hover:ring-zinc-900/20 dark:ring-white/15 dark:hover:ring-white/30'}`}>
-              <Avatar user={user} size={36} />
+              className={({ isActive }) => `ml-1 shrink-0 rounded-full transition-all duration-150 hover:opacity-90 active:scale-95 ${isActive ? 'ring-2 ring-ink ring-offset-2 ring-offset-surface dark:ring-white dark:ring-offset-zinc-950' : ''}`}>
+              <Avatar user={user} size={34} />
             </NavLink>
           </div>
         </div>

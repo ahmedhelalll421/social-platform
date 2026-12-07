@@ -3769,3 +3769,95 @@ describe('home feed ranking + register existing email', () => {
     expect(res.body.error.code).toBe('EMAIL_TAKEN');
   });
 });
+
+describe('admin site settings — all site controls enforced', () => {
+  let admin; let member;
+  const put = (token, body) => request(app).put('/api/admin/site-settings').set(auth(token)).send(body);
+
+  beforeAll(async () => {
+    admin = await register('siteadmin', 'siteadmin@test.local', 'SiteAdmin123!');
+    member = await register('sitemember', 'sitemember@test.local', 'SiteMember123!');
+    await db.user.update({ where: { id: admin.id }, data: { role: 'admin' } });
+    // Fresh token carrying the admin role.
+    const login = await request(app).post('/api/auth/login')
+      .send({ email: 'siteadmin@test.local', password: 'SiteAdmin123!' });
+    expect(login.status).toBe(200);
+    admin.token = login.body.accessToken;
+  });
+
+  afterAll(async () => {
+    await put(admin.token, {
+      site_name: 'Social', registration_open: true, email_verification_required: true,
+      maintenance_mode: false, announcement_enabled: false, announcement_text: '',
+      max_upload_mb: 50, feed_algorithm_enabled: true, reels_algorithm_enabled: true,
+    });
+  });
+
+  it('public settings are readable without login; admin settings are admin-only', async () => {
+    const pub = await request(app).get('/api/site-settings');
+    expect(pub.status).toBe(200);
+    expect(pub.body.site_name).toBeTruthy();
+    expect(pub.body.registration_open).toBe(true);
+    expect((await request(app).get('/api/admin/site-settings').set(auth(member.token))).status).toBe(403);
+    expect((await put(member.token, { site_name: 'Hacked' })).status).toBe(403);
+    const full = await request(app).get('/api/admin/site-settings').set(auth(admin.token));
+    expect(full.status).toBe(200);
+    expect(full.body).toHaveProperty('verification_price');
+    expect(full.body).toHaveProperty('report_auto_hide_threshold');
+  });
+
+  it('admin updates name + announcement banner, visible publicly', async () => {
+    const res = await put(admin.token, {
+      site_name: 'Social Test', announcement_enabled: true, announcement_text: 'Hello banner',
+    });
+    expect(res.status).toBe(200);
+    const pub = await request(app).get('/api/site-settings');
+    expect(pub.body.site_name).toBe('Social Test');
+    expect(pub.body.announcement_text).toBe('Hello banner');
+    const log = await db.auditLog.findFirst({
+      where: { action: 'admin.site_settings.update' }, orderBy: { id: 'desc' },
+    });
+    expect(log).toBeTruthy();
+  });
+
+  it('closing registration blocks sign-up with REGISTRATION_CLOSED', async () => {
+    await put(admin.token, { registration_open: false });
+    const { res } = await registerRaw('closeduser', 'closeduser@test.local', 'Closed123!');
+    expect(res.status).toBe(403);
+    expect(res.body.error.code).toBe('REGISTRATION_CLOSED');
+    await put(admin.token, { registration_open: true });
+  });
+
+  it('email verification off: register activates immediately and login works', async () => {
+    await put(admin.token, { email_verification_required: false });
+    const { res } = await registerRaw('noverify', 'noverify@test.local', 'NoVerify123!');
+    expect(res.status).toBe(201);
+    expect(res.body.verificationRequired).toBe(false);
+    const login = await request(app).post('/api/auth/login')
+      .send({ email: 'noverify@test.local', password: 'NoVerify123!' });
+    expect(login.status).toBe(200);
+    expect(login.body.accessToken).toBeTruthy();
+    await put(admin.token, { email_verification_required: true });
+  });
+
+  it('maintenance mode blocks non-admins, allows admins and auth', async () => {
+    await put(admin.token, { maintenance_mode: true, maintenance_message: 'Back soon test' });
+    const blocked = await request(app).get('/api/posts/feed').set(auth(member.token));
+    expect(blocked.status).toBe(503);
+    expect(blocked.body.error.code).toBe('MAINTENANCE');
+    expect(blocked.body.error.message).toContain('Back soon');
+    const adminOk = await request(app).get('/api/admin/site-settings').set(auth(admin.token));
+    expect(adminOk.status).toBe(200);
+    const pub = await request(app).get('/api/site-settings');
+    expect(pub.body.maintenance_mode).toBe(true);
+    await put(admin.token, { maintenance_mode: false });
+    const after = await request(app).get('/api/posts/feed').set(auth(member.token));
+    expect(after.status).toBe(200);
+  });
+
+  it('invalid values are rejected', async () => {
+    expect((await put(admin.token, { max_upload_mb: 9999 })).status).toBe(400);
+    expect((await put(admin.token, { site_name: '' })).status).toBe(400);
+    expect((await put(admin.token, { registration_open: 'yes' })).status).toBe(400);
+  });
+});

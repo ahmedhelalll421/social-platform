@@ -15,6 +15,7 @@ const { createNotification } = require('../services/notifications');
 const { groupedReports, setTargetHidden, autoHideThreshold } = require('../services/reports');
 const { TRIAL_DAYS, DAY_MS } = require('../services/verificationTrial');
 const { getAudience, getUserInsights, publicInsights } = require('../services/interests');
+const { getSiteSettings, updateSiteSettings } = require('../services/siteSettings');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -731,6 +732,22 @@ router.get('/audience/export', adminOnly, asyncHandler(async (req, res) => {
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="audience-segment.csv"');
   return res.send(`\ufeff${lines.join('\n')}`);
+}));
+
+// GET/PUT /admin/site-settings — admin controls every site setting.
+router.get('/site-settings', adminOnly, asyncHandler(async (_req, res) => {
+  return res.json(await getSiteSettings());
+}));
+router.put('/site-settings', adminOnly, asyncHandler(async (req, res) => {
+  const db = getDb();
+  try {
+    const { settings, changed } = await updateSiteSettings(req.body || {}, req.user.id);
+    await audit(db, req.user.id, 'admin.site_settings.update', { changed }, req.ip);
+    return res.json(settings);
+  } catch (e) {
+    if (e.status === 400) return fail(res, 400, e.code || 'validation_error', e.message);
+    throw e;
+  }
 }));
 
 module.exports = router;

@@ -6,6 +6,7 @@ const {
   getDb, fail, asyncHandler, pagination, paginated,
   requireAuth, canViewPost, authorSummary,
 } = require('../services/_shims');
+const { getSiteSettings } = require('../services/siteSettings');
 const { aggregateVideoStats, followedAuthorIds, scoreCandidate, diversify } = require('../services/recommender');
 const { getViewerAffinity, clearAffinityCache } = require('../services/interests');
 const soundsSvc = require('../services/sounds');
@@ -233,11 +234,16 @@ router.get('/foryou', asyncHandler(async (req, res) => {
   const { page, limit, offset } = pagination(req);
   const sessionId = typeof req.query.session_id === 'string' ? req.query.session_id.slice(0, 80) : '';
   const candidates = await visibleVideoPosts(db, req.user.id);
-  const ranked = await rankPosts(db, req.user.id, candidates, {
-    sessionId,
-    sessionSeed: sessionId || `${req.user.id}:${new Date().toISOString().slice(0, 10)}`,
-    excludeSessionSeen: page > 1 && !!sessionId,
-  });
+  const algoOn = (await getSiteSettings().catch(() => ({}))).reels_algorithm_enabled !== false;
+  const ranked = algoOn
+    ? await rankPosts(db, req.user.id, candidates, {
+      sessionId,
+      sessionSeed: sessionId || `${req.user.id}:${new Date().toISOString().slice(0, 10)}`,
+      excludeSessionSeen: page > 1 && !!sessionId,
+    })
+    : [...candidates]
+      .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
+      .map((post) => ({ post, score: 0, reasons: [] }));
   // Page 2+ excludes this session's watched reels from the pool, so the
   // raw offset would skip unseen items. Shift it by the seen count.
   let effectiveOffset = offset;

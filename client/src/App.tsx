@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from './context/AuthContext'
 import { CallProvider } from './context/CallContext'
 import { ToastProvider } from './context/ToastContext'
 import { ThemeProvider } from './context/ThemeContext'
+import { SiteProvider, useSite } from './context/SiteContext'
 // Eager, not lazy: after tapping Accept the call screen must appear
 // instantly — a lazy chunk over a slow connection (or a stale chunk
 // hash after a deploy) left a blank screen that looked like Accept
@@ -62,8 +63,30 @@ function PublicOnly({ children }: { children: ReactNode }) {
 
 function Shell() {
   const { user, loading } = useAuth()
+  const { site } = useSite()
+  const location = useLocation()
+  const isAdmin = !!user && ['admin', 'super_admin'].includes(user.role ?? '')
+  const maintenanceBlocked = site.maintenance_mode && !isAdmin
+    && !['/login', '/privacy', '/terms'].includes(location.pathname)
+  if (maintenanceBlocked && !loading) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center px-4">
+        <div className="card max-w-md p-8 text-center animate-fade-in">
+          <p className="text-4xl" aria-hidden>🛠️</p>
+          <h1 className="mt-3 text-2xl font-extrabold tracking-tight">{site.site_name} is under maintenance</h1>
+          <p className="mt-2 text-sm leading-relaxed muted">{site.maintenance_message || 'We will be back soon.'}</p>
+          <a href="/login" className="btn-secondary mt-5">Admin sign in</a>
+        </div>
+      </div>
+    )
+  }
   return (
     <div className="min-h-dvh">
+      {site.announcement_enabled && site.announcement_text && (
+        <div className="bg-gradient-to-r from-brand-600 to-brand-500 px-4 py-2 text-center text-sm font-semibold text-white">
+          {site.announcement_text}
+        </div>
+      )}
       {user && <Navbar />}
       <main className={user ? 'pb-28 lg:pb-0 lg:pl-[272px]' : ''}>
         <Suspense fallback={<div className="pt-10"><Spinner label="Loading…" /></div>}>
@@ -105,7 +128,7 @@ function Shell() {
       </main>
       {!user && !loading && (
         <footer className="py-8 text-center text-xs muted">
-          Social — connect, share, belong.
+          {site.site_name} — {site.site_tagline}
           <span className="mt-2 block">
             <a href="/privacy" className="link">Privacy Policy</a>
             {' · '}
@@ -120,6 +143,7 @@ function Shell() {
 export default function App() {
   return (
     <ThemeProvider>
+      <SiteProvider>
       <ToastProvider>
         <AuthProvider>
           <CallProvider>
@@ -138,6 +162,7 @@ export default function App() {
           </CallProvider>
         </AuthProvider>
       </ToastProvider>
+      </SiteProvider>
     </ThemeProvider>
   )
 }

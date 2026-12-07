@@ -7,8 +7,9 @@ import { useToast } from '../context/ToastContext'
 import { Avatar, EmptyState, ErrorState, NameWithBadge, Spinner, VerifiedBadge, fmtCount, normalizePage, timeAgo } from '../components/ui'
 import { mediaUrl } from '../lib/api'
 import { onSocket } from '../lib/socket'
+import SiteSettingsPanel from '../components/SiteSettingsPanel'
 
-type Tab = 'overview' | 'users' | 'audience' | 'verification' | 'reports' | 'logs'
+type Tab = 'overview' | 'users' | 'audience' | 'verification' | 'reports' | 'site' | 'logs'
 
 
 /** Human-readable audit entry: who did what to whom (Arabic + English). */
@@ -504,7 +505,7 @@ function AudiencePanel({ initialUserId }: { initialUserId?: number }) {
 export default function Admin() {
   const { user } = useAuth()
   const [searchParams] = useSearchParams()
-  const initialTab = (['overview', 'users', 'audience', 'verification', 'reports', 'logs'] as Tab[])
+  const initialTab = (['overview', 'users', 'audience', 'verification', 'reports', 'site', 'logs'] as Tab[])
     .includes(searchParams.get('tab') as Tab) ? (searchParams.get('tab') as Tab) : 'overview'
   const [tab, setTab] = useState<Tab>(initialTab)
   const tabBarRef = useRef<HTMLDivElement>(null)
@@ -601,7 +602,7 @@ export default function Admin() {
   }, [isAdmin, toast])
   useEffect(() => {
     const t = searchParams.get('tab') as Tab | null
-    if (t && ['overview', 'users', 'audience', 'verification', 'reports', 'logs'].includes(t)) setTab(t)
+    if (t && ['overview', 'users', 'audience', 'verification', 'reports', 'site', 'logs'].includes(t)) setTab(t)
   }, [searchParams])
 
   if (!isAdmin) {
@@ -671,6 +672,7 @@ export default function Admin() {
           ...(isFullAdmin ? [['audience', 'Audience', 0] as [Tab, string, number]] : []),
           ['verification', 'Verification', overview?.kpis.verification_pending ?? 0],
           ['reports', 'Reports', overview?.kpis.reports_open ?? 0],
+          ...(isFullAdmin ? [['site', 'Site Settings', 0] as [Tab, string, number]] : []),
           ['logs', 'Logs', 0],
         ] as [Tab, string, number][]).map(([t, label, badge]) => (
           <button key={t} data-active-tab={tab === t} onClick={() => setTab(t)} className={`tab-btn relative ${tab === t ? 'tab-btn-active' : ''}`}>
@@ -684,6 +686,7 @@ export default function Admin() {
 
       {loading && tab === 'overview' && !overview ? <DashboardSkeleton />
         : loading ? <div className="mt-6"><Spinner /></div>
+        : tab === 'site' && isFullAdmin ? <SiteSettingsPanel />
         : error ? <div className="mt-6"><ErrorState message={error} onRetry={() => loadTab(tab)} /></div>
         : tab === 'overview' && overview ? (
           <div key="overview" className="mt-6 animate-fade-in space-y-4">

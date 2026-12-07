@@ -667,6 +667,10 @@ export const api = {
     request<User>(`/api/verification/admin/users/${userId}/grant`, { method: 'POST' }),
   revokeVerification: (userId: number) =>
     request<User>(`/api/verification/admin/users/${userId}/revoke`, { method: 'POST' }),
+  siteSettings: () => request<import('./types').PublicSiteSettings>('/api/site-settings'),
+  adminSiteSettings: () => request<import('./types').SiteSettings>('/api/admin/site-settings'),
+  updateSiteSettings: (body: Partial<import('./types').SiteSettings>) =>
+    request<import('./types').SiteSettings>('/api/admin/site-settings', { method: 'PUT', body }),
 }
 
 export function mediaUrl(url?: string | null): string | undefined {

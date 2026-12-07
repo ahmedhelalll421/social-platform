@@ -124,16 +124,22 @@ const upload = multer({
 });
 
 /** Enforce the per-kind size limit after multer saved the file. */
-function enforceKindLimits(req, _res, next) {
+async function enforceKindLimits(req, _res, next) {
+  let capMb = 50;
+  try {
+    const { getSiteSettings } = require('../services/siteSettings');
+    capMb = (await getSiteSettings()).max_upload_mb || 50;
+  } catch (_) { /* default cap */ }
   const files = [
     ...(req.files ? (Array.isArray(req.files) ? req.files : Object.values(req.files).flat()) : []),
     ...(req.file ? [req.file] : []),
   ];
   for (const file of files) {
     const kind = kindOf(file.mimetype);
-    if (kind && file.size > LIMITS[kind]) {
+    const limit = Math.min(LIMITS[kind] || Infinity, capMb * 1024 * 1024);
+    if (kind && file.size > limit) {
       try { fs.unlinkSync(file.path); } catch (_) {}
-      return next(badRequest(`File exceeds ${LIMITS[kind] / 1024 / 1024} MB limit for ${kind}`, 'FILE_TOO_LARGE'));
+      return next(badRequest(`File exceeds ${Math.round(limit / 1024 / 1024)} MB upload limit`, 'FILE_TOO_LARGE'));
     }
   }
   return next();

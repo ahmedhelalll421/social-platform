@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
+import { useSite } from '../context/SiteContext'
 import { ApiError, api } from '../lib/api'
 import AuthLayout from '../components/AuthLayout'
 import VerifyCode from '../components/VerifyCode'
@@ -31,6 +32,7 @@ export default function Register() {
   const { register } = useAuth()
   const { toast } = useToast()
   const navigate = useNavigate()
+  const { site } = useSite()
 
   const clearError = (field: keyof FieldErrors) =>
     setErrors((prev) => (prev[field] ? { ...prev, [field]: undefined } : prev))
@@ -75,8 +77,8 @@ export default function Register() {
         setVerifyEmail(res.email || email.trim())
         return
       }
-      toast('Account created — welcome!', 'success')
-      navigate('/', { replace: true })
+      toast('Account created — sign in to continue', 'success')
+      navigate('/login', { state: { email: email.trim() }, replace: true })
     } catch (err) {
       if (err instanceof ApiError && err.code === 'EMAIL_TAKEN') {
         // Email already has an account: say so and send them to login
@@ -133,6 +135,11 @@ export default function Register() {
       <div className="card !rounded-[1.75rem] p-6 shadow-lift sm:p-8">
         <h1 className="text-[26px] font-extrabold tracking-tight">Create your account</h1>
         <p className="mt-1.5 text-[15px] muted">Join the conversation in under a minute.</p>
+        {!site.registration_open && (
+          <div className="mt-4 rounded-2xl border border-amber-300/60 bg-amber-50/80 p-4 text-sm font-medium text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200" role="alert">
+            Registration is currently closed. Please try again later, or <Link to="/login" className="link">sign in</Link> if you already have an account.
+          </div>
+        )}
         <form onSubmit={submit} className="mt-7 space-y-4" noValidate>
           <div>
             <label className="label" htmlFor="username">Username</label>
