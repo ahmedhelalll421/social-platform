@@ -59,6 +59,9 @@ export const IconMoon = (p: P) => (
 export const IconSettings = (p: P) => (
   <svg {...base(p)}><circle cx="12" cy="12" r="3.2" /><path d="M19 12a7 7 0 0 0-.15-1.4l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2.4-1.4L13.8 2h-3.6l-.35 2.6a7 7 0 0 0-2.4 1.4l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5 12c0 .5.05.9.15 1.4l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2.4 1.4l.35 2.6h3.6l.35-2.6a7 7 0 0 0 2.4-1.4l2.3 1 2-3.4-2-1.5c.1-.5.15-.9.15-1.4Z" /></svg>
 )
+export const IconKey = (p: P) => (
+  <svg {...base(p)}><circle cx="8" cy="15.5" r="4.5" /><path d="M11.2 12.3 20 3.5M16.5 7l3 3M13.8 9.7l2.2 2.2" /></svg>
+)
 export const IconX = (p: P) => (
   <svg {...base(p)}><path d="M6 6l12 12M18 6 6 18" /></svg>
 )

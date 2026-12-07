@@ -166,7 +166,7 @@ export default function Navbar() {
         <div className="flex items-center gap-2 px-3 py-2.5">
           <Link to="/" className="flex items-center gap-2">
             <Logo size={34} />
-            <span className="text-lg font-extrabold tracking-tight">Social</span>
+            <span className="hidden text-lg font-extrabold tracking-tight min-[400px]:block">Social</span>
           </Link>
           <div className="ml-auto flex items-center gap-0.5">
             <Link to="/search" aria-label="Search" className="icon-btn"><IconSearch size={21} /></Link>
@@ -184,6 +184,7 @@ export default function Navbar() {
             <button onClick={toggle} aria-label="Toggle dark mode" className="icon-btn">
               {dark ? <IconSun size={21} /> : <IconMoon size={21} />}
             </button>
+            <Link to="/settings" aria-label="Settings" title="Settings" className="icon-btn"><IconSettings size={21} /></Link>
             <Link to={user ? `/profile/${user.username}` : '/login'} aria-label="My profile" className="ml-1 transition-transform active:scale-95">
               <Avatar user={user} size={32} />
             </Link>

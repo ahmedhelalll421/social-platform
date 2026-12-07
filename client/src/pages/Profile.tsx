@@ -12,7 +12,7 @@ import { usePhotoViewer } from '../components/PhotoViewer'
 import { useReelViewer, hasVideo } from '../components/ReelViewer'
 import { coverPoster } from '../lib/reelEdit'
 import { Avatar, EmptyState, ErrorState, Modal, NameWithBadge, Spinner, VerifiedBadge, fmtCount, normalizePage } from '../components/ui'
-import { IconBriefcase, IconCheck, IconFlag, IconGraduation, IconHeart, IconHome, IconImage, IconLink, IconPhone, IconPin, IconShield, IconVideo } from '../components/icons'
+import { IconBriefcase, IconCheck, IconFlag, IconGraduation, IconHeart, IconHome, IconImage, IconKey, IconLink, IconPhone, IconPin, IconSettings, IconShield, IconVideo } from '../components/icons'
 import ReportDialog from '../components/ReportDialog'
 
 type Tab = 'posts' | 'videos' | 'saved' | 'liked'
@@ -197,6 +197,12 @@ export default function Profile() {
               {isOwn ? (
                 <>
                   <button onClick={() => setEditing(true)} className="btn-secondary">Edit profile</button>
+                  <Link to="/settings" className="btn-secondary" aria-label="Settings" title="Settings">
+                    <IconSettings size={17} /> Settings
+                  </Link>
+                  <Link to="/settings#developers" className="btn-secondary" aria-label="Developers — get an API key" title="Developers — get an API key">
+                    <IconKey size={17} /> API key
+                  </Link>
                   <button onClick={async () => { await logout(); navigate('/login') }} className="btn-danger-soft">Log out</button>
                 </>
               ) : (
