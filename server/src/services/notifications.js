@@ -28,7 +28,7 @@ const { getDb, nowIso, isBlocked } = require('./_shims');
 const SYSTEM_ACTOR = {
   id: 0,
   username: 'social',
-  display_name: 'Social · إدارة المنصة',
+  display_name: 'Social',
   avatar_url: null,
   is_verified: true,
   is_system: true,
@@ -36,7 +36,7 @@ const SYSTEM_ACTOR = {
 const DELETED_ACTOR = {
   id: 0,
   username: null,
-  display_name: 'Deleted user · مستخدم محذوف',
+  display_name: 'Deleted user',
   avatar_url: null,
   is_verified: false,
   is_deleted: true,

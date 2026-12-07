@@ -1,6 +1,6 @@
 'use strict';
 
-// Free 7-day verification trial ("أسبوع مجاني").
+// Free 7-day verification trial.
 // users.is_verified is the displayed badge everywhere; it is maintained
 // as: verified_permanent (paid/admin) OR trial active. This module
 // expires trials (badge removed unless permanent), sends the 1-day
@@ -68,7 +68,7 @@ async function sweepVerificationTrials(now = new Date()) {
           type: 'verification_trial_expired',
           entityType: 'user',
           entityId: u.id,
-          body: 'your free verification week ended · انتهى أسبوع التوثيق المجاني — وثّق حسابك عشان العلامة ترجع',
+          body: 'your free verification week ended',
         }).catch(() => {});
       }
     }
@@ -95,7 +95,7 @@ async function sweepVerificationTrials(now = new Date()) {
         type: 'verification_trial_reminder',
         entityType: 'user',
         entityId: u.id,
-        body: 'your free verification week ends tomorrow · أسبوع التوثيق المجاني بيخلص بكرة',
+        body: 'your free verification week ends tomorrow',
       }).catch(() => {});
     }
   } catch (e) {

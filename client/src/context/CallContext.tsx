@@ -73,15 +73,15 @@ export function useCallOptional(): CallContextValue | null {
 function friendlyCallError(raw?: string): string {
   const m = raw || ''
   if (/already has an active call|already an active call|call_busy/i.test(m)) {
-    return 'There is already an active call in this conversation · فيه مكالمة شغالة في المحادثة دي'
+    return 'There is already an active call in this conversation'
   }
   if (/already (ended|missed|rejected)|call_ended/i.test(m)) {
-    return 'This call has already ended · المكالمة دي انتهت خلاص'
+    return 'This call has already ended'
   }
-  if (/blocked/i.test(m)) return 'You cannot call this user · مش تقدر تتصل بالمستخدم ده'
-  if (/not.*member|not invited/i.test(m)) return 'You are not part of this call · انت مش طرف في المكالمة دي'
-  if (/not found/i.test(m)) return 'Call not found · المكالمة مش موجودة'
-  return m || 'Call failed · فشلت المكالمة'
+  if (/blocked/i.test(m)) return 'You cannot call this user'
+  if (/not.*member|not invited/i.test(m)) return 'You are not part of this call'
+  if (/not found/i.test(m)) return 'Call not found'
+  return m || 'Call failed'
 }
 
 export function CallProvider({ children }: { children: ReactNode }) {
@@ -190,7 +190,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
     const offEnded = onSocket('call:ended', (raw) => {
       const p = raw as { callId: number; reason?: string }
       if (incomingRef.current?.callId === p.callId) {
-        toast('Missed call · مكالمة فائتة', 'info')
+        toast('Missed call', 'info')
         acceptingRef.current = false
         setAccepting(false)
       }      setIncoming((cur) => (cur && cur.callId === p.callId ? null : cur))
@@ -199,7 +199,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
     const offRejected = onSocket('call:rejected', (raw) => {
       const p = raw as { callId: number; userId: number }
       if (activeRef.current?.callId === p.callId && activeRef.current.isInitiator) {
-        toast('Call declined · تم رفض المكالمة', 'info')
+        toast('Call declined', 'info')
       }
       setActive((cur) => (cur && cur.callId === p.callId && cur.isInitiator ? null : cur))
       setIncoming((cur) => (cur && cur.callId === p.callId ? null : cur))
@@ -213,7 +213,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
 
   const startCall = useCallback((opts: { conversationId?: number; userId?: number; kind: CallKind; peerName?: string; peerAvatar?: string | null }) => {
     if (activeRef.current || incomingRef.current || outgoingRef.current) {
-      toast('You are already in a call · انت في مكالمة أصلًا', 'error')
+      toast('You are already in a call', 'error')
       return
     }
     // Show the outgoing-call screen IMMEDIATELY on tap. Previously the
@@ -250,7 +250,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
 
   const openIncomingCall = useCallback((invite: CallInvite) => {
     if (activeRef.current) {
-      toast('You are already in a call · انت في مكالمة أصلًا', 'error')
+      toast('You are already in a call', 'error')
       return
     }
     connectSocket()
@@ -260,7 +260,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const rejoinActiveCall = useCallback((opts: { callId: number; conversationId: number | null; kind: CallKind; peerName?: string; peerAvatar?: string | null; isInitiator?: boolean }) => {
     if (activeRef.current?.callId === opts.callId) return // already on screen
     if (activeRef.current) {
-      toast('You are already in a call · انت في مكالمة أصلًا', 'error')
+      toast('You are already in a call', 'error')
       return
     }
     connectSocket()
@@ -295,7 +295,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
     stopRingtone()
     const s = connectSocket()
     if (!s?.connected) {
-      toast('Not connected — reconnecting, tap Accept again · مفيش اتصال، بنعيد التوصيل، دوس قبول تاني', 'error')
+      toast('Not connected — reconnecting, tap Accept again', 'error')
       return
     }
     acceptingRef.current = true
@@ -328,7 +328,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
     stopRingtone()
     if (!getSocket()?.connected) {
       connectSocket()
-      toast('Not connected — decline may not reach the caller · مفيش اتصال، الرفض ممكن ميوصلش للمتصل', 'error')
+      toast('Not connected — decline may not reach the caller', 'error')
     }
     emitCallReject(inv.callId)
     setIncoming(null)
@@ -340,7 +340,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
     stopRingtone()
     if (!getSocket()?.connected) {
       connectSocket()
-      toast('Not connected — the other side may not see you hang up · مفيش اتصال، الطرف التاني ممكن ميشوفش إنك قفلت', 'error')
+      toast('Not connected — the other side may not see you hang up', 'error')
     }
     emitCallEnd(cur.callId)
     setActive(null)

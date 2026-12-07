@@ -49,7 +49,7 @@ export default function SoundPage() {
     const a = audioRef.current
     if (!a) return
     if (playing) { a.pause(); setPlaying(false) }
-    else a.play().then(() => setPlaying(true)).catch(() => toast('Could not play sound · مش قادر أشغّل الصوت', 'error'))
+    else a.play().then(() => setPlaying(true)).catch(() => toast('Could not play sound', 'error'))
   }
   const toggleFavorite = async () => {
     if (!sound) return
@@ -59,7 +59,7 @@ export default function SoundPage() {
       if (next) await api.favoriteSound(sound.id)
       else await api.unfavoriteSound(sound.id)
     } catch {
-      toast('Could not update favorites · مقدرتش أحدّث المفضلة', 'error')
+      toast('Could not update favorites', 'error')
       load(1, false)
     }
   }
@@ -102,11 +102,11 @@ export default function SoundPage() {
             </Link>
           )}
           <p className="mt-1 text-sm faint">
-            {fmtCount(sound.usage_count)} videos · فيديو بيستخدم الصوت ده
+            {fmtCount(sound.usage_count)} videos
             {sound.duration ? ` · ${Math.round(sound.duration)}s` : ''}
           </p>
           <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] font-bold">
-            {sound.rising && <span className="rounded-full bg-rose-500 px-2.5 py-1 text-white">↗ Rising · صاعد</span>}
+            {sound.rising && <span className="rounded-full bg-rose-500 px-2.5 py-1 text-white">↗ Rising</span>}
             {sound.is_generated && <span className="rounded-full bg-emerald-500 px-2.5 py-1 text-white">Royalty-free generated loop</span>}
             {sound.category && <span className="rounded-full bg-surface-2 px-2.5 py-1 capitalize dark:bg-zinc-800">{sound.category}</span>}
             {sound.mood && <span className="rounded-full bg-surface-2 px-2.5 py-1 capitalize dark:bg-zinc-800">{sound.mood}</span>}
@@ -121,7 +121,7 @@ export default function SoundPage() {
       <div className="mt-5 flex gap-2">
         <button onClick={() => navigate(`/studio?sound=${sound.id}`)}
           className="flex-1 rounded-full bg-rose-500 py-3.5 text-[15px] font-bold text-white shadow-lg transition-all hover:bg-rose-600 active:scale-[0.98]">
-          ♪ Use this sound · استخدم الصوت ده
+          ♪ Use this sound
         </button>
         <button onClick={toggleFavorite} aria-label={sound.is_favorited ? 'Remove saved sound' : 'Save sound'}
           className={`rounded-full px-5 py-3.5 text-[15px] font-bold shadow-lg transition-all active:scale-[0.98] ${sound.is_favorited ? 'bg-rose-100 text-rose-600 dark:bg-rose-950/60' : 'bg-surface-2 text-ink dark:bg-zinc-800 dark:text-zinc-100'}`}>
@@ -129,7 +129,7 @@ export default function SoundPage() {
         </button>
       </div>
 
-      <h2 className="mt-6 text-sm font-bold">Videos using this sound · فيديوهات بتستخدم الصوت</h2>
+      <h2 className="mt-6 text-sm font-bold">Videos using this sound</h2>
       {reels.length === 0 ? (
         <div className="py-6"><EmptyState title="No videos yet" body="Be the first to use this sound." /></div>
       ) : (
@@ -138,7 +138,7 @@ export default function SoundPage() {
             const video = r.media?.find((m) => m.kind === 'video')
             const poster = coverPoster(video?.url, r.edit_meta?.cover_time, video?.thumbnail_url)
             return (
-              <button key={r.id} type="button" aria-label="Watch as reel · شوفه كريل"
+              <button key={r.id} type="button" aria-label="Watch as reel"
                 onClick={() => openReelViewer({ posts: reels, index: reels.findIndex((x) => x.id === r.id) })}
                 className="group relative aspect-[3/4] overflow-hidden rounded-2xl bg-zinc-900 text-left">
                 {poster
@@ -155,7 +155,7 @@ export default function SoundPage() {
       )}
       {hasMore && (
         <button onClick={() => load(page + 1, true)} disabled={loading} className="btn-ghost mt-4 w-full !py-3">
-          {loading ? 'Loading…' : 'Load more · حمّل أكتر'}
+          {loading ? 'Loading…' : 'Load more'}
         </button>
       )}
     </div>

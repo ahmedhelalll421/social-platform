@@ -478,7 +478,7 @@ function PhotoViewer({ opts, onClose, onCloseForNavigation, registerBackHandler 
       if (err instanceof Error && err.name === 'AbortError') return
       try {
         await navigator.clipboard.writeText(url)
-        toast('Link copied · تم نسخ الرابط', 'success')
+        toast('Link copied', 'success')
       } catch { toast('Could not copy link', 'error') }
     }
   }
@@ -516,7 +516,7 @@ function PhotoViewer({ opts, onClose, onCloseForNavigation, registerBackHandler 
 
   return createPortal(
     <div
-      role="dialog" aria-modal="true" aria-label="Photo viewer · عارض الصور"
+      role="dialog" aria-modal="true" aria-label="Photo viewer"
       className="fixed inset-0 z-[80] select-none"
       style={{ backgroundColor: `rgba(0,0,0,${0.96 * backdropOpacity})`, transition: gesturing ? 'none' : 'background-color 0.18s ease-out' }}
     >
@@ -574,10 +574,10 @@ function PhotoViewer({ opts, onClose, onCloseForNavigation, registerBackHandler 
           <span className="flex-1 text-center text-sm font-semibold tabular-nums text-white/85">
             {multi ? `${index + 1} / ${photos.length}` : ''}
           </span>
-          <button onClick={download} aria-label="Download photo · تنزيل الصورة" title="Download · تنزيل" className={roundBtn}>
+          <button onClick={download} aria-label="Download photo" title="Download" className={roundBtn}>
             <IconDownload size={19} />
           </button>
-          <button onClick={requestClose} aria-label="Close · إغلاق" title="Close · إغلاق" className={roundBtn}>
+          <button onClick={requestClose} aria-label="Close" title="Close" className={roundBtn}>
             <IconX size={20} />
           </button>
         </div>
@@ -585,13 +585,13 @@ function PhotoViewer({ opts, onClose, onCloseForNavigation, registerBackHandler 
 
       {/* Prev / next arrows */}
       {multi && !commentsOpen && index > 0 && (
-        <button onClick={() => goTo(index - 1)} aria-label="Previous photo · الصورة السابقة"
+        <button onClick={() => goTo(index - 1)} aria-label="Previous photo"
           className={`absolute left-2 top-1/2 z-10 hidden h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-white ring-1 ring-inset ring-white/15 backdrop-blur-md transition-all hover:bg-white/20 active:scale-90 sm:flex ${chromeCls}`}>
           <IconChevronLeft size={22} />
         </button>
       )}
       {multi && !commentsOpen && index < photos.length - 1 && (
-        <button onClick={() => goTo(index + 1)} aria-label="Next photo · الصورة التالية"
+        <button onClick={() => goTo(index + 1)} aria-label="Next photo"
           className={`absolute right-2 top-1/2 z-10 hidden h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-white ring-1 ring-inset ring-white/15 backdrop-blur-md transition-all hover:bg-white/20 active:scale-90 sm:flex ${chromeCls}`}>
           <IconChevronRight size={22} />
         </button>
@@ -608,7 +608,7 @@ function PhotoViewer({ opts, onClose, onCloseForNavigation, registerBackHandler 
         {multi && (
           <div className="no-scrollbar mb-3 flex justify-start gap-1.5 overflow-x-auto px-1 py-0.5 sm:justify-center">
             {photos.map((p, i) => (
-              <button key={i} onClick={() => goTo(i)} aria-label={`Photo ${i + 1} · صورة ${i + 1}`}
+              <button key={i} onClick={() => goTo(i)} aria-label={`Photo ${i + 1}{i + 1}`}
                 className={`h-11 w-11 shrink-0 overflow-hidden rounded-lg transition-all duration-150 active:scale-95 ${i === index ? 'ring-2 ring-white' : 'opacity-55 ring-1 ring-white/25 hover:opacity-90'}`}>
                 <img src={p.src} alt="" loading="lazy" className="h-full w-full object-cover" draggable={false} />
               </button>
@@ -617,17 +617,17 @@ function PhotoViewer({ opts, onClose, onCloseForNavigation, registerBackHandler 
         )}
         {opts.postId && (
           <div className="mx-auto flex max-w-md items-center justify-around">
-            <button onClick={toggleLike} aria-label="Like · إعجاب"
+            <button onClick={toggleLike} aria-label="Like"
               className={`flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold tabular-nums transition-all duration-150 hover:bg-white/10 active:scale-90 ${liked ? 'text-rose-500' : 'text-white'}`}>
               {liked ? <IconHeartFilled size={21} /> : <IconHeart size={21} />}
               {likeCount > 0 ? fmtCount(likeCount) : 'Like'}
             </button>
-            <button onClick={openComments} aria-label="Comments · التعليقات"
+            <button onClick={openComments} aria-label="Comments"
               className="flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold tabular-nums text-white transition-all duration-150 hover:bg-white/10 active:scale-90">
               <IconComment size={21} />
               {commentCount > 0 ? fmtCount(commentCount) : 'Comment'}
             </button>
-            <button onClick={share} aria-label="Share · مشاركة"
+            <button onClick={share} aria-label="Share"
               className="flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold text-white transition-all duration-150 hover:bg-white/10 active:scale-90">
               <IconShare size={20} /> Share
             </button>
@@ -640,7 +640,7 @@ function PhotoViewer({ opts, onClose, onCloseForNavigation, registerBackHandler 
           right-side panel — Facebook-style, viewer stays open underneath. */}
       {commentsOpen && opts.postId && (
         <section
-          role="dialog" aria-label="Comments · التعليقات"
+          role="dialog" aria-label="Comments"
           onClickCapture={(e) => {
             // Profile/mention links inside the panel navigate away — drop the
             // viewer instead of leaving it floating over the destination.
@@ -669,12 +669,12 @@ function PhotoViewer({ opts, onClose, onCloseForNavigation, registerBackHandler 
             <div className="mx-auto mb-2 h-1.5 w-11 rounded-full bg-zinc-300 dark:bg-zinc-700 sm:hidden" />
             <div className="flex items-center gap-2">
               <h2 className="flex-1 text-[17px] font-bold tracking-tight text-ink dark:text-zinc-50">
-                Comments · التعليقات
+                Comments
                 {commentCount > 0 && (
                   <span className="ml-2 text-sm font-semibold tabular-nums text-ink-3 dark:text-zinc-500">{fmtCount(commentCount)}</span>
                 )}
               </h2>
-              <button onClick={closeComments} aria-label="Close comments · إغلاق التعليقات"
+              <button onClick={closeComments} aria-label="Close comments"
                 className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-900/5 text-ink-2 transition-all hover:bg-zinc-900/10 active:scale-90 dark:bg-white/10 dark:text-zinc-300 dark:hover:bg-white/15">
                 <IconX size={18} />
               </button>
@@ -718,7 +718,7 @@ function PhotoViewer({ opts, onClose, onCloseForNavigation, registerBackHandler 
               </div>
             )}
             <div className="mt-2 flex items-center gap-1 border-t border-line/60 pt-2 dark:border-zinc-800/70">
-              <button onClick={toggleLike} aria-label="Like · إعجاب"
+              <button onClick={toggleLike} aria-label="Like"
                 className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2 text-sm font-semibold tabular-nums transition-all hover:bg-zinc-900/5 active:scale-95 dark:hover:bg-white/5 ${liked ? 'text-rose-500' : 'text-ink-2 dark:text-zinc-300'}`}>
                 {liked ? <IconHeartFilled size={19} /> : <IconHeart size={19} />}
                 {likeCount > 0 ? fmtCount(likeCount) : 'Like'}
@@ -727,7 +727,7 @@ function PhotoViewer({ opts, onClose, onCloseForNavigation, registerBackHandler 
                 <IconComment size={19} />
                 {commentCount > 0 ? fmtCount(commentCount) : 'Comment'}
               </span>
-              <button onClick={share} aria-label="Share · مشاركة"
+              <button onClick={share} aria-label="Share"
                 className="flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2 text-sm font-semibold text-ink-2 transition-all hover:bg-zinc-900/5 active:scale-95 dark:text-zinc-300 dark:hover:bg-white/5">
                 <IconShare size={18} /> Share
               </button>

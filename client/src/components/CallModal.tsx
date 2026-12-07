@@ -72,7 +72,7 @@ export default function CallModal() {
           restartAttempts.current.set(userId, tries + 1)
           window.setTimeout(() => { void makeOffer(userId, true) }, 1000)
         } else if (pc.connectionState === 'failed') {
-          toast('Call connection failed — network may need a TURN server · فشل اتصال المكالمة', 'error')
+          toast('Call connection failed — network may need a TURN server', 'error')
         }
       }
     }
@@ -138,7 +138,7 @@ export default function CallModal() {
     const acquire = async (withVideo: boolean): Promise<MediaStream | null> => {
       try {
         if (!navigator.mediaDevices?.getUserMedia) {
-          setError('Microphone/camera is not available in this browser · الميكروفون/الكاميرا مش متاحين في المتصفح ده')
+          setError('Microphone/camera is not available in this browser')
           return null
         }
         return await navigator.mediaDevices.getUserMedia({
@@ -150,17 +150,17 @@ export default function CallModal() {
           // Camera failed but mic may work: fall back to audio-only.
           try {
             const audioOnly = await navigator.mediaDevices.getUserMedia({ audio: true, video: false })
-            setError('Camera unavailable — continuing with audio only · الكاميرا مش متاحة، مكملين صوت بس')
+            setError('Camera unavailable — continuing with audio only')
             return audioOnly
           } catch { /* fall through to the denial message */ }
         }
         const err = e as DOMException
         setError(
           err?.name === 'NotAllowedError'
-            ? 'Microphone/camera access was denied. Allow access in your browser site settings, then tap Retry · تم رفض إذن الميكروفون/الكاميرا. اسمح بيه من إعدادات الموقع في المتصفح وبعدين دوس إعادة المحاولة'
+            ? 'Microphone/camera access was denied. Allow access in your browser site settings, then tap Retry'
             : err?.name === 'NotFoundError'
-              ? 'No microphone or camera was found on this device · مفيش ميكروفون أو كاميرا على الجهاز ده'
-              : `Could not access microphone/camera (${err?.name || 'unknown error'}) · مش قادرين نوصل للميكروفون/الكاميرا`
+              ? 'No microphone or camera was found on this device'
+              : `Could not access microphone/camera (${err?.name || 'unknown error'})`
         )
         return null
       }
@@ -262,8 +262,8 @@ export default function CallModal() {
       <div className="w-full max-w-3xl overflow-hidden rounded-3xl border border-white/10 bg-zinc-900/95 text-white shadow-pop backdrop-blur-xl animate-slide-up">
         <div className="flex items-center justify-between px-5 py-4">
           <div>
-            <p className="text-[15px] font-semibold tracking-tight">{active.peerName || (isVideo ? 'Video call · مكالمة فيديو' : 'Voice call · مكالمة صوتية')}</p>
-            <p className="text-xs tabular-nums text-zinc-400">{active.answered ? `${mm}:${ss}` : (active.isInitiator ? (active.calleeOffline ? 'Calling… they may be offline · جارٍ الاتصال… قد يكون غير متصل' : 'Ringing… · بيرن…') : 'Connecting… · جارٍ التوصيل…')} · {peerIds.length + 1} in call</p>
+            <p className="text-[15px] font-semibold tracking-tight">{active.peerName || (isVideo ? 'Video call' : 'Voice call')}</p>
+            <p className="text-xs tabular-nums text-zinc-400">{active.answered ? `${mm}:${ss}` : (active.isInitiator ? (active.calleeOffline ? 'Calling… they may be offline' : 'Ringing…') : 'Connecting…')} · {peerIds.length + 1} in call</p>
           </div>
           <button onClick={end} className="rounded-full bg-white/10 px-3.5 py-1.5 text-xs font-semibold text-white ring-1 ring-inset ring-white/10 transition-all hover:bg-white/15 active:scale-95">End</button>
         </div>
@@ -272,8 +272,8 @@ export default function CallModal() {
           <div className="mx-5 mb-3 flex items-center gap-2.5 rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-zinc-300">
             <span className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-white/25 border-t-white" aria-hidden="true" />
             {isVideo
-              ? 'Allow microphone & camera access when your browser asks · اسمح بإذن الميكروفون والكاميرا لما المتصفح يطلب'
-              : 'Allow microphone access when your browser asks · اسمح بإذن الميكروفون لما المتصفح يطلب'}
+              ? 'Allow microphone & camera access when your browser asks'
+              : 'Allow microphone access when your browser asks'}
           </div>
         )}
 
@@ -281,7 +281,7 @@ export default function CallModal() {
           <div className="mx-5 mb-3 rounded-2xl border border-amber-500/40 bg-amber-500/15 px-4 py-3 text-sm leading-relaxed text-amber-200">
             {error}
             <div className="mt-2 flex gap-2">
-              <button onClick={() => setMediaAttempt((n) => n + 1)} className="rounded-full bg-amber-400 px-3 py-1.5 text-xs font-semibold text-zinc-950 shadow-sm transition-all hover:bg-amber-300 active:scale-95">Retry · إعادة المحاولة</button>
+              <button onClick={() => setMediaAttempt((n) => n + 1)} className="rounded-full bg-amber-400 px-3 py-1.5 text-xs font-semibold text-zinc-950 shadow-sm transition-all hover:bg-amber-300 active:scale-95">Retry</button>
               <button onClick={end} className="rounded-full bg-white/10 px-3 py-1.5 text-xs font-semibold text-white ring-1 ring-inset ring-white/10 transition-all hover:bg-white/15 active:scale-95">End call</button>
             </div>
           </div>
@@ -307,7 +307,7 @@ export default function CallModal() {
                 <span className="absolute inset-0 animate-ring-pulse rounded-full bg-brand-500/30 [animation-delay:0.5s]" />
                 <IconPhone size={26} className="relative text-white" />
               </span>
-              <span>{active.peerName ? `Calling ${active.peerName}… · بنتصل بـ ${active.peerName}…` : 'Calling… · جارٍ الاتصال…'}</span>
+              <span>{active.peerName ? `Calling ${active.peerName}…{active.peerName}…` : 'Calling…'}</span>
             </div>
           )}
           {peerIds.map((pid) => (
@@ -333,7 +333,7 @@ export default function CallModal() {
           <button
             onClick={() => {
               if (!localStreamRef.current?.getAudioTracks().length) {
-                toast('Microphone not available yet — allow access first · الميكروفون مش متاح لسه، اسمح بالإذن الأول', 'error')
+                toast('Microphone not available yet — allow access first', 'error')
                 return
               }
               setMuted((m) => !m)
@@ -344,7 +344,7 @@ export default function CallModal() {
             <button
               onClick={() => {
                 if (!localStreamRef.current?.getVideoTracks().length) {
-                  toast('Camera not available — audio only · الكاميرا مش متاحة، صوت بس', 'error')
+                  toast('Camera not available — audio only', 'error')
                   return
                 }
                 setCamOff((c) => !c)

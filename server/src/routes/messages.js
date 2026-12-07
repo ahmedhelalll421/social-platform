@@ -384,7 +384,7 @@ router.post('/:id/messages', uploadSingle('media', 'media'), asyncHandler(async 
     select: { user_id: true },
   });
   for (const o of others) {
-    await createNotification({ recipientId: o.user_id, actorId: req.user.id, type: 'message', entityType: 'conversation', entityId: id, body: kind === 'sticker' ? 'sent a sticker · بعت ملصق' : kind === 'gif' ? 'sent a GIF · بعت GIF' : body ? body.slice(0, 120) : 'sent you media', io: socketIo || undefined });
+    await createNotification({ recipientId: o.user_id, actorId: req.user.id, type: 'message', entityType: 'conversation', entityId: id, body: kind === 'sticker' ? 'sent a sticker' : kind === 'gif' ? 'sent a GIF' : body ? body.slice(0, 120) : 'sent you media', io: socketIo || undefined });
   }
   require('../services/developerApi').emitWebhookEvent('message.received', others.map((o) => o.user_id), { message_id: msg.id, conversation_id: id, sender_id: req.user.id, kind, body: body || null });
   return res.status(201).json(payload);

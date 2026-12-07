@@ -154,7 +154,7 @@ export default function GroupDetail() {
       <div className="card overflow-hidden">
         <div className="relative h-40 bg-gradient-to-br from-brand-500 via-brand-600 to-accent-500 sm:h-48">
           {group.cover_url && (
-            <button type="button" aria-label="View group cover full screen · عرض غلاف المجموعة كامل"
+            <button type="button" aria-label="View group cover full screen"
               onClick={() => openPhotoViewer({ photos: [{ src: mediaUrl(group.cover_url) ?? '' }], author: group.owner, caption: group.name })}
               className="block h-full w-full cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500">
               <img src={mediaUrl(group.cover_url)} alt="" className="h-full w-full object-cover" draggable={false} />
@@ -195,7 +195,7 @@ export default function GroupDetail() {
               {canEdit && <button onClick={() => setShowEdit(true)} className="link text-sm">Edit group</button>}
               {!isOwner && (
                 <button onClick={() => setShowReport(true)} className="text-sm font-medium text-ink-3 transition-colors hover:text-rose-600 hover:underline hover:underline-offset-2 dark:text-zinc-400 dark:hover:text-rose-400">
-                  🚩 Report group · الإبلاغ عن المجموعة
+                  🚩 Report group
                 </button>
               )}
               {isOwner && (

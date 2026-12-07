@@ -26,8 +26,8 @@ export default function StoryPage() {
       <div className="mx-auto max-w-md px-4 py-20 text-center animate-fade-in">
         <p className="text-5xl" aria-hidden="true">⏳</p>
         <h1 className="mt-4 text-xl font-bold tracking-tight">This story has expired</h1>
-        <p className="mt-2 text-sm muted">انتهت مدة هذه القصة — stories disappear after 24 hours.</p>
-        <Link to="/" className="btn-primary mt-6 inline-flex">Back home · الرئيسية</Link>
+        <p className="mt-2 text-sm muted">This story has expired — stories disappear after 24 hours.</p>
+        <Link to="/" className="btn-primary mt-6 inline-flex">Back home</Link>
       </div>
     )
   }

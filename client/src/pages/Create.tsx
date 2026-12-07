@@ -80,22 +80,22 @@ export default function Create() {
       active ? 'text-white' : 'text-ink-2 hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-100'
     }`
   const createTabs = (
-    <nav aria-label="Create · إنشاء" className="relative mt-4 grid grid-cols-3 rounded-full bg-surface-2 p-1 ring-1 ring-inset ring-line dark:bg-zinc-800/80 dark:ring-zinc-700/60">
+    <nav aria-label="Create" className="relative mt-4 grid grid-cols-3 rounded-full bg-surface-2 p-1 ring-1 ring-inset ring-line dark:bg-zinc-800/80 dark:ring-zinc-700/60">
       <span aria-hidden className="absolute inset-y-1 left-1 w-[calc((100%-0.5rem)/3)] rounded-full bg-gradient-to-b from-brand-500 to-brand-600 shadow-brand transition-transform duration-300 ease-out"
         style={{ transform: `translateX(${activeIndex * 100}%)` }} />
-      <Link to="/create" aria-label="Post · بوست" aria-current={!storyMode ? 'page' : undefined} className={tabClass(!storyMode)}>
+      <Link to="/create" aria-label="Post" aria-current={!storyMode ? 'page' : undefined} className={tabClass(!storyMode)}>
         <IconPenSquare size={18} className="shrink-0" />
-        <span>بوست</span>
+        <span>Post</span>
         <span className={`hidden text-[11px] font-semibold min-[420px]:inline ${!storyMode ? 'text-white/75' : 'text-ink-3 dark:text-zinc-500'}`}>Post</span>
       </Link>
-      <Link to="/studio" aria-label="Reel studio · استديو الريلز" className={tabClass(false)}>
+      <Link to="/studio" aria-label="Reel studio" className={tabClass(false)}>
         <IconClapperboard size={19} className="shrink-0 text-rose-500" />
-        <span>ريلز</span>
+        <span>Reels</span>
         <span className="hidden text-[11px] font-semibold text-ink-3 min-[420px]:inline dark:text-zinc-500">Studio</span>
       </Link>
-      <Link to="/create?story=1" aria-label="Story · ستوري" aria-current={storyMode ? 'page' : undefined} className={tabClass(storyMode)}>
+      <Link to="/create?story=1" aria-label="Story" aria-current={storyMode ? 'page' : undefined} className={tabClass(storyMode)}>
         <IconStory size={19} className="shrink-0" />
-        <span>ستوري</span>
+        <span>Story</span>
         <span className={`hidden text-[11px] font-semibold min-[420px]:inline ${storyMode ? 'text-white/75' : 'text-ink-3 dark:text-zinc-500'}`}>Story</span>
       </Link>
     </nav>

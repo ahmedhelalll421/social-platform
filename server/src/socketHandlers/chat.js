@@ -153,7 +153,7 @@ function register(ioOrSocket, socketOrIo, ctx) {
         select: { user_id: true },
       });
       for (const o of others) {
-        await createNotification({ recipientId: o.user_id, actorId: userId, type: 'message', entityType: 'conversation', entityId: conversationId, body: kind === 'sticker' ? 'sent a sticker · بعت ملصق' : kind === 'gif' ? 'sent a GIF · بعت GIF' : body ? body.slice(0, 120) : 'sent you media', io: io || undefined });
+        await createNotification({ recipientId: o.user_id, actorId: userId, type: 'message', entityType: 'conversation', entityId: conversationId, body: kind === 'sticker' ? 'sent a sticker' : kind === 'gif' ? 'sent a GIF' : body ? body.slice(0, 120) : 'sent you media', io: io || undefined });
       }
       if (typeof ack === 'function') ack({ message: payload });
     } catch (e) {

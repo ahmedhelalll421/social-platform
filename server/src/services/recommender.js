@@ -79,14 +79,14 @@ function scoreCandidate({ post, stats = {}, affinity, followsAuthor = false, see
   const soundAffinity = personal && post.sound_id ? normalizedMapValue(affinity.sounds, post.sound_id) : 0;
 
   const reasons = [];
-  if (completion >= 0.65 && stats.watchEvents >= 2) reasons.push({ code: 'high_completion', label: 'People watch it to the end · الناس بتكمّله للآخر' });
-  if (categoryAffinity >= 0.25) reasons.push({ code: 'interest', label: `Matches your interests${bestCategory ? ` (${bestCategory})` : ''} · شبه اهتماماتك` });
-  if (authorAffinity >= 0.25 || followsAuthor) reasons.push({ code: 'author', label: 'From a creator you interact with · من صانع محتوى بتتفاعل معاه' });
-  if (soundAffinity >= 0.25) reasons.push({ code: 'sound', label: 'Sound you engage with · صوت بتتفاعل معاه' });
-  if (hashtagAffinity >= 0.25) reasons.push({ code: 'hashtag', label: `Hashtag you like${bestHashtag ? ` #${bestHashtag}` : ''} · هاشتاج بتحبه` });
-  if (freshness >= 0.72) reasons.push({ code: 'fresh', label: 'Fresh upload · فيديو جديد' });
-  if (exploration >= 0.045) reasons.push({ code: 'exploration', label: 'New creator discovery · اكتشاف صانع محتوى جديد' });
-  if (!reasons.length) reasons.push({ code: 'popular', label: 'Popular with viewers · رائج عند المشاهدين' });
+  if (completion >= 0.65 && stats.watchEvents >= 2) reasons.push({ code: 'high_completion', label: 'People watch it to the end' });
+  if (categoryAffinity >= 0.25) reasons.push({ code: 'interest', label: `Matches your interests${bestCategory ? ` (${bestCategory})` : ''}` });
+  if (authorAffinity >= 0.25 || followsAuthor) reasons.push({ code: 'author', label: 'From a creator you interact with' });
+  if (soundAffinity >= 0.25) reasons.push({ code: 'sound', label: 'Sound you engage with' });
+  if (hashtagAffinity >= 0.25) reasons.push({ code: 'hashtag', label: `Hashtag you like${bestHashtag ? ` #${bestHashtag}` : ''}` });
+  if (freshness >= 0.72) reasons.push({ code: 'fresh', label: 'Fresh upload' });
+  if (exploration >= 0.045) reasons.push({ code: 'exploration', label: 'New creator discovery' });
+  if (!reasons.length) reasons.push({ code: 'popular', label: 'Popular with viewers' });
 
   const score = completion * 0.27 + watchRatio * 0.12 + replayRate * 0.08
     + likeRate * 0.1 + commentRate * 0.07 + shareRate * 0.08 + saveRate * 0.08

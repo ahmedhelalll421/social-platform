@@ -20,7 +20,7 @@ export interface User {
   verification_trial_ends_at?: string | null
   role?: string
   deleted_at?: string | null
-  /** Platform identity actor on system notifications (Social · إدارة المنصة). */
+  /** Platform identity actor on system notifications (Social). */
   is_system?: boolean
   /** Actor account was deleted/anonymised. */
   is_deleted?: boolean
@@ -220,7 +220,7 @@ export interface Comment {
   liked?: boolean
   liked_by_me?: boolean
   replies?: Comment[]
-  /** Set when the author edited the comment ("Edited · تم التعديل"). */
+  /** Set when the author edited the comment ("Edited"). */
   edited_at?: string | null
   edited?: boolean
   created_at: string

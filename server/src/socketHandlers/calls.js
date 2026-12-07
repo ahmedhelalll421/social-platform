@@ -189,8 +189,8 @@ function register(ioOrSocket, socketOrIo, ctx) {
         select: { id: true, initiator_id: true },
       });
       if (busy) return err('call_busy', busy.initiator_id === userId
-        ? 'You already have a call ringing in this conversation · عندك مكالمة شغالة أصلًا في المحادثة دي'
-        : 'There is already an active call in this conversation · فيه مكالمة شغالة في المحادثة دي', ack);
+        ? 'You already have a call ringing in this conversation'
+        : 'There is already an active call in this conversation', ack);
 
       const call = await callsSvc.createCallRecord(d, {
         conversationId: conversation.id, initiatorId: userId, kind, inviteeIds: others, socketId: socket.id,
@@ -230,7 +230,7 @@ function register(ioOrSocket, socketOrIo, ctx) {
         for (const otherId of others) {
           push.sendPushToUser(otherId, {
             title: callerName,
-            body: kind === 'video' ? 'Incoming video call · مكالمة فيديو واردة' : 'Incoming voice call · مكالمة صوتية واردة',
+            body: kind === 'video' ? 'Incoming video call' : 'Incoming voice call',
             type: 'incoming_call', entityType: 'conversation', entityId: conversation.id,
             url: `/messages?c=${conversation.id}`, tag: `call-${call.id}`,
           }).catch(() => {});
@@ -266,9 +266,9 @@ function register(ioOrSocket, socketOrIo, ctx) {
       const d = db();
       await callsSvc.expireStaleCalls(d, {});
       const row = await callsSvc.getCallRow(d, callId);
-      if (!row) return err('not_found', 'Call not found · المكالمة مش موجودة', ack);
+      if (!row) return err('not_found', 'Call not found', ack);
       if (row.status === 'ended' || row.status === 'rejected' || row.status === 'missed') {
-        return err('call_ended', 'This call has already ended · المكالمة دي انتهت خلاص', ack);
+        return err('call_ended', 'This call has already ended', ack);
       }
       if (row.conversation_id && !(await callsSvc.isMember(d, row.conversation_id, userId))) {
         return err('forbidden', 'Not a member of this call', ack);

@@ -13,18 +13,18 @@ function Code({ children }: { children: string }) {
 export default function Developers() {
   return (
     <div className="mx-auto max-w-3xl space-y-4 px-3 py-4 animate-fade-in sm:px-4 sm:py-6">
-      <h1 className="page-title">Developer API · وثائق المطورين</h1>
+      <h1 className="page-title">Developer API</h1>
       <p className="text-sm faint">
-        API على غرار Facebook Graph API لربط AI agents وتطبيقات خارجية بحسابك.
-        اعمل مفتاحك من{' '}
+        A Facebook Graph API-style API to connect AI agents and external apps to your account.
+        Create your key in{' '}
         <Link to="/settings#developers" className="font-semibold text-brand-600 hover:underline dark:text-brand-400">
           Settings → Developers
         </Link>{' '}
-        — المفتاح بيظهر مرة واحدة بس، وبيتصرف باسمك في حدود الصلاحيات (scopes) اللي تختارها.
+        — the key is shown only once and acts as you within the scopes you choose.
       </p>
 
       <section className="card p-5">
-        <h2 className="section-title">1) المصادقة · Authentication</h2>
+        <h2 className="section-title">1) Authentication</h2>
         <Code>{`# API key (simplest)
 curl ${BASE}/api/v1/me \\
   -H "Authorization: Bearer sk_live_xxxxxxxx.yyyyyyyyyyyyyyyyyyyyyyyy"
@@ -37,14 +37,14 @@ curl -X POST ${BASE}/api/v1/oauth/token \\
        "client_secret":"sk_live_xxxxxxxx.yyyyyyyyyyyyyyyyyyyyyyyy"}'
 # → { "access_token": "...", "token_type": "Bearer", "expires_in": 3600 }`}</Code>
         <p className="mt-2 text-sm faint">
-          الردود كلها بصيغة <code dir="ltr">{'{ "data": ..., "paging": {...} }'}</code> والأخطاء{' '}
+          All responses use the envelope <code dir="ltr">{'{ "data": ..., "paging": {...} }'}</code> and errors use{' '}
           <code dir="ltr">{'{ "error": { "code": "...", "message": "..." } }'}</code>.
-          حد المعدل لكل مفتاح وبيظهر في هيدرز <code dir="ltr">X-RateLimit-*</code>.
+          Rate limits are per key and shown in the <code dir="ltr">X-RateLimit-*</code>.
         </p>
       </section>
 
       <section className="card p-5">
-        <h2 className="section-title">2) أمثلة · Examples</h2>
+        <h2 className="section-title">2) Examples</h2>
         <Code>{`# Read feed (scope: read_feed)
 curl "${BASE}/api/v1/feed?limit=10&fields=id,caption,like_count" \\
   -H "Authorization: Bearer $SOCIAL_API_KEY"
@@ -82,9 +82,9 @@ const reels = await (await fetch(\`\${API}/reels/trending\`, { headers })).json(
       </section>
 
       <section className="card p-5">
-        <h2 className="section-title">3) كل النقاط · All endpoints</h2>
+        <h2 className="section-title">3) All endpoints</h2>
         <p className="text-sm faint">
-          القائمة الكاملة بوصف كل نقطة والصلاحية المطلوبة موجودة في مواصفة OpenAPI (مناسبة لتوليد أدوات MCP للـ agents):
+          The full endpoint list with descriptions and required scopes is in the OpenAPI spec (ideal for generating MCP tools for agents):
         </p>
         <Code>{`GET ${BASE}/api/v1/openapi.json
 GET ${BASE}/api/v1          # index: scopes, webhook events, endpoints`}</Code>
@@ -98,18 +98,18 @@ GET ${BASE}/api/v1          # index: scopes, webhook events, endpoints`}</Code>
           <li dir="ltr" className="text-left">Insights: GET /insights/me · Admin: /admin/overview · /admin/audience · /admin/reports · /admin/verification/*</li>
         </ul>
         <p className="mt-2 text-sm faint">
-          التصفح: <code dir="ltr">?limit=20&cursor=...</code> باستخدام <code dir="ltr">paging.cursors.after</code>،
-          واختيار الحقول: <code dir="ltr">?fields=id,caption,like_count</code>.
+          Pagination: <code dir="ltr">?limit=20&cursor=...</code> using <code dir="ltr">paging.cursors.after</code>,
+          Field selection: <code dir="ltr">?fields=id,caption,like_count</code>.
         </p>
       </section>
 
       <section className="card p-5">
         <h2 className="section-title">4) Webhooks</h2>
         <p className="text-sm faint">
-          سجّل رابط https من Settings → Developers واختار الأحداث:
+          Register an https URL in Settings → Developers and pick events:
           <code dir="ltr"> post.created, comment.created, follow.created, message.received,
           report.created, verification.requested, story.created, reaction.created</code>.
-          كل طلب موقّع، وبيتعاد إرساله 3 مرات لو فشل.
+          Every delivery is signed and retried up to 3 times on failure.
         </p>
         <Code>{`// Verify the signature (Node.js)
 const crypto = require('crypto')
@@ -123,12 +123,12 @@ function verify(secret, rawBody, header) {
       </section>
 
       <section className="card p-5">
-        <h2 className="section-title">5) الأمان · Security</h2>
+        <h2 className="section-title">5) Security</h2>
         <ul className="list-disc space-y-1 ps-5 text-sm">
-          <li>المفاتيح بتتخزن مشفّرة (hash) وبتظهر مرة واحدة — لو ضاعت اعمل Rotate.</li>
-          <li>المفتاح عمره ما يتجاوز صلاحيات صاحب الحساب؛ صلاحيات الأدمن بتشتغل بس لو صاحب التطبيق أدمن فعلًا.</li>
-          <li>ادي كل agent أقل صلاحيات محتاجها (مثلًا قراءة فقط من غير messages).</li>
-          <li>متحطش المفتاح في كود الواجهة أو GitHub — خليه في متغيرات بيئة على السيرفر بتاعك.</li>
+          <li>Keys are stored hashed and shown once — if you lose one, rotate it.</li>
+          <li>A key can never exceed its owner's permissions; admin scopes work only if the app owner is really an admin.</li>
+          <li>Give each agent the minimum scopes it needs (e.g. read-only, without messages).</li>
+          <li>Never put the key in frontend code or GitHub — keep it in environment variables on your server.</li>
         </ul>
       </section>
     </div>

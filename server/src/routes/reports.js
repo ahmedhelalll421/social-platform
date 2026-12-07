@@ -17,7 +17,7 @@ const reportLimiter = rateLimit({
   legacyHeaders: false,
   skip: () => process.env.NODE_ENV === 'test',
   keyGenerator: (req) => `report:${req.user ? req.user.id : req.ip}`,
-  handler: (req, res) => fail(res, 429, 'rate_limited', 'Too many reports. Please try again later. · بلاغات كتير، جرّب بعدين'),
+  handler: (req, res) => fail(res, 429, 'rate_limited', 'Too many reports. Please try again later.'),
 });
 
 router.get('/categories', asyncHandler(async (_req, res) => {
@@ -49,8 +49,8 @@ router.post('/', reportLimiter, asyncHandler(async (req, res) => {
       status: report.status,
       duplicate: !!duplicate,
       message: duplicate
-        ? 'You already reported this — we are reviewing it. · انت بلّغت عن ده قبل كده وبنراجعه'
-        : 'Thanks for reporting. We will review it and let you know. · شكرًا لبلاغك، هنراجعه ونعرفك بالنتيجة',
+        ? 'You already reported this — we are reviewing it.'
+        : 'Thanks for reporting. We will review it and let you know.',
     });
   } catch (e) {
     if (e instanceof ReportError) return fail(res, e.status, e.code, e.message);

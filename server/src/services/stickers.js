@@ -41,12 +41,12 @@ function validateMessageKind({ kind, body, mediaUrl, mediaKind }) {
   const k = kind || 'text';
   if (k === 'text') return { kind: 'text', body, mediaUrl, mediaKind };
   if (k === 'sticker') {
-    if (!isValidSticker(body)) return { error: 'Invalid sticker · ملصق غير صالح' };
+    if (!isValidSticker(body)) return { error: 'Invalid sticker' };
     return { kind: 'sticker', body, mediaUrl: null, mediaKind: null };
   }
   if (k === 'gif') {
     if (!mediaUrl || !isValidGifUrl(mediaUrl)) {
-      return { error: 'GIF URL must be an https link from Tenor, Giphy or Cloudinary · لينك الـ GIF لازم يكون من Tenor أو Giphy' };
+      return { error: 'GIF URL must be an https link from Tenor, Giphy or Cloudinary' };
     }
     return { kind: 'gif', body: null, mediaUrl, mediaKind: 'gif' };
   }

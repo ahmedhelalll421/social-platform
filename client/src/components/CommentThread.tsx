@@ -392,9 +392,9 @@ export default function CommentThread({ postId, onCountChange, layout = 'inline'
         ? { ...x, body: updated.body, edited_at: updated.edited_at, edited: updated.edited, updated_at: updated.updated_at }
         : x)))
       cancelEdit()
-      toast('Comment updated · تم تعديل التعليق', 'success')
+      toast('Comment updated', 'success')
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'Could not edit comment · تعذّر تعديل التعليق', 'error')
+      toast(err instanceof Error ? err.message : 'Could not edit comment', 'error')
     } finally { setEditSaving(false) }
   }
 
@@ -410,19 +410,19 @@ export default function CommentThread({ postId, onCountChange, layout = 'inline'
       if (replyTo?.id === c.id) cancelReply()
       if (editingId === c.id) cancelEdit()
       setConfirmDelete(null)
-      toast('Comment deleted · تم حذف التعليق', 'success')
+      toast('Comment deleted', 'success')
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'Could not delete comment · تعذّر حذف التعليق', 'error')
+      toast(err instanceof Error ? err.message : 'Could not delete comment', 'error')
     } finally { setDeleting(false) }
   }
 
   const typerList = [...typers.values()].map((t) => t.user)
   const typingLabel = typerList.length === 1
-    ? `${displayName(typerList[0])} is writing a comment · ${displayName(typerList[0])} يكتب تعليقًا`
+    ? `${displayName(typerList[0])} is writing a comment`
     : typerList.length === 2
-      ? `${displayName(typerList[0])} and ${displayName(typerList[1])} are writing… · يكتبان تعليقًا`
+      ? `${displayName(typerList[0])} and ${displayName(typerList[1])} are writing…`
       : typerList.length > 2
-        ? `${displayName(typerList[0])} and ${typerList.length - 1} others are writing… · وآخرون يكتبون تعليقًا`
+        ? `${displayName(typerList[0])} and ${typerList.length - 1} others are writing…`
         : ''
 
   const typingRow = typerList.length > 0 && (
@@ -467,18 +467,18 @@ export default function CommentThread({ postId, onCountChange, layout = 'inline'
                     }}
                     onBlur={() => editMention.onBlur()}
                     maxLength={2000}
-                    aria-label="Edit comment · تعديل التعليق"
+                    aria-label="Edit comment"
                     className="w-full rounded-xl border border-brand-500/50 bg-surface px-3 py-2 text-sm text-ink outline-none ring-4 ring-brand-500/15 dark:bg-zinc-900 dark:text-zinc-100" />
                   {editMention.dropdown}
                 </div>
                 <div className="mt-2 flex items-center gap-2">
                   <button type="submit" disabled={editSaving || !editBody.trim()}
                     className="btn-primary px-4 py-1.5 text-xs">
-                    {editSaving ? '…' : 'Save · حفظ'}
+                    {editSaving ? '…' : 'Save'}
                   </button>
                   <button type="button" onClick={cancelEdit} disabled={editSaving}
                     className="btn-secondary px-4 py-1.5 text-xs">
-                    Cancel · إلغاء
+                    Cancel
                   </button>
                 </div>
               </form>
@@ -491,10 +491,10 @@ export default function CommentThread({ postId, onCountChange, layout = 'inline'
           <span className="tabular-nums text-ink-3 dark:text-zinc-500">{timeAgo(c.created_at)}</span>
           {(c.edited || c.edited_at) && (
             <span className="text-ink-3 dark:text-zinc-500" title={c.edited_at ? new Date(c.edited_at).toLocaleString() : undefined}>
-              Edited · تم التعديل
+              Edited
             </span>
           )}
-          <button onClick={() => like(c)} aria-label={c.is_liked ? 'Unlike · إلغاء الإعجاب' : 'Like · إعجاب'}
+          <button onClick={() => like(c)} aria-label={c.is_liked ? 'Unlike' : 'Like'}
             className={`press inline-flex items-center gap-1 py-0.5 tabular-nums transition-colors ${c.is_liked ? 'font-bold text-rose-600 dark:text-rose-400' : 'hover:text-rose-600 dark:hover:text-rose-400'}`}>
             <span key={String(!!c.is_liked)} className="relative inline-flex animate-reaction-pop">
               {burst?.id === c.id && c.is_liked && (
@@ -508,17 +508,17 @@ export default function CommentThread({ postId, onCountChange, layout = 'inline'
           <button onClick={() => startReply(c)} className="press py-0.5 transition-colors hover:text-brand-600 dark:hover:text-brand-400">Reply</button>
           {mine && !isEditing && (
             <button onClick={() => startEdit(c)} className="press py-0.5 transition-colors hover:text-brand-600 dark:hover:text-brand-400">
-              Edit · تعديل
+              Edit
             </button>
           )}
           {mine && (
             <button onClick={() => setConfirmDelete(c)} className="press py-0.5 transition-colors hover:text-rose-600 dark:hover:text-rose-400">
-              Delete · حذف
+              Delete
             </button>
           )}
           {!mine && (
             <button onClick={() => setReportTarget(c)} className="press py-0.5 transition-colors hover:text-rose-600 dark:hover:text-rose-400">
-              Report · إبلاغ
+              Report
             </button>
           )}
           {replies > 0 && <span className="tabular-nums text-ink-3 dark:text-zinc-500">{replies} {replies === 1 ? 'reply' : 'replies'}</span>}
@@ -557,7 +557,7 @@ export default function CommentThread({ postId, onCountChange, layout = 'inline'
               onChange={(e) => { mention.onChange(e); pingMyTyping(e.target.value) }}
               onKeyDown={mention.onKeyDown}
               onBlur={() => { mention.onBlur(); stopMyTyping() }}
-              placeholder={replyTo?.username ? `Reply to @${replyTo.username}…` : 'Write a comment… · اكتب تعليقًا…'}
+              placeholder={replyTo?.username ? `Reply to @${replyTo.username}…` : 'Write a comment…'}
               className="w-full rounded-full border border-transparent bg-surface-2/80 px-4 py-2.5 text-sm text-ink outline-none transition-all duration-150 placeholder:text-zinc-400 hover:bg-surface-2 focus:border-brand-500 focus:bg-surface focus:ring-4 focus:ring-brand-500/15 dark:bg-zinc-800/70 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:hover:bg-zinc-800 dark:focus:bg-zinc-900" />
             {mention.dropdown}
           </div>
@@ -582,7 +582,7 @@ export default function CommentThread({ postId, onCountChange, layout = 'inline'
       ))}
     </div>
   ) : tree.length === 0 ? (
-        <div><EmptyState title="No comments yet · لا تعليقات بعد" body="Be the first to share your thoughts." /></div>
+        <div><EmptyState title="No comments yet" body="Be the first to share your thoughts." /></div>
       ) : (
         <ul className="animate-fade-in space-y-4">
           {tree.map((node) => renderNode(node, 0))}
@@ -596,21 +596,21 @@ export default function CommentThread({ postId, onCountChange, layout = 'inline'
   )
 
   const deleteDialog = confirmDelete && (
-    <Modal title="Delete this comment? · حذف التعليق؟" onClose={() => { if (!deleting) setConfirmDelete(null) }}>
+    <Modal title="Delete this comment?" onClose={() => { if (!deleting) setConfirmDelete(null) }}>
       <p className="text-sm leading-relaxed text-ink-2 dark:text-zinc-300">
         This comment will be permanently deleted
         {comments.some((x) => x.parent_id === confirmDelete.id) ? ', along with its replies,' : ''} and can't be undone.
-        <span className="mt-1 block">هيتم حذف التعليق ده نهائيًا ومش هتقدر ترجّعه.</span>
+        <span className="mt-1 block">This comment will be permanently deleted and can't be restored.</span>
       </p>
       <div className="mt-3 max-h-24 overflow-hidden rounded-2xl bg-surface-2/70 px-3.5 py-2.5 text-sm text-ink/80 dark:bg-zinc-800/70 dark:text-zinc-300">
         {confirmDelete.body}
       </div>
       <div className="mt-5 flex gap-2.5">
         <button onClick={() => setConfirmDelete(null)} disabled={deleting} className="btn-secondary flex-1 !py-2.5">
-          Cancel · إلغاء
+          Cancel
         </button>
         <button onClick={doDelete} disabled={deleting} className="btn-danger flex-1 !py-2.5">
-          {deleting ? '…' : 'Delete · حذف'}
+          {deleting ? '…' : 'Delete'}
         </button>
       </div>
     </Modal>

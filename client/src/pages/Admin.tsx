@@ -13,29 +13,29 @@ type Tab = 'overview' | 'users' | 'audience' | 'verification' | 'reports' | 'log
 
 /** Human-readable audit entry: who did what to whom (Arabic + English). */
 export function describeLog(l: AuditLog): { icon: string; text: string } {
-  const actor = l.actor ? `@${l.actor.username}` : 'System · النظام'
+  const actor = l.actor ? `@${l.actor.username}` : 'System'
   const target = l.target ? `@${l.target.username}` : ''
   const d = (typeof l.details === 'object' && l.details) ? l.details as Record<string, unknown> : {}
   const map: Record<string, [string, string]> = {
-    'admin.user.suspend': ['⏸️', `${actor} أوقف حساب ${target} · suspended ${target}`],
-    'admin.user.ban': ['🚫', `${actor} حظر حساب ${target} · banned ${target}`],
-    'admin.user.restore': ['✅', `${actor} أعاد تفعيل حساب ${target} · reactivated ${target}`],
-    'admin.user.verify': ['✔️', `${actor} وثّق حساب ${target} · verified ${target}`],
-    'admin.user.activate_trial': ['🎁', `${actor} فعّل الأسبوع المجاني لـ ${target} · activated free week for ${target}`],
-    'admin.user.role': ['🛡️', `${actor} غيّر صلاحيات ${target} إلى ${String(d.to ?? '')} · changed ${target} role to ${String(d.to ?? '')}`],
-    'admin.post.delete': ['🗑️', `${actor} حذف منشور #${String(d.postId ?? '')} · deleted post #${String(d.postId ?? '')}`],
-    'admin.report.action': ['🚩', `${actor} تعامل مع بلاغ (${String(d.targetType ?? '')} #${String(d.targetId ?? '')}): ${String(d.action ?? '').replace(/_/g, ' ')} · handled report`],
-    'admin.report.review': ['🚩', `${actor} راجع بلاغ #${String(d.reportId ?? '')} · reviewed report #${String(d.reportId ?? '')}`],
-    'admin.reports.settings': ['⚙️', `${actor} غيّر حد الإخفاء التلقائي إلى ${String(d.auto_hide_threshold ?? '')} · set auto-hide threshold`],
-    'admin.verification.approve': ['✔️', `${actor} وافق على توثيق ${target} · approved verification for ${target}`],
-    'admin.verification.reject': ['❌', `${actor} رفض طلب توثيق ${target} · rejected verification for ${target}`],
-    'admin.verification.grant': ['✔️', `${actor} منح علامة التوثيق لـ ${target} · granted badge to ${target}`],
-    'admin.verification.revoke': ['➖', `${actor} سحب علامة التوثيق من ${target} · revoked badge from ${target}`],
-    'admin.verification.settings': ['⚙️', `${actor} حدّث إعدادات التوثيق · updated verification settings`],
-    'verification.trial.start': ['🎁', `${actor} بدأ الأسبوع المجاني للتوثيق · started free verification week`],
-    'admin.audience.view': ['🎯', `${actor} عرض تقارير الجمهور والاهتمامات · viewed audience insights`],
-    'admin.user_insights.view': ['🎯', `${actor} عرض اهتمامات مستخدم · viewed user insights`],
-    'admin.audience.export': ['⬇️', `${actor} صدّر شريحة جمهور CSV · exported audience segment`],
+    'admin.user.suspend': ['⏸️', `${actor} suspended ${target}`],
+    'admin.user.ban': ['🚫', `${actor} banned ${target}`],
+    'admin.user.restore': ['✅', `${actor} reactivated ${target}`],
+    'admin.user.verify': ['✔️', `${actor} verified ${target}`],
+    'admin.user.activate_trial': ['🎁', `${actor} activated free week for ${target}`],
+    'admin.user.role': ['🛡️', `${actor} changed ${target} role to ${String(d.to ?? '')}`],
+    'admin.post.delete': ['🗑️', `${actor} deleted post #${String(d.postId ?? '')}`],
+    'admin.report.action': ['🚩', `${actor} handled report`],
+    'admin.report.review': ['🚩', `${actor} reviewed report #${String(d.reportId ?? '')}`],
+    'admin.reports.settings': ['⚙️', `${actor} set auto-hide threshold`],
+    'admin.verification.approve': ['✔️', `${actor} approved verification for ${target}`],
+    'admin.verification.reject': ['❌', `${actor} rejected verification for ${target}`],
+    'admin.verification.grant': ['✔️', `${actor} granted badge to ${target}`],
+    'admin.verification.revoke': ['➖', `${actor} revoked badge from ${target}`],
+    'admin.verification.settings': ['⚙️', `${actor} updated verification settings`],
+    'verification.trial.start': ['🎁', `${actor} started free verification week`],
+    'admin.audience.view': ['🎯', `${actor} viewed audience insights`],
+    'admin.user_insights.view': ['🎯', `${actor} viewed user insights`],
+    'admin.audience.export': ['⬇️', `${actor} exported audience segment`],
   }
   const hit = map[l.action]
   if (hit) return { icon: hit[0], text: hit[1] }
@@ -154,7 +154,7 @@ function BarChart({ title, data, color }: { title: string; data: { date: string;
         <span className={`rounded-full px-2.5 py-1 text-xs font-bold tabular-nums ring-1 ring-inset transition-all duration-200 ${sel
           ? 'bg-brand-50 text-brand-700 ring-brand-100 dark:bg-brand-500/10 dark:text-brand-300 dark:ring-brand-500/20'
           : 'bg-surface-2 text-ink-3 ring-line dark:bg-zinc-800 dark:text-zinc-400 dark:ring-zinc-700'}`}>
-          {sel ? `${sel.date} · ${fmtCount(sel.value)}` : `Total · الإجمالي ${fmtCount(total)}`}
+          {sel ? `${sel.date} · ${fmtCount(sel.value)}` : `Total ${fmtCount(total)}`}
         </span>
       </div>
       <svg viewBox={`0 0 ${W} ${H}`} className="mt-2 w-full touch-manipulation" role="img" aria-label={title}
@@ -189,7 +189,7 @@ function BarChart({ title, data, color }: { title: string; data: { date: string;
           )
         })}
       </svg>
-      <p className="text-xs faint">Peak/day · أعلى يوم: {fmtCount(peak)} · Avg/day · المتوسط: {data.length ? (total / data.length).toFixed(1) : 0} — tap a bar · دوس على عمود</p>
+      <p className="text-xs faint">Peak/day{fmtCount(peak)}{data.length ? (total / data.length).toFixed(1) : 0} — tap a bar</p>
     </div>
   )
 }
@@ -226,7 +226,7 @@ function ProgressRows({ rows }: { rows: { label: string; count: number; color: s
 
 function DashboardSkeleton() {
   return (
-    <div className="mt-6 space-y-4" role="status" aria-label="Loading dashboard · جارٍ التحميل">
+    <div className="mt-6 space-y-4" role="status" aria-label="Loading dashboard">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {Array.from({ length: 8 }).map((_, i) => (
           <div key={i} className="card animate-card-in p-4 sm:p-5" style={{ animationDelay: `${i * 55}ms` }}>
@@ -253,10 +253,10 @@ function DashboardSkeleton() {
 function InterestBars({ insights }: { insights: UserInsights }) {
   if (insights.opted_out) {
     return <p className="rounded-2xl bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
-      Opted out of personalized ads/interests · رافض التخصيص — excluded from segments/export
+      Opted out of personalized ads/interests
     </p>
   }
-  if (!insights.interests.length) return <p className="text-sm muted">No interest signals yet · لسه مفيش إشارات اهتمام</p>
+  if (!insights.interests.length) return <p className="text-sm muted">No interest signals yet</p>
   return (
     <div className="space-y-2.5">
       {insights.interests.slice(0, 10).map((interest) => (
@@ -288,18 +288,18 @@ function UserInsightsCard({ insights }: { insights: UserInsights }) {
       </div>
       <div className="mt-4 grid gap-5 lg:grid-cols-2">
         <div>
-          <h4 className="mb-3 text-sm font-black">Interests · الاهتمامات</h4>
+          <h4 className="mb-3 text-sm font-black">Interests</h4>
           <InterestBars insights={insights} />
         </div>
         <div className="space-y-4 text-sm">
           <div className="grid grid-cols-2 gap-2">
             {[
-              ['Watch minutes · دقائق مشاهدة', e.watch_minutes ?? 0],
-              ['Completion · الإكمال', `${Math.round((e.avg_completion_rate || 0) * 100)}%`],
-              ['Replays · إعادة', e.replay_count ?? 0],
-              ['Skip rate · تخطي', `${Math.round((e.skip_rate || 0) * 100)}%`],
-              ['Engagement rate · تفاعل', e.engagement_rate ?? 0],
-              ['Searches · بحث', e.searches ?? 0],
+              ['Watch minutes', e.watch_minutes ?? 0],
+              ['Completion', `${Math.round((e.avg_completion_rate || 0) * 100)}%`],
+              ['Replays', e.replay_count ?? 0],
+              ['Skip rate', `${Math.round((e.skip_rate || 0) * 100)}%`],
+              ['Engagement rate', e.engagement_rate ?? 0],
+              ['Searches', e.searches ?? 0],
             ].map(([label, value]) => (
               <div key={label} className="rounded-2xl bg-surface-2 p-3 dark:bg-zinc-800">
                 <p className="text-lg font-black tabular-nums">{value}</p>
@@ -307,11 +307,11 @@ function UserInsightsCard({ insights }: { insights: UserInsights }) {
               </div>
             ))}
           </div>
-          <p><span className="font-bold">Best times · أفضل أوقات:</span>{' '}
+          <p><span className="font-bold">Best times</span>{' '}
             {insights.best_times.length ? insights.best_times.map((t) => t.label).join(' · ') : '—'} (Cairo)</p>
-          <p><span className="font-bold">Content · المحتوى:</span>{' '}
+          <p><span className="font-bold">Content</span>{' '}
             Reels {insights.content_types.reels}% · Posts {insights.content_types.posts}% · Stories {insights.content_types.stories}%</p>
-          <p><span className="font-bold">Language · اللغة:</span>{' '}
+          <p><span className="font-bold">Language</span>{' '}
             {insights.language} (Arabic {insights.language_mix.arabic}% / English {insights.language_mix.english}%)</p>
           {!!insights.top_hashtags.length && (
             <p className="flex flex-wrap gap-1.5">
@@ -371,18 +371,18 @@ function AudiencePanel({ initialUserId }: { initialUserId?: number }) {
       a.download = 'audience-segment.csv'
       a.click()
       URL.revokeObjectURL(url)
-      toast('Segment exported · اتصدّرت الشريحة', 'success')
+      toast('Segment exported', 'success')
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Export failed', 'error')
     } finally { setExporting(false) }
   }
-  if (loading && !report) return <div className="mt-6"><Spinner label="Building audience insights · بيجهز تقارير الجمهور" /></div>
-  if (!report) return <div className="mt-6"><EmptyState title="No audience data · مفيش بيانات جمهور" /></div>
+  if (loading && !report) return <div className="mt-6"><Spinner label="Building audience insights" /></div>
+  if (!report) return <div className="mt-6"><EmptyState title="No audience data" /></div>
   return (
     <div className="mt-6 space-y-4">
       <section className="card overflow-hidden">
         <div className="bg-gradient-to-r from-brand-600 via-fuchsia-600 to-rose-500 p-5 text-white">
-          <h2 className="text-xl font-black">Audience / Insights · الجمهور والاهتمامات 🎯</h2>
+          <h2 className="text-xl font-black">Audience / Insights</h2>
           <p className="mt-1 max-w-3xl text-sm text-white/85">
             First-party interest profiles for recommendations and future ad targeting. Admin-only, audit-logged,
             never sold or shared externally. Opted-out users are excluded.
@@ -392,43 +392,43 @@ function AudiencePanel({ initialUserId }: { initialUserId?: number }) {
           </p>
         </div>
         <div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
-          <label className="text-xs font-bold">Interest · اهتمام
+          <label className="text-xs font-bold">Interest
             <select value={filters.interest} onChange={(e) => setFilters({ ...filters, interest: e.target.value })} className="input mt-1 w-full">
-              <option value="">All interests · الكل</option>
+              <option value="">All interests</option>
               {report.taxonomy.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
             </select>
           </label>
-          <label className="text-xs font-bold">Min score · أقل درجة
+          <label className="text-xs font-bold">Min score
             <input type="number" min={0} max={100} value={filters.min_score}
               onChange={(e) => setFilters({ ...filters, min_score: e.target.value })} className="input mt-1 w-full" />
           </label>
-          <label className="text-xs font-bold">Activity · النشاط
+          <label className="text-xs font-bold">Activity
             <select value={filters.activity} onChange={(e) => setFilters({ ...filters, activity: e.target.value })} className="input mt-1 w-full">
-              <option value="">Any · أي نشاط</option>
+              <option value="">Any</option>
               <option value="power">Power</option><option value="high">High</option>
               <option value="medium">Medium</option><option value="low">Low</option>
             </select>
           </label>
-          <label className="text-xs font-bold">Verified · موثق
+          <label className="text-xs font-bold">Verified
             <select value={filters.verified} onChange={(e) => setFilters({ ...filters, verified: e.target.value })} className="input mt-1 w-full">
-              <option value="">Any · الكل</option><option value="true">Verified only</option><option value="false">Not verified</option>
+              <option value="">Any</option><option value="true">Verified only</option><option value="false">Not verified</option>
             </select>
           </label>
-          <label className="text-xs font-bold">Min followers · أقل متابعين
+          <label className="text-xs font-bold">Min followers
             <input type="number" min={0} value={filters.min_followers}
               onChange={(e) => setFilters({ ...filters, min_followers: e.target.value })} className="input mt-1 w-full" />
           </label>
-          <label className="text-xs font-bold">Joined after · انضم بعد
+          <label className="text-xs font-bold">Joined after
             <input type="date" value={filters.joined_after}
               onChange={(e) => setFilters({ ...filters, joined_after: e.target.value })} className="input mt-1 w-full" />
           </label>
-          <label className="text-xs font-bold">Joined before · انضم قبل
+          <label className="text-xs font-bold">Joined before
             <input type="date" value={filters.joined_before}
               onChange={(e) => setFilters({ ...filters, joined_before: e.target.value })} className="input mt-1 w-full" />
           </label>
           <div className="flex items-end gap-2">
             <button onClick={() => load()} disabled={loading} className="btn-primary flex-1">
-              {loading ? 'Loading…' : `Preview (${report.users.length}) · معاينة`}
+              {loading ? 'Loading…' : `Preview (${report.users.length})`}
             </button>
             <button onClick={exportCsv} disabled={exporting || !report.users.length} className="btn-secondary flex-1">
               {exporting ? 'Exporting…' : '⬇ CSV'}
@@ -438,9 +438,9 @@ function AudiencePanel({ initialUserId }: { initialUserId?: number }) {
       </section>
 
       <section>
-        <h3 className="section-title">Auto segments · شرائح جاهزة</h3>
+        <h3 className="section-title">Auto segments</h3>
         {report.segments.length === 0
-          ? <p className="mt-2 text-sm muted">Segments appear as watch/interaction signals grow · الشرائح هتظهر مع نمو الإشارات</p>
+          ? <p className="mt-2 text-sm muted">Segments appear as watch/interaction signals grow</p>
           : (
             <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {report.segments.map((segment) => (
@@ -465,9 +465,9 @@ function AudiencePanel({ initialUserId }: { initialUserId?: number }) {
       {selected && <UserInsightsCard insights={selected} />}
 
       <section className="card p-4 sm:p-5">
-        <h3 className="section-title">Segment users · مستخدمين الشريحة ({report.users.length})</h3>
+        <h3 className="section-title">Segment users{report.users.length})</h3>
         {report.users.length === 0
-          ? <p className="mt-3 text-sm muted">No users match these filters · مفيش مستخدمين مطابقين</p>
+          ? <p className="mt-3 text-sm muted">No users match these filters</p>
           : (
             <ul className="mt-3 divide-y divide-line/60 dark:divide-zinc-800/70">
               {report.users.slice(0, 100).map((u) => (
@@ -490,7 +490,7 @@ function AudiencePanel({ initialUserId }: { initialUserId?: number }) {
                     )}
                   </div>
                   <button onClick={() => openUser(u.user.id)} className="btn-secondary !px-3 !py-1.5 !text-xs">
-                    Insights · الاهتمامات
+                    Insights
                   </button>
                 </li>
               ))}
@@ -584,8 +584,8 @@ export default function Admin() {
       if (n.type === 'report_new' || n.type === 'verification_request' || n.type === 'verification_trial_started') {
         setLiveFlash(n.type)
         toast(n.type === 'report_new'
-          ? '🚩 New report · بلاغ جديد — dashboard updated'
-          : '✔️ Verification activity · نشاط توثيق — dashboard updated', 'info')
+          ? '🚩 New report'
+          : '✔️ Verification activity', 'info')
         refresh()
         window.setTimeout(() => setLiveFlash(''), 4000)
       }
@@ -621,11 +621,11 @@ export default function Admin() {
 
 
   const reportAction = async (g: ReportGroup, action: string, label: string) => {
-    if (!confirm(`${label} — ${g.target_type} #${g.target_id}?\nالمراسلين هيوصلهم إشعار بالنتيجة.`)) return
+    if (!confirm(`${label} — ${g.target_type} #${g.target_id}?\nReporters will be notified of the outcome.`)) return
     setReportBusyKey(g.key + action)
     try {
       await api.adminReportAction(g.target_type, g.target_id, action)
-      toast('Done ✓ · تم، والمراسلين اتبلغوا بالنتيجة', 'success')
+      toast('Done ✓', 'success')
       loadTab('reports')
     } catch (e) { toast(e instanceof Error ? e.message : 'Action failed', 'error') }
     finally { setReportBusyKey('') }
@@ -635,7 +635,7 @@ export default function Admin() {
     <div className="mx-auto max-w-6xl px-3 py-4 animate-fade-in sm:px-4 sm:py-5">
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
-          <h1 className="page-title">Admin dashboard · لوحة التحكم</h1>
+          <h1 className="page-title">Admin dashboard</h1>
           <p className="mt-1 text-sm muted">Signed in as {displayName(user)} ({user?.role})</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -643,7 +643,7 @@ export default function Admin() {
             ? 'bg-brand-600 text-white ring-brand-600 shadow-brand'
             : 'bg-emerald-50 text-emerald-700 ring-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-900/60'}`}>
             <span className="h-2 w-2 animate-live-dot rounded-full bg-current" />
-            Live · مباشر{lastUpdated ? ` · ${lastUpdated.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : ''}
+            Live{lastUpdated ? ` · ${lastUpdated.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : ''}
           </span>
           {overview && (
             <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ring-inset ${overview.health.db === 'ok' ? 'bg-emerald-50 text-emerald-700 ring-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-900/60' : 'bg-rose-50 text-rose-700 ring-rose-100 dark:bg-rose-950/50 dark:text-rose-300 dark:ring-rose-900/60'}`}>
@@ -652,19 +652,19 @@ export default function Admin() {
             </span>
           )}
           <button onClick={() => loadTab(tab)} className="btn-secondary !px-3 !py-1.5 !text-xs active:scale-95">
-            ⟳ Refresh · تحديث
+            ⟳ Refresh
           </button>
         </div>
       </div>
 
       <div className="card no-scrollbar mt-5 flex gap-1 overflow-x-auto p-1.5">
         {([
-          ['overview', 'Overview · نظرة عامة', 0],
-          ['users', 'Users · المستخدمين', 0],
-          ...(isFullAdmin ? [['audience', 'Audience · الجمهور والاهتمامات', 0] as [Tab, string, number]] : []),
-          ['verification', 'Verification · التوثيق', overview?.kpis.verification_pending ?? 0],
-          ['reports', 'Reports · البلاغات', overview?.kpis.reports_open ?? 0],
-          ['logs', 'Logs · السجل', 0],
+          ['overview', 'Overview', 0],
+          ['users', 'Users', 0],
+          ...(isFullAdmin ? [['audience', 'Audience', 0] as [Tab, string, number]] : []),
+          ['verification', 'Verification', overview?.kpis.verification_pending ?? 0],
+          ['reports', 'Reports', overview?.kpis.reports_open ?? 0],
+          ['logs', 'Logs', 0],
         ] as [Tab, string, number][]).map(([t, label, badge]) => (
           <button key={t} onClick={() => setTab(t)} className={`tab-btn relative whitespace-nowrap ${tab === t ? 'tab-btn-active' : ''}`}>
             {label}
@@ -685,49 +685,49 @@ export default function Admin() {
                 <button onClick={() => setTab('reports')} className="card-hover flex items-center gap-3.5 p-4 text-left">
                   <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-rose-50 text-xl ring-1 ring-inset ring-rose-100 dark:bg-rose-950/50 dark:ring-rose-900/60" aria-hidden>🚩</span>
                   <span className="min-w-0">
-                    <span className="block font-bold">{overview.kpis.reports_open} open reports · بلاغات مفتوحة</span>
-                    <span className="block text-xs muted">Review the queue · راجع البلاغات ←</span>
+                    <span className="block font-bold">{overview.kpis.reports_open} open reports</span>
+                    <span className="block text-xs muted">Review the queue</span>
                   </span>
                 </button>
                 <button onClick={() => setTab('verification')} className="card-hover flex items-center gap-3.5 p-4 text-left">
                   <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-sky-50 text-xl ring-1 ring-inset ring-sky-100 dark:bg-sky-950/50 dark:ring-sky-900/60" aria-hidden>✔️</span>
                   <span className="min-w-0">
-                    <span className="block font-bold">{overview.kpis.verification_pending} verification requests · طلبات توثيق</span>
-                    <span className="block text-xs muted">Approve or reject · وافق أو ارفض ←</span>
+                    <span className="block font-bold">{overview.kpis.verification_pending} verification requests</span>
+                    <span className="block text-xs muted">Approve or reject</span>
                   </span>
                 </button>
               </div>
             )}
 
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-              <KpiCard index={0} icon="👥" label="Total users · المستخدمين" value={overview.kpis.users_total} sub={`${fmtCount(overview.kpis.users_active)} active · نشط`}
+              <KpiCard index={0} icon="👥" label="Total users" value={overview.kpis.users_total} sub={`${fmtCount(overview.kpis.users_active)} active`}
                 delta={overview.deltas?.users} spark={overview.series.slice(-14).map((d) => d.signups)} sparkColor="#6366f1" onClick={() => setTab('users')} />
-              <KpiCard index={1} icon="✨" label="New today · جداد النهارده" value={overview.kpis.new_users_today} sub={`${fmtCount(overview.kpis.new_users_week)} this week · الأسبوع ده`}
+              <KpiCard index={1} icon="✨" label="New today" value={overview.kpis.new_users_today} sub={`${fmtCount(overview.kpis.new_users_week)} this week`}
                 spark={overview.series.slice(-14).map((d) => d.signups)} sparkColor="#8b5cf6" />
-              <KpiCard index={2} icon="📝" label="Posts · المنشورات" value={overview.kpis.posts} sub={`${fmtCount(overview.kpis.videos)} videos/reels · فيديو`}
+              <KpiCard index={2} icon="📝" label="Posts" value={overview.kpis.posts} sub={`${fmtCount(overview.kpis.videos)} videos/reels`}
                 delta={overview.deltas?.posts} spark={overview.series.slice(-14).map((d) => d.posts)} sparkColor="#10b981" />
-              <KpiCard index={3} icon="💬" label="Comments · التعليقات" value={overview.kpis.comments}
+              <KpiCard index={3} icon="💬" label="Comments" value={overview.kpis.comments}
                 delta={overview.deltas?.comments} spark={overview.series.slice(-14).map((d) => d.comments ?? 0)} sparkColor="#0ea5e9" />
-              <KpiCard index={4} icon="❤️" label="Likes · الإعجاب" value={overview.kpis.likes}
+              <KpiCard index={4} icon="❤️" label="Likes" value={overview.kpis.likes}
                 delta={overview.deltas?.likes} spark={overview.series.slice(-14).map((d) => d.likes ?? 0)} sparkColor="#f43f5e" />
-              <KpiCard index={5} icon="🚩" label="Open reports · بلاغات مفتوحة" value={overview.kpis.reports_open} onClick={() => setTab('reports')} />
-              <KpiCard index={6} icon="✔️" label="Verification pending · توثيق منتظر" value={overview.kpis.verification_pending} sub={`${fmtCount(overview.kpis.trials_active)} free weeks active · أسبوع مجاني شغال`} onClick={() => setTab('verification')} />
-              <KpiCard index={7} icon="🟢" label="Active sessions · جلسات نشطة" value={overview.kpis.sessions_active} sub={`${fmtCount(overview.kpis.groups)} groups · مجموعة`} />
+              <KpiCard index={5} icon="🚩" label="Open reports" value={overview.kpis.reports_open} onClick={() => setTab('reports')} />
+              <KpiCard index={6} icon="✔️" label="Verification pending" value={overview.kpis.verification_pending} sub={`${fmtCount(overview.kpis.trials_active)} free weeks active`} onClick={() => setTab('verification')} />
+              <KpiCard index={7} icon="🟢" label="Active sessions" value={overview.kpis.sessions_active} sub={`${fmtCount(overview.kpis.groups)} groups`} />
             </div>
 
             <section className="card p-4 sm:p-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="section-title">Growth · النمو</h2>
+                <h2 className="section-title">Growth</h2>
                 <div className="flex gap-1">
                   {([7, 30] as const).map((r) => (
-                    <button key={r} onClick={() => setChartRange(r)} className={`tab-btn !px-3 !py-1.5 text-xs ${chartRange === r ? 'tab-btn-active' : ''}`}>{r} days · {r} يوم</button>
+                    <button key={r} onClick={() => setChartRange(r)} className={`tab-btn !px-3 !py-1.5 text-xs ${chartRange === r ? 'tab-btn-active' : ''}`}>{r} days</button>
                   ))}
                 </div>
               </div>
               <div className="mt-4 grid gap-6 lg:grid-cols-2">
-                <BarChart key={`signups-${chartRange}`} title="Signups · تسجيلات جديدة" color="#6366f1"
+                <BarChart key={`signups-${chartRange}`} title="Signups" color="#6366f1"
                   data={overview.series.slice(-chartRange).map((d) => ({ date: d.date, value: d.signups }))} />
-                <BarChart key={`posts-${chartRange}`} title="Posts · منشورات" color="#10b981"
+                <BarChart key={`posts-${chartRange}`} title="Posts" color="#10b981"
                   data={overview.series.slice(-chartRange).map((d) => ({ date: d.date, value: d.posts }))} />
               </div>
             </section>
@@ -735,11 +735,11 @@ export default function Admin() {
             <div className="grid gap-4 lg:grid-cols-3">
               <section className="card animate-card-in p-4 sm:p-5" style={{ animationDelay: '120ms' }}>
                 <div className="flex items-center justify-between gap-2">
-                  <h2 className="section-title">🚩 Reports by category · البلاغات حسب النوع</h2>
+                  <h2 className="section-title">🚩 Reports by category</h2>
                   <button onClick={() => setTab('reports')} className="text-xs font-semibold text-brand-600 hover:underline dark:text-brand-300">Open ←</button>
                 </div>
                 {(overview.reports_by_category?.length ?? 0) === 0
-                  ? <p className="mt-3 text-sm muted">No open reports 🎉 · مفيش بلاغات مفتوحة</p>
+                  ? <p className="mt-3 text-sm muted">No open reports 🎉</p>
                   : <ProgressRows rows={(overview.reports_by_category ?? []).map((r, i) => ({
                       label: r.category.replace(/_/g, ' '), count: r.count,
                       color: ['#f43f5e', '#f59e0b', '#8b5cf6', '#0ea5e9', '#10b981', '#6366f1'][i % 6],
@@ -749,29 +749,29 @@ export default function Admin() {
 
               <section className="card animate-card-in p-4 sm:p-5" style={{ animationDelay: '180ms' }}>
                 <div className="flex items-center justify-between gap-2">
-                  <h2 className="section-title">✔️ Verification · التوثيق</h2>
+                  <h2 className="section-title">✔️ Verification</h2>
                   <button onClick={() => setTab('verification')} className="text-xs font-semibold text-brand-600 hover:underline dark:text-brand-300">Open ←</button>
                 </div>
                 <ProgressRows rows={[
-                  { label: 'Pending · منتظر', count: overview.verification?.pending ?? overview.kpis.verification_pending, color: '#f59e0b', onClick: () => setTab('verification') },
-                  { label: 'Free week active · أسبوع مجاني شغال', count: overview.verification?.trials_active ?? overview.kpis.trials_active, color: '#0ea5e9' },
-                  { label: 'Approved · اتوافق', count: overview.verification?.approved ?? 0, color: '#10b981' },
-                  { label: 'Rejected · اترفض', count: overview.verification?.rejected ?? 0, color: '#f43f5e' },
-                  { label: 'Verified accounts · حسابات موثقة', count: overview.verification?.verified_total ?? 0, color: '#6366f1' },
+                  { label: 'Pending', count: overview.verification?.pending ?? overview.kpis.verification_pending, color: '#f59e0b', onClick: () => setTab('verification') },
+                  { label: 'Free week active', count: overview.verification?.trials_active ?? overview.kpis.trials_active, color: '#0ea5e9' },
+                  { label: 'Approved', count: overview.verification?.approved ?? 0, color: '#10b981' },
+                  { label: 'Rejected', count: overview.verification?.rejected ?? 0, color: '#f43f5e' },
+                  { label: 'Verified accounts', count: overview.verification?.verified_total ?? 0, color: '#6366f1' },
                 ]} />
                 <p className="mt-3 text-xs muted">
-                  Price · السعر: <span className="font-bold text-ink dark:text-zinc-100">{overview.verification?.price || '—'}</span>
+                  Price<span className="font-bold text-ink dark:text-zinc-100">{overview.verification?.price || '—'}</span>
                   {overview.verification?.revenue_estimate != null && (
-                    <> · Est. revenue · إيراد تقديري: <span className="font-bold text-emerald-600 dark:text-emerald-400">{fmtCount(overview.verification.revenue_estimate)}</span></>
+                    <><span className="font-bold text-emerald-600 dark:text-emerald-400">{fmtCount(overview.verification.revenue_estimate)}</span></>
                   )}
-                  {' '}· Trials used · تجارب مستخدمة: {fmtCount(overview.verification?.trials_total ?? 0)}
+                  {' '}{fmtCount(overview.verification?.trials_total ?? 0)}
                 </p>
               </section>
 
               <section className="card animate-card-in p-4 sm:p-5" style={{ animationDelay: '240ms' }}>
-                <h2 className="section-title">🔥 Top content · أعلى المحتوى</h2>
+                <h2 className="section-title">🔥 Top content</h2>
                 {(overview.top_content?.length ?? 0) === 0
-                  ? <p className="mt-3 text-sm muted">No posts yet. · لسه مفيش منشورات</p>
+                  ? <p className="mt-3 text-sm muted">No posts yet.</p>
                   : (
                     <ul className="mt-3 space-y-2">
                       {(overview.top_content ?? []).map((post, i) => (
@@ -783,7 +783,7 @@ export default function Admin() {
                               ? <img src={mediaUrl(post.image_url)} alt="" className="h-11 w-11 shrink-0 rounded-xl object-cover ring-1 ring-black/5 dark:ring-white/10" />
                               : <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-lg dark:bg-zinc-800" aria-hidden>{post.media_type === 'video' ? '🎬' : '📝'}</span>}
                             <span className="min-w-0 flex-1">
-                              <span className="block truncate text-sm font-semibold">{post.caption || '(no caption · بدون نص)'}</span>
+                              <span className="block truncate text-sm font-semibold">{post.caption || '(no caption'}</span>
                               <span className="block truncate text-xs muted">
                                 {post.author ? `@${post.author.username}` : ''} · ❤️ {fmtCount(post.likes)} · 💬 {fmtCount(post.comments)} · 👁 {fmtCount(post.view_count)}
                               </span>
@@ -800,11 +800,11 @@ export default function Admin() {
               <section className="card animate-card-in overflow-hidden">
                 <div className="flex flex-wrap items-center justify-between gap-2 bg-gradient-to-r from-brand-600 to-fuchsia-600 px-5 py-4 text-white">
                   <div>
-                    <h2 className="font-black">🤖 Recommendation algorithm · خوارزمية التوصية</h2>
-                    <p className="text-xs text-white/80">For You ranking signals, last 7 days · إشارات ترتيب For You آخر 7 أيام</p>
+                    <h2 className="font-black">🤖 Recommendation algorithm</h2>
+                    <p className="text-xs text-white/80">For You ranking signals, last 7 days</p>
                   </div>
                   <button onClick={() => setTab('audience')} className="rounded-full bg-white px-4 py-2 text-xs font-black text-brand-700">
-                    Audience insights · الجمهور
+                    Audience insights
                   </button>
                 </div>
                 <div className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-3 lg:grid-cols-6">
@@ -839,26 +839,26 @@ export default function Admin() {
             <div className="grid gap-4 lg:grid-cols-5">
               <section className="card p-4 sm:p-5 lg:col-span-3">
                 <div className="flex items-center justify-between gap-2">
-                  <h2 className="section-title">Recent activity · آخر النشاط</h2>
-                  <button onClick={() => setTab('logs')} className="text-xs font-semibold text-brand-600 hover:underline dark:text-brand-300">All logs · كل السجل ←</button>
+                  <h2 className="section-title">Recent activity</h2>
+                  <button onClick={() => setTab('logs')} className="text-xs font-semibold text-brand-600 hover:underline dark:text-brand-300">All logs</button>
                 </div>
                 {overview.recent_activity.length === 0
-                  ? <p className="mt-3 text-sm muted">No admin activity yet. · لسه مفيش نشاط إداري.</p>
+                  ? <p className="mt-3 text-sm muted">No admin activity yet.</p>
                   : <ul className="mt-1 divide-y divide-line/60 dark:divide-zinc-800/70">{overview.recent_activity.map((l) => <LogRow key={l.id} l={l} />)}</ul>}
               </section>
               <section className="card p-4 sm:p-5 lg:col-span-2">
-                <h2 className="section-title">Quick actions · إجراءات سريعة</h2>
+                <h2 className="section-title">Quick actions</h2>
                 <div className="mt-3 grid gap-2">
-                  <button onClick={() => setTab('reports')} className="btn-secondary justify-start">🚩 Review reports · مراجعة البلاغات{overview.kpis.reports_open ? ` (${overview.kpis.reports_open})` : ''}</button>
-                  <button onClick={() => setTab('verification')} className="btn-secondary justify-start">✔️ Verification queue · طلبات التوثيق{overview.kpis.verification_pending ? ` (${overview.kpis.verification_pending})` : ''}</button>
-                  <button onClick={() => setTab('users')} className="btn-secondary justify-start">👥 Manage users · إدارة المستخدمين</button>
-                  <button onClick={() => setTab('logs')} className="btn-secondary justify-start">🧾 Audit logs · سجل الإجراءات</button>
+                  <button onClick={() => setTab('reports')} className="btn-secondary justify-start">🚩 Review reports{overview.kpis.reports_open ? ` (${overview.kpis.reports_open})` : ''}</button>
+                  <button onClick={() => setTab('verification')} className="btn-secondary justify-start">✔️ Verification queue{overview.kpis.verification_pending ? ` (${overview.kpis.verification_pending})` : ''}</button>
+                  <button onClick={() => setTab('users')} className="btn-secondary justify-start">👥 Manage users</button>
+                  <button onClick={() => setTab('logs')} className="btn-secondary justify-start">🧾 Audit logs</button>
                 </div>
-                <h3 className="mt-5 text-sm font-semibold">System health · حالة النظام</h3>
+                <h3 className="mt-5 text-sm font-semibold">System health</h3>
                 <ul className="mt-2 space-y-1.5 text-sm">
                   <li className="flex items-center gap-2"><span className="h-2 w-2 rounded-full bg-emerald-500" /> API: {overview.health.api}</li>
-                  <li className="flex items-center gap-2"><span className={`h-2 w-2 rounded-full ${overview.health.db === 'ok' ? 'bg-emerald-500' : 'bg-rose-500'}`} /> Database · قاعدة البيانات: {overview.health.db}</li>
-                  <li className="muted">Uptime · وقت التشغيل: {Math.floor(overview.health.uptime_seconds / 3600)}h {Math.floor((overview.health.uptime_seconds % 3600) / 60)}m</li>
+                  <li className="flex items-center gap-2"><span className={`h-2 w-2 rounded-full ${overview.health.db === 'ok' ? 'bg-emerald-500' : 'bg-rose-500'}`} /> Database{overview.health.db}</li>
+                  <li className="muted">Uptime{Math.floor(overview.health.uptime_seconds / 3600)}h {Math.floor((overview.health.uptime_seconds % 3600) / 60)}m</li>
                 </ul>
               </section>
             </div>
@@ -867,12 +867,12 @@ export default function Admin() {
           <div className="mt-6 space-y-3">
             <div className="card flex flex-wrap items-center gap-2.5 p-3.5">
               <input value={userSearch} onChange={(e) => setUserSearch(e.target.value)}
-                placeholder="Search name, @username, email… · ابحث…"
+                placeholder="Search name, @username, email…"
                 className="input min-w-0 flex-1 !py-2 text-sm" aria-label="Search users" />
               <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
                 <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)}
                   className="h-4 w-4 rounded accent-brand-600" />
-                Show deleted · إظهار المحذوفين
+                Show deleted
               </label>
             </div>
             {users
@@ -890,34 +890,34 @@ export default function Admin() {
                         <NameWithBadge user={u} />
                       </Link>
                       <p className="truncate text-xs muted">@{u.username}{u.email ? ` · ${u.email}` : ''}</p>
-                      <p className="mt-0.5 text-xs faint">Joined · انضم {timeAgo(u.created_at)}</p>
+                      <p className="mt-0.5 text-xs faint">Joined{timeAgo(u.created_at)}</p>
                     </div>
                     <div className="flex shrink-0 flex-col items-end gap-1.5">
                       <span className="inline-flex items-center gap-1 rounded-full bg-brand-50 px-2.5 py-1 text-xs font-semibold capitalize text-brand-700 ring-1 ring-inset ring-brand-100 dark:bg-brand-500/10 dark:text-brand-300 dark:ring-brand-500/20">{u.role}{u.is_verified ? ' ✓' : ''}</span>
                       <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset ${u.deleted_at ? 'bg-zinc-100 text-zinc-600 ring-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700' : u.is_banned ? 'bg-rose-50 text-rose-700 ring-rose-100 dark:bg-rose-950/50 dark:text-rose-300 dark:ring-rose-900/60' : u.is_active ? 'bg-emerald-50 text-emerald-700 ring-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-900/60' : 'bg-amber-50 text-amber-700 ring-amber-100 dark:bg-amber-950/50 dark:text-amber-300 dark:ring-amber-900/60'}`}>
                         <span className="h-1.5 w-1.5 rounded-full bg-current" />
-                        {u.deleted_at ? 'Deleted · محذوف' : u.is_banned ? 'Banned · محظور' : u.is_active ? 'Active · نشط' : 'Suspended · موقوف'}
+                        {u.deleted_at ? 'Deleted' : u.is_banned ? 'Banned' : u.is_active ? 'Active' : 'Suspended'}
                       </span>
                     </div>
                   </div>
                   {!u.deleted_at && (
                     <div className="mt-3 flex flex-wrap gap-1.5">
-                      {!u.is_verified && <button onClick={() => userAction(u, 'verify')} className="rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-100 transition-all hover:bg-emerald-100 active:scale-95 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-900/60">Verify · توثيق</button>}
-                      {!!u.is_verified && <button onClick={() => userAction(u, 'revoke')} className="rounded-full bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-700 ring-1 ring-inset ring-sky-100 transition-all hover:bg-sky-100 active:scale-95 dark:bg-sky-950/60 dark:text-sky-300 dark:ring-sky-900/60">Revoke badge · سحب العلامة</button>}
-                      {u.is_active && !u.is_banned && <button onClick={() => userAction(u, 'suspend')} className="rounded-full bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-700 ring-1 ring-inset ring-amber-100 transition-all hover:bg-amber-100 active:scale-95 dark:bg-amber-950/60 dark:text-amber-300 dark:ring-amber-900/60">Suspend · إيقاف</button>}
-                      {!u.is_banned && <button onClick={() => userAction(u, 'ban')} className="rounded-full bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 ring-1 ring-inset ring-rose-100 transition-all hover:bg-rose-100 active:scale-95 dark:bg-rose-950/60 dark:text-rose-300 dark:ring-rose-900/60">Ban · حظر</button>}
-                      {(u.is_banned || !u.is_active) && <button onClick={() => userAction(u, 'restore')} className="rounded-full bg-surface-2 px-3 py-1.5 text-xs font-semibold text-ink-2 ring-1 ring-inset ring-line transition-all hover:bg-zinc-200/70 active:scale-95 dark:bg-zinc-800 dark:text-zinc-200 dark:ring-zinc-700">Restore · إعادة تفعيل</button>}
-                      <Link to={`/profile/${u.username}`} className="rounded-full bg-surface-2 px-3 py-1.5 text-xs font-semibold text-ink-2 ring-1 ring-inset ring-line transition-all hover:bg-zinc-200/70 active:scale-95 dark:bg-zinc-800 dark:text-zinc-200 dark:ring-zinc-700">Profile · البروفايل</Link>
+                      {!u.is_verified && <button onClick={() => userAction(u, 'verify')} className="rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-100 transition-all hover:bg-emerald-100 active:scale-95 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-900/60">Verify</button>}
+                      {!!u.is_verified && <button onClick={() => userAction(u, 'revoke')} className="rounded-full bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-700 ring-1 ring-inset ring-sky-100 transition-all hover:bg-sky-100 active:scale-95 dark:bg-sky-950/60 dark:text-sky-300 dark:ring-sky-900/60">Revoke badge</button>}
+                      {u.is_active && !u.is_banned && <button onClick={() => userAction(u, 'suspend')} className="rounded-full bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-700 ring-1 ring-inset ring-amber-100 transition-all hover:bg-amber-100 active:scale-95 dark:bg-amber-950/60 dark:text-amber-300 dark:ring-amber-900/60">Suspend</button>}
+                      {!u.is_banned && <button onClick={() => userAction(u, 'ban')} className="rounded-full bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 ring-1 ring-inset ring-rose-100 transition-all hover:bg-rose-100 active:scale-95 dark:bg-rose-950/60 dark:text-rose-300 dark:ring-rose-900/60">Ban</button>}
+                      {(u.is_banned || !u.is_active) && <button onClick={() => userAction(u, 'restore')} className="rounded-full bg-surface-2 px-3 py-1.5 text-xs font-semibold text-ink-2 ring-1 ring-inset ring-line transition-all hover:bg-zinc-200/70 active:scale-95 dark:bg-zinc-800 dark:text-zinc-200 dark:ring-zinc-700">Restore</button>}
+                      <Link to={`/profile/${u.username}`} className="rounded-full bg-surface-2 px-3 py-1.5 text-xs font-semibold text-ink-2 ring-1 ring-inset ring-line transition-all hover:bg-zinc-200/70 active:scale-95 dark:bg-zinc-800 dark:text-zinc-200 dark:ring-zinc-700">Profile</Link>
                       {isFullAdmin && (
                         <Link to={`/admin?tab=audience&user=${u.id}`} className="rounded-full bg-fuchsia-50 px-3 py-1.5 text-xs font-semibold text-fuchsia-700 ring-1 ring-inset ring-fuchsia-100 transition-all hover:bg-fuchsia-100 active:scale-95 dark:bg-fuchsia-950/60 dark:text-fuchsia-300 dark:ring-fuchsia-900/60">
-                          🎯 Insights · الاهتمامات
+                          🎯 Insights
                         </Link>
                       )}
                     </div>
                   )}
                 </div>
               ))}
-            {users.length === 0 && <EmptyState title="No users · مفيش مستخدمين" />}
+            {users.length === 0 && <EmptyState title="No users" />}
           </div>
         ) : tab === 'audience' && isFullAdmin ? (
           <AudiencePanel initialUserId={Number(searchParams.get('user')) || undefined} />
@@ -925,32 +925,32 @@ export default function Admin() {
           <div className="mt-6 space-y-4">
             <section className="card p-5">
               <h2 className="section-title flex items-center gap-2"><VerifiedBadge size={20} /> Verification price & payment instructions</h2>
-              <p className="mt-1 text-sm muted">دي اللي هتظهر للمستخدمين في صفحة طلب التوثيق. حط السعر ورقم فودافون كاش / إنستاباي بتاعك هنا.</p>
+              <p className="mt-1 text-sm muted">This is what users see on the verification request page. Put your price and Vodafone Cash / InstaPay number here.</p>
               <label className="mt-4 block text-sm">
-                <span className="font-medium">Price · السعر</span>
+                <span className="font-medium">Price</span>
                 <input value={verifPrice} onChange={(e) => setVerifPrice(e.target.value)} maxLength={200}
-                  placeholder="مثال: 100 جنيه / شهر · e.g. 100 EGP" className="input mt-1.5 w-full" />
+                  placeholder="e.g. 100 EGP" className="input mt-1.5 w-full" />
               </label>
               <label className="mt-3 block text-sm">
-                <span className="font-medium">Payment instructions · تعليمات الدفع</span>
+                <span className="font-medium">Payment instructions</span>
                 <textarea value={verifInstructions} onChange={(e) => setVerifInstructions(e.target.value)} rows={4} maxLength={4000}
-                  placeholder={'حوّل على فودافون كاش / إنستاباي على الرقم: …\nوبعدين ابعت الطلب مع رقم العملية.'}
+                  placeholder={'Send payment via Vodafone Cash / InstaPay to: …\nThen submit the request with the transaction number.'}
                   className="input mt-1.5 w-full" />
               </label>
               <label className="mt-4 flex cursor-pointer items-center justify-between gap-3 text-sm">
-                <span className="font-medium">Show verified-badge promo in feed · إظهار إعلان التوثيق في الصفحة الرئيسية</span>
+                <span className="font-medium">Show verified-badge promo in feed</span>
                 <input type="checkbox" checked={promoEnabled} onChange={(e) => setPromoEnabled(e.target.checked)}
                   className="relative h-6 w-11 shrink-0 cursor-pointer appearance-none rounded-full bg-zinc-300 transition-colors duration-200 checked:bg-brand-600 dark:bg-zinc-700 dark:checked:bg-brand-500 after:absolute after:left-0.5 after:top-0.5 after:h-5 after:w-5 after:rounded-full after:bg-white after:shadow after:transition-transform after:duration-200 checked:after:translate-x-5" />
               </label>
               <label className="mt-4 flex cursor-pointer items-center justify-between gap-3 text-sm">
-                <span className="font-medium">Free 7-day verification week · الأسبوع المجاني للتوثيق (مرة واحدة لكل حساب)</span>
+                <span className="font-medium">Free 7-day verification week</span>
                 <input type="checkbox" checked={trialEnabled} onChange={(e) => setTrialEnabled(e.target.checked)}
                   className="relative h-6 w-11 shrink-0 cursor-pointer appearance-none rounded-full bg-zinc-300 transition-colors duration-200 checked:bg-brand-600 dark:bg-zinc-700 dark:checked:bg-brand-500 after:absolute after:left-0.5 after:top-0.5 after:h-5 after:w-5 after:rounded-full after:bg-white after:shadow after:transition-transform after:duration-200 checked:after:translate-x-5" />
               </label>
               <label className="mt-3 block text-sm">
-                <span className="font-medium">Promo headline (optional) · عنوان الإعلان (اختياري)</span>
+                <span className="font-medium">Promo headline (optional)</span>
                 <input value={promoHeadline} onChange={(e) => setPromoHeadline(e.target.value)} maxLength={200}
-                  placeholder="Get your verified badge · احصل على علامة التوثيق" className="input mt-1.5 w-full" />
+                  placeholder="Get your verified badge" className="input mt-1.5 w-full" />
               </label>
               <button
                 disabled={verifBusy}
@@ -1015,12 +1015,12 @@ export default function Admin() {
               ))}
 
             <section className="card p-5">
-              <h2 className="section-title flex items-center gap-2"><VerifiedBadge size={20} /> Free-week trials · الأسبوع المجاني</h2>
+              <h2 className="section-title flex items-center gap-2"><VerifiedBadge size={20} /> Free-week trials</h2>
               <p className="mt-1 text-sm muted">
-                {trialUsers.filter((u) => u.trial?.active).length} active now · شغالين دلوقتي — العلامة بتتشال تلقائيًا بعد 7 أيام لو مدفعوش.
+                {trialUsers.filter((u) => u.trial?.active).length} active now
               </p>
               {trialUsers.length === 0
-                ? <p className="mt-3 text-sm muted">No one has used the free week yet. · لسه محدش استخدم الأسبوع المجاني.</p>
+                ? <p className="mt-3 text-sm muted">No one has used the free week yet.</p>
                 : (
                   <ul className="mt-3 divide-y divide-line/60 dark:divide-zinc-800/70">
                     {trialUsers.map((u) => (
@@ -1033,10 +1033,10 @@ export default function Admin() {
                           <p className="truncate text-xs muted">@{u.username} · {u.email}</p>
                         </div>
                         {u.verified_permanent
-                          ? <span className="shrink-0 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-900/60">Verified ✓ موثّق</span>
+                          ? <span className="shrink-0 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-900/60">Verified ✓</span>
                           : u.trial?.active
-                            ? <span className="shrink-0 rounded-full bg-sky-50 px-2.5 py-1 text-xs font-semibold text-sky-700 ring-1 ring-inset ring-sky-100 dark:bg-sky-950/50 dark:text-sky-300 dark:ring-sky-900/60">Free week · باقي {u.trial.days_left} يوم</span>
-                            : <span className="shrink-0 rounded-full bg-surface-2 px-2.5 py-1 text-xs font-semibold muted ring-1 ring-inset ring-line dark:bg-zinc-800 dark:ring-zinc-700">Trial ended · خلص</span>}
+                            ? <span className="shrink-0 rounded-full bg-sky-50 px-2.5 py-1 text-xs font-semibold text-sky-700 ring-1 ring-inset ring-sky-100 dark:bg-sky-950/50 dark:text-sky-300 dark:ring-sky-900/60">Free week · {u.trial.days_left}d left</span>
+                            : <span className="shrink-0 rounded-full bg-surface-2 px-2.5 py-1 text-xs font-semibold muted ring-1 ring-inset ring-line dark:bg-zinc-800 dark:ring-zinc-700">Trial ended</span>}
                       </li>
                     ))}
                   </ul>
@@ -1050,39 +1050,39 @@ export default function Admin() {
                 {(['open', 'actioned', 'dismissed'] as const).map((st) => (
                   <button key={st} onClick={() => setReportStatus(st)}
                     className={`tab-btn capitalize ${reportStatus === st ? 'tab-btn-active' : ''}`}>
-                    {st === 'open' ? 'Open · مفتوحة' : st === 'actioned' ? 'Actioned · اتخذ إجراء' : 'Dismissed · مرفوضة'}
+                    {st === 'open' ? 'Open' : st === 'actioned' ? 'Actioned' : 'Dismissed'}
                   </button>
                 ))}
                 <select value={reportType} onChange={(e) => setReportType(e.target.value)} className="input !w-auto !py-2 text-sm" aria-label="Report type filter">
-                  <option value="">All types · كل الأنواع</option>
-                  <option value="user">Accounts · حسابات</option>
-                  <option value="post">Posts · منشورات</option>
-                  <option value="video">Videos/Reels · فيديوهات</option>
-                  <option value="comment">Comments · تعليقات</option>
-                  <option value="story">Stories · قصص</option>
-                  <option value="group">Groups · مجموعات</option>
-                  <option value="message">Messages · رسائل</option>
+                  <option value="">All types</option>
+                  <option value="user">Accounts</option>
+                  <option value="post">Posts</option>
+                  <option value="video">Videos/Reels</option>
+                  <option value="comment">Comments</option>
+                  <option value="story">Stories</option>
+                  <option value="group">Groups</option>
+                  <option value="message">Messages</option>
                 </select>
               </div>
               <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
-                <span className="font-medium">Auto-hide after · إخفاء تلقائي بعد</span>
+                <span className="font-medium">Auto-hide after</span>
                 <input type="number" min={2} max={1000} value={autoHideThreshold}
                   onChange={(e) => setAutoHideThreshold(Number(e.target.value))}
                   className="input !w-24 !py-1.5 text-center" aria-label="Auto-hide threshold" />
-                <span className="muted">reports from different people · بلاغات من ناس مختلفة</span>
+                <span className="muted">reports from different people</span>
                 <button className="btn-secondary !px-3 !py-1.5 !text-xs"
                   onClick={async () => {
                     try {
                       const r = await api.updateAdminReportSettings(autoHideThreshold)
                       setAutoHideThreshold(r.auto_hide_threshold)
-                      toast('Saved ✓ · اتحفظ', 'success')
+                      toast('Saved ✓', 'success')
                     } catch (e) { toast(e instanceof Error ? e.message : 'Save failed', 'error') }
-                  }}>Save · حفظ</button>
+                  }}>Save</button>
               </div>
             </section>
 
             {reportGroups.length === 0
-              ? <EmptyState title="No reports · مفيش بلاغات" body="Reports from users will queue here, grouped by content. · بلاغات المستخدمين هتظهر هنا مجمّعة حسب المحتوى." />
+              ? <EmptyState title="No reports" body="Reports from users will queue here, grouped by content." />
               : reportGroups.map((g) => (
                 <div key={g.key} className="card-hover p-5">
                   <div className="flex items-start gap-3.5">
@@ -1099,11 +1099,11 @@ export default function Admin() {
                         <span className="rounded-full bg-surface-2 px-2.5 py-0.5 text-xs font-semibold capitalize ring-1 ring-inset ring-line dark:bg-zinc-800 dark:ring-zinc-700">{g.target_type} #{g.target_id}</span>
                         {g.auto_flagged && (
                           <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-700 ring-1 ring-inset ring-amber-100 dark:bg-amber-950/50 dark:text-amber-300 dark:ring-amber-900/60">
-                            ⚠️ Auto-hidden · اتخفى تلقائيًا
+                            ⚠️ Auto-hidden
                           </span>
                         )}
                         {g.preview?.moderation_hidden && !g.auto_flagged && (
-                          <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-700 ring-1 ring-inset ring-amber-100 dark:bg-amber-950/50 dark:text-amber-300 dark:ring-amber-900/60">Hidden · مخفي</span>
+                          <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-700 ring-1 ring-inset ring-amber-100 dark:bg-amber-950/50 dark:text-amber-300 dark:ring-amber-900/60">Hidden</span>
                         )}
                       </div>
                       {g.preview ? (
@@ -1111,7 +1111,7 @@ export default function Admin() {
                           {g.preview.title}
                         </Link>
                       ) : (
-                        <p className="mt-1.5 font-semibold muted">Content deleted · المحتوى اتحذف</p>
+                        <p className="mt-1.5 font-semibold muted">Content deleted</p>
                       )}
                       {g.owner && (
                         <p className="mt-0.5 flex items-center gap-1.5 text-xs muted">
@@ -1130,7 +1130,7 @@ export default function Admin() {
                   </div>
 
                   <details className="mt-3 rounded-2xl bg-surface-2/60 px-4 py-3 ring-1 ring-inset ring-line/60 dark:bg-white/[0.03] dark:ring-zinc-800">
-                    <summary className="cursor-pointer text-sm font-semibold">Reports · البلاغات ({g.reports.length})</summary>
+                    <summary className="cursor-pointer text-sm font-semibold">Reports{g.reports.length})</summary>
                     <ul className="mt-2.5 space-y-2.5">
                       {g.reports.map((r) => (
                         <li key={r.id} className="flex items-start gap-2.5 text-sm">
@@ -1147,36 +1147,36 @@ export default function Admin() {
 
                   {reportStatus === 'open' && (
                     <div className="mt-3.5 flex flex-wrap gap-2">
-                      <button disabled={!!reportBusyKey} onClick={() => reportAction(g, 'dismiss', 'Dismiss reports · رفض البلاغات')}
-                        className="btn-secondary !px-3 !py-1.5 !text-xs disabled:opacity-50">Dismiss · رفض</button>
+                      <button disabled={!!reportBusyKey} onClick={() => reportAction(g, 'dismiss', 'Dismiss reports')}
+                        className="btn-secondary !px-3 !py-1.5 !text-xs disabled:opacity-50">Dismiss</button>
                       {g.target_type !== 'user' && (
-                        <button disabled={!!reportBusyKey} onClick={() => reportAction(g, 'remove_content', 'Remove/hide content · إخفاء المحتوى')}
-                          className="btn-danger !px-3 !py-1.5 !text-xs disabled:opacity-50">Remove content · حذف المحتوى</button>
+                        <button disabled={!!reportBusyKey} onClick={() => reportAction(g, 'remove_content', 'Remove/hide content')}
+                          className="btn-danger !px-3 !py-1.5 !text-xs disabled:opacity-50">Remove content</button>
                       )}
                       {g.preview?.moderation_hidden && (
-                        <button disabled={!!reportBusyKey} onClick={() => reportAction(g, 'restore_content', 'Restore content · استرجاع المحتوى')}
-                          className="btn-secondary !px-3 !py-1.5 !text-xs disabled:opacity-50">Restore · استرجاع</button>
+                        <button disabled={!!reportBusyKey} onClick={() => reportAction(g, 'restore_content', 'Restore content')}
+                          className="btn-secondary !px-3 !py-1.5 !text-xs disabled:opacity-50">Restore</button>
                       )}
-                      <button disabled={!!reportBusyKey} onClick={() => reportAction(g, 'warn_user', 'Warn user · تحذير المستخدم')}
-                        className="btn-secondary !px-3 !py-1.5 !text-xs disabled:opacity-50">Warn user · تحذير</button>
-                      <button disabled={!!reportBusyKey} onClick={() => reportAction(g, 'suspend_user', 'Suspend user · إيقاف الحساب')}
-                        className="btn-secondary !px-3 !py-1.5 !text-xs !text-amber-700 disabled:opacity-50 dark:!text-amber-300">Suspend · إيقاف</button>
-                      <button disabled={!!reportBusyKey} onClick={() => reportAction(g, 'ban_user', 'Ban user · حظر الحساب')}
-                        className="btn-danger !px-3 !py-1.5 !text-xs disabled:opacity-50">Ban · حظر</button>
+                      <button disabled={!!reportBusyKey} onClick={() => reportAction(g, 'warn_user', 'Warn user')}
+                        className="btn-secondary !px-3 !py-1.5 !text-xs disabled:opacity-50">Warn user</button>
+                      <button disabled={!!reportBusyKey} onClick={() => reportAction(g, 'suspend_user', 'Suspend user')}
+                        className="btn-secondary !px-3 !py-1.5 !text-xs !text-amber-700 disabled:opacity-50 dark:!text-amber-300">Suspend</button>
+                      <button disabled={!!reportBusyKey} onClick={() => reportAction(g, 'ban_user', 'Ban user')}
+                        className="btn-danger !px-3 !py-1.5 !text-xs disabled:opacity-50">Ban</button>
                     </div>
                   )}
                   {g.resolution && (
-                    <p className="mt-2.5 text-xs font-medium muted">Resolution · القرار: {g.resolution.replace(/_/g, ' ')}</p>
+                    <p className="mt-2.5 text-xs font-medium muted">Resolution{g.resolution.replace(/_/g, ' ')}</p>
                   )}
                 </div>
               ))}
           </div>
         ) : (
           <div className="card mt-6 p-4 sm:p-5">
-            <h2 className="section-title">Audit logs · سجل إجراءات الإدارة</h2>
-            <p className="mt-1 text-sm muted">مين عمل إيه لمين وإمتى · Who did what to whom, and when.</p>
+            <h2 className="section-title">Audit logs</h2>
+            <p className="mt-1 text-sm muted">Who did what to whom, and when.</p>
             {logs.length === 0
-              ? <div className="mt-4"><EmptyState title="No audit logs · مفيش سجل لسه" /></div>
+              ? <div className="mt-4"><EmptyState title="No audit logs" /></div>
               : <ul className="mt-2 divide-y divide-line/60 dark:divide-zinc-800/70">{logs.map((l) => <LogRow key={l.id} l={l} />)}</ul>}
           </div>
         )}

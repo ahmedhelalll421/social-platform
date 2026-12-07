@@ -286,7 +286,7 @@ export default function PostCard({ post: initial, onDeleted, onReposted, trackVi
           {images.length > 0 && (
             <div className={`mt-3 grid gap-[3px] overflow-hidden rounded-2xl border border-line/80 bg-surface-2 shadow-sm ring-1 ring-black/5 dark:border-zinc-800 dark:bg-zinc-800 dark:ring-white/10 ${images.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
               {images.map((m, i) => (
-                <button key={m.id} type="button" aria-label="View photo full screen · عرض الصورة كاملة"
+                <button key={m.id} type="button" aria-label="View photo full screen"
                   onClick={(e) => {
                     e.stopPropagation()
                     openPhotoViewer({
@@ -466,7 +466,7 @@ function VideoPreview({ post, video, onOpen }: {
   }, [])
 
   return (
-    <button type="button" aria-label="Watch as reel · شوفه كريل"
+    <button type="button" aria-label="Watch as reel"
       onClick={(e) => { e.stopPropagation(); onOpen() }}
       className="group relative mt-3 block w-full overflow-hidden rounded-2xl border border-line/80 bg-black shadow-sm ring-1 ring-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 dark:border-zinc-800 dark:ring-white/10">
       <video ref={ref} src={mediaUrl(video.url)}
@@ -480,7 +480,7 @@ function VideoPreview({ post, video, onOpen }: {
         </span>
       </span>
       <span className="pointer-events-none absolute bottom-3 left-3 rounded-full bg-black/55 px-2.5 py-1 text-[11px] font-semibold text-white ring-1 ring-inset ring-white/20 backdrop-blur-md">
-        Reel · ريل
+        Reel
       </span>
     </button>
   )

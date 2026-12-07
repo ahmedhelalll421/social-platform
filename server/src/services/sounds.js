@@ -60,7 +60,7 @@ async function serializeSound(sound, usageCount, extra = {}) {
     duration: sound.duration,
     source_post_id: sound.source_post_id,
     creator: creator ? authorSummary(creator) : {
-      id: null, username: 'social', display_name: 'Social · أصوات المنصة',
+      id: null, username: 'social', display_name: 'Social',
       avatar_url: null, is_verified: true,
     },
     usage_count: usage,
@@ -110,7 +110,7 @@ async function ensureOriginalSound({ postId, userId, username, videoUrl, thumbna
   const sound = await prisma.sound.create({
     data: {
       creator_id: userId,
-      title: `Original sound · الصوت الأصلي — @${username}`,
+      title: `Original sound — @${username}`,
       audio_url: audioUrlFor(videoUrl),
       cover_url: thumbnailUrl || coverUrlFor(videoUrl, 1),
       duration: duration || null,

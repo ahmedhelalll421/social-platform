@@ -48,7 +48,7 @@ export default function DevelopersSection() {
   useEffect(() => { load() }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const createApp = async () => {
-    if (name.trim().length < 2) { toast('اكتب اسم التطبيق · App name required', 'error'); return }
+    if (name.trim().length < 2) { toast('App name required', 'error'); return }
     setBusy(true)
     try {
       const res = await request<DevApp & { api_key: string }>('/api/developer/apps', {
@@ -85,7 +85,7 @@ export default function DevelopersSection() {
   const addWebhook = async (app: DevApp) => {
     const url = (hookUrl[app.id] || '').trim()
     const evts = hookEvents[app.id] || []
-    if (!url || evts.length === 0) { toast('حط رابط https واختار حدث واحد على الأقل · URL + at least one event', 'error'); return }
+    if (!url || evts.length === 0) { toast('URL + at least one event', 'error'); return }
     try {
       const res = await request<{ secret: string }>(`/api/developer/apps/${app.id}/webhooks`, {
         method: 'POST', body: { url, events: evts },
@@ -102,37 +102,37 @@ export default function DevelopersSection() {
 
   return (
     <section id="developers" className="card scroll-mt-20 p-5 sm:p-6">
-      <h2 className="section-title">Developers · المطورين والـ API</h2>
+      <h2 className="section-title">Developers</h2>
       <p className="mt-1 text-sm faint">
-        اربط AI agent أو أي تطبيق بحسابك بمفتاح API وصلاحيات محددة — زي Facebook Graph API.
-        المفتاح بيتصرف باسمك في حدود الصلاحيات اللي تختارها بس.{' '}
+        Connect an AI agent or any app to your account with an API key and specific scopes — like the Facebook Graph API.
+        The key acts as you, only within the scopes you choose.{' '}
         <Link to="/developers" className="font-semibold text-brand-600 hover:underline dark:text-brand-400">
-          الوثائق والأمثلة · Docs
+          Docs
         </Link>
       </p>
 
       {revealed && (
         <div className="mt-4 rounded-xl border border-amber-400/60 bg-amber-50 p-4 dark:bg-amber-500/10">
-          <p className="text-sm font-bold">⚠️ {revealed.title} — انسخه دلوقتي، مش هيظهر تاني أبدًا</p>
+          <p className="text-sm font-bold">⚠️ {revealed.title} — copy it now, it will never be shown again</p>
           <div className="mt-2 flex items-center gap-2">
             <code dir="ltr" className="min-w-0 flex-1 truncate rounded-lg bg-zinc-900 px-3 py-2 text-xs text-emerald-300">{revealed.value}</code>
             <button
               className="btn-primary shrink-0 px-3 py-2 text-sm"
-              onClick={() => { navigator.clipboard?.writeText(revealed.value); toast('اتنسخ · Copied', 'success') }}
+              onClick={() => { navigator.clipboard?.writeText(revealed.value); toast('Copied', 'success') }}
             >Copy</button>
             <button className="btn-ghost shrink-0 px-3 py-2 text-sm" onClick={() => setRevealed(null)}>✕</button>
           </div>
-          <p className="mt-2 text-xs faint">متشاركش المفتاح مع حد — أي حد معاه يقدر يتصرف باسمك في حدود صلاحياته. لو اتسرب، اعمل Rotate فورًا.</p>
+          <p className="mt-2 text-xs faint">Never share this key — anyone who has it can act as you within its scopes. If it leaks, rotate it immediately.</p>
         </div>
       )}
 
       <div className="mt-5 rounded-xl border border-line/70 p-4 dark:border-zinc-800">
-        <h3 className="font-bold">تطبيق جديد · New app</h3>
+        <h3 className="font-bold">New app</h3>
         <input
           className="input mt-3 w-full" value={name} onChange={(e) => setName(e.target.value)}
           placeholder="App name — e.g. My AI Agent" maxLength={80}
         />
-        <p className="mt-3 text-xs font-semibold faint">الصلاحيات · Scopes</p>
+        <p className="mt-3 text-xs font-semibold faint">Scopes</p>
         <div className="mt-2 flex flex-wrap gap-1.5">
           {scopes.map((s) => (
             <button
@@ -149,12 +149,12 @@ export default function DevelopersSection() {
           ))}
         </div>
         <button className="btn-primary mt-4 px-4 py-2 text-sm" disabled={busy} onClick={createApp}>
-          {busy ? '…' : 'إنشاء التطبيق والمفتاح · Create app + key'}
+          {busy ? '…' : 'Create app + key'}
         </button>
-        <p className="mt-2 text-xs faint">الافتراضي: {defaults.join(', ')}</p>
+        <p className="mt-2 text-xs faint">Defaults: {defaults.join(', ')}</p>
       </div>
 
-      {apps.length === 0 && <p className="mt-4 text-sm faint">لسه معندكش تطبيقات. اعمل أول تطبيق فوق عشان تاخد مفتاح API.</p>}
+      {apps.length === 0 && <p className="mt-4 text-sm faint">You don't have any apps yet. Create your first app above to get an API key.</p>}
 
       <div className="mt-4 space-y-4">
         {apps.map((app) => (
@@ -197,7 +197,7 @@ export default function DevelopersSection() {
                 </div>
               ))}
               <button className="btn-ghost px-3 py-1.5 text-xs font-semibold" onClick={() => newKey(app)}>
-                + مفتاح جديد · New key
+                + New key
               </button>
             </div>
 
@@ -231,7 +231,7 @@ export default function DevelopersSection() {
                 ))}
               </div>
               <button className="btn-ghost mt-2 px-3 py-1.5 text-xs font-semibold" onClick={() => addWebhook(app)}>
-                + إضافة Webhook
+                + Add webhook
               </button>
             </div>
           </div>

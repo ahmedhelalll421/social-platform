@@ -231,13 +231,13 @@ router.get('/overview', readOnly, asyncHandler(async (req, res) => {
         exploration_share: rows.length
           ? Number((rows.filter((r) => (r.post?.view_count || 0) < 25).length / rows.length).toFixed(3)) : 0,
         top_signals: [
-          { key: 'completion', label: 'Completion · الإكمال', weight: 27 },
-          { key: 'interest', label: 'Interest affinity · الاهتمامات', weight: 16 },
-          { key: 'watch_ratio', label: 'Watch ratio · نسبة المشاهدة', weight: 12 },
-          { key: 'author', label: 'Author affinity · صانع المحتوى', weight: 10 },
-          { key: 'likes', label: 'Likes · الإعجاب', weight: 10 },
-          { key: 'freshness', label: 'Freshness · الحداثة', weight: 9 },
-          { key: 'shares_saves', label: 'Shares + saves · مشاركة وحفظ', weight: 16 },
+          { key: 'completion', label: 'Completion', weight: 27 },
+          { key: 'interest', label: 'Interest affinity', weight: 16 },
+          { key: 'watch_ratio', label: 'Watch ratio', weight: 12 },
+          { key: 'author', label: 'Author affinity', weight: 10 },
+          { key: 'likes', label: 'Likes', weight: 10 },
+          { key: 'freshness', label: 'Freshness', weight: 9 },
+          { key: 'shares_saves', label: 'Shares + saves', weight: 16 },
         ],
       };
     })(),
@@ -306,10 +306,10 @@ function adminUserAction(action, allowedRoles, mutate) {
     await mutate(db, id);
     audit(db, req.user.id, `admin.user.${action}`, { targetUserId: id }, req.ip);
     const NOTIFY = {
-      suspend: 'تم إيقاف حسابك مؤقتًا من الإدارة · Your account was suspended by an admin',
-      ban: 'تم حظر حسابك من الإدارة · Your account was banned by an admin',
-      restore: 'تمت إعادة تفعيل حسابك ✓ · Your account was reactivated ✓',
-      verify: 'تم توثيق حسابك ✓ · Your account is now verified ✓',
+      suspend: 'Your account was suspended by an admin',
+      ban: 'Your account was banned by an admin',
+      restore: 'Your account was reactivated ✓',
+      verify: 'Your account is now verified ✓',
     };
     if (NOTIFY[action]) {
       await createNotification({
@@ -459,8 +459,8 @@ router.post('/reports/:id/review', moderator, asyncHandler(async (req, res) => {
       recipientId: report.reporter_id, actorId: null, type: 'report_outcome',
       entityType: 'report', entityId: id,
       body: status === 'dismissed'
-        ? 'راجعنا بلاغك وقررنا إن المحتوى مش مخالف لقواعدنا · We reviewed your report and found no violation'
-        : 'راجعنا بلاغك واتخذنا إجراء ✓ شكرًا إنك بلّغت · We reviewed your report and took action ✓ Thanks for reporting',
+        ? 'We reviewed your report and found no violation'
+        : 'We reviewed your report and took action ✓ Thanks for reporting',
     }).catch(() => {});
   }
   return res.json(updated);
@@ -483,7 +483,7 @@ router.post('/users/:id/activate-trial', adminOnly, asyncHandler(async (req, res
   if (user.role === 'super_admin' && req.user.role !== 'super_admin') {
     return fail(res, 403, 'forbidden', 'Only a super_admin can act on a super_admin');
   }
-  if (user.verified_permanent) return fail(res, 400, 'already_verified', 'Account already has a permanent badge · الحساب موثّق دائم أصلًا');
+  if (user.verified_permanent) return fail(res, 400, 'already_verified', 'Account already has a permanent badge');
   const now = new Date();
   const ends = new Date(now.getTime() + TRIAL_DAYS * DAY_MS);
   const updated = await db.user.update({
@@ -500,7 +500,7 @@ router.post('/users/:id/activate-trial', adminOnly, asyncHandler(async (req, res
   await createNotification({
     recipientId: id, actorId: null, type: 'verification_trial_started',
     entityType: 'user', entityId: id,
-    body: `الإدارة فعّلت لك أسبوع التوثيق المجاني — العلامة شغالة ${TRIAL_DAYS} أيام ✓ · An admin activated your free verification week (${TRIAL_DAYS} days) ✓`,
+    body: `An admin activated your free verification week — badge active for ${TRIAL_DAYS} days ✓`,
   }).catch(() => {});
   return res.json(publicUser(updated));
 }));
@@ -527,7 +527,7 @@ router.post('/users/:id/role', requireRole('super_admin'), asyncHandler(async (r
   await createNotification({
     recipientId: id, actorId: null, type: 'admin_role',
     entityType: 'user', entityId: id,
-    body: `تم تغيير صلاحيات حسابك إلى ${role} · Your account role is now ${role}`,
+    body: `Your account role is now ${role}`,
   }).catch(() => {});
   return res.json(publicUser(updated));
 }));
@@ -564,12 +564,12 @@ router.put('/reports/settings', adminOnly, asyncHandler(async (req, res) => {
 
 const REPORT_ACTIONS = ['dismiss', 'remove_content', 'warn_user', 'suspend_user', 'ban_user', 'restore_content'];
 const OUTCOME_BODY = {
-  dismiss: 'راجعنا بلاغك وقررنا إن المحتوى مش مخالف لقواعدنا · We reviewed your report and found the content does not violate our rules',
-  remove_content: 'راجعنا بلاغك وحذفنا المحتوى المخالف ✓ شكرًا إنك بلّغت · We reviewed your report and removed the violating content ✓ Thanks for reporting',
-  warn_user: 'راجعنا بلاغك ووجّهنا تحذير لصاحب المحتوى ✓ · We reviewed your report and warned the account ✓',
-  suspend_user: 'راجعنا بلاغك وأوقفنا الحساب المخالف ✓ · We reviewed your report and suspended the violating account ✓',
-  ban_user: 'راجعنا بلاغك وحظرنا الحساب المخالف ✓ · We reviewed your report and banned the violating account ✓',
-  restore_content: 'راجعنا البلاغات ورجّعنا المحتوى بعد التأكد إنه مش مخالف · We reviewed the reports and restored the content',
+  dismiss: 'We reviewed your report and found the content does not violate our rules',
+  remove_content: 'We reviewed your report and removed the violating content ✓ Thanks for reporting',
+  warn_user: 'We reviewed your report and warned the account ✓',
+  suspend_user: 'We reviewed your report and suspended the violating account ✓',
+  ban_user: 'We reviewed your report and banned the violating account ✓',
+  restore_content: 'We reviewed the reports and restored the content',
 };
 
 // POST /admin/reports/action {target_type, target_id, action}
@@ -604,7 +604,7 @@ router.post('/reports/action', moderator, asyncHandler(async (req, res) => {
     await createNotification({
       recipientId: ownerId, actorId: null, type: 'admin_warning',
       entityType: 'user', entityId: ownerId,
-      body: '⚠️ تحذير من الإدارة: محتواك مخالف لقواعد المجتمع، تكرار المخالفة ممكن يوقف حسابك · Admin warning: your content violates community rules; repeat violations may suspend your account',
+      body: '⚠️ Admin warning: your content violates community rules; repeat violations may suspend your account',
     }).catch(() => {});
   } else if (action === 'suspend_user' && ownerId) {
     await db.user.update({ where: { id: ownerId }, data: { is_active: false } });
@@ -644,8 +644,8 @@ router.post('/reports/action', moderator, asyncHandler(async (req, res) => {
       recipientId: ownerId, actorId: null, type: 'admin_moderation',
       entityType: 'user', entityId: ownerId,
       body: action === 'remove_content'
-        ? 'تم إخفاء محتوى ليك لمخالفته قواعد المجتمع · Your content was hidden for violating community rules'
-        : 'تم إيقاف/حظر حسابك لمخالفة قواعد المجتمع · Your account was suspended/banned for violating community rules',
+        ? 'Your content was hidden for violating community rules'
+        : 'Your account was suspended/banned for violating community rules',
     }).catch(() => {});
   }
   return res.json({ ok: true, action, resolution, reports_resolved: open.length });

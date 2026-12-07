@@ -20,7 +20,7 @@ const gifLimiter = rateLimit({
   skip: () => process.env.NODE_ENV === 'test',
   keyGenerator: (req) => `user:${req.user?.id ?? req.ip}`,
   handler: (_req, res) => fail(res, 429, 'RATE_LIMITED',
-    'Too many GIF searches, slow down a bit · بحث GIF كتير، استنى شوية'),
+    'Too many GIF searches, slow down a bit'),
 });
 router.use(gifLimiter);
 
@@ -31,15 +31,15 @@ function handle(fn) {
       res.json(data);
     } catch (err) {
       if (err.code === 'GIF_BAD_QUERY') {
-        return fail(res, 400, 'VALIDATION', 'Type something to search · اكتب حاجة تدور عليها');
+        return fail(res, 400, 'VALIDATION', 'Type something to search');
       }
       if (err.code === 'GIF_NOT_CONFIGURED') {
         return fail(res, 503, 'GIF_UNAVAILABLE',
-          'GIF search is not set up yet · بحث الـ GIF لسه مش متفعل');
+          'GIF search is not set up yet');
       }
       console.error('[gifs]', err.message);
       return fail(res, 502, 'GIF_UNAVAILABLE',
-        'GIF search is unavailable right now, try again · بحث الـ GIF غير متاح دلوقتي، حاول تاني');
+        'GIF search is unavailable right now, try again');
     }
   });
 }

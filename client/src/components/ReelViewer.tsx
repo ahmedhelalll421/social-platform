@@ -20,6 +20,59 @@ import { combinedFilter, coverPoster } from '../lib/reelEdit'
 import { GeneratedSoundPlayer, isGeneratedSound } from '../lib/generatedSound'
 import { recordWatchEvent } from '../lib/watchEvents'
 
+
+const SOUND_PREF_KEY = 'reels_sound_pref'
+let autoplayBlocked = false
+const blockedListeners = new Set<() => void>()
+function setAutoplayBlocked(v: boolean) {
+  if (autoplayBlocked === v) return
+  autoplayBlocked = v
+  blockedListeners.forEach((fn) => fn())
+}
+/** Called by ReelCard when the browser rejects unmuted autoplay. */
+export function reportAutoplayBlocked() { setAutoplayBlocked(true) }
+
+/**
+ * Reels sound: ON by default and persisted. If the browser blocks unmuted
+ * autoplay before any user gesture, reels play muted only until the first
+ * tap/swipe/key anywhere, then sound turns on automatically.
+ */
+export function useReelSound(startMuted = false) {
+  const [prefOff, setPrefOff] = useState(() => {
+    try { return localStorage.getItem(SOUND_PREF_KEY) === 'off' } catch { return false }
+  })
+  const [blocked, setBlocked] = useState(autoplayBlocked)
+  const [sessionMuted, setSessionMuted] = useState(startMuted)
+  useEffect(() => {
+    const fn = () => setBlocked(autoplayBlocked)
+    blockedListeners.add(fn)
+    return () => { blockedListeners.delete(fn) }
+  }, [])
+  useEffect(() => {
+    if (!blocked) return
+    const unblock = () => setAutoplayBlocked(false)
+    window.addEventListener('pointerdown', unblock, { once: true })
+    window.addEventListener('touchstart', unblock, { once: true, passive: true })
+    window.addEventListener('keydown', unblock, { once: true })
+    return () => {
+      window.removeEventListener('pointerdown', unblock)
+      window.removeEventListener('touchstart', unblock)
+      window.removeEventListener('keydown', unblock)
+    }
+  }, [blocked])
+  const muted = prefOff || sessionMuted || blocked
+  const toggleMute = useCallback(() => {
+    if (blocked && !prefOff && !sessionMuted) { setAutoplayBlocked(false); return }
+    setSessionMuted(false)
+    setPrefOff((off) => {
+      const next = !off
+      try { localStorage.setItem(SOUND_PREF_KEY, next ? 'off' : 'on') } catch { /* ignore */ }
+      return next
+    })
+  }, [blocked, prefOff, sessionMuted])
+  return { muted, toggleMute }
+}
+
 export const hasVideo = (p: Post) => !!p.media?.some((m) => m.kind === 'video')
 
 /** Count label that pops whenever the number changes (live updates). */
@@ -121,11 +174,14 @@ export function ReelCard({ post, active, muted, onToggleMute, onOpenComments, on
       if (v.currentTime < startAt || (clip?.trim_end && v.currentTime >= clip.trim_end)) {
         v.currentTime = startAt
       }
-      v.play().catch(() => {})
+      v.play().catch(() => {
+        // Browser blocked unmuted autoplay: play muted now, sound auto-on at first gesture.
+        if (!v.muted) { reportAutoplayBlocked(); v.muted = true; v.play().catch(() => {}) }
+      })
       if (a && reusedSound && !generatedSound) {
         a.volume = meta?.sound_volume ?? 1
         a.muted = muted
-        a.play().catch(() => {})
+        a.play().catch(() => { if (!a.muted) { reportAutoplayBlocked(); a.muted = true; a.play().catch(() => {}) } })
       }
       if (generatedSound) {
         if (!generatedRef.current) generatedRef.current = new GeneratedSoundPlayer(generatedSound.audio_url)
@@ -139,7 +195,7 @@ export function ReelCard({ post, active, muted, onToggleMute, onOpenComments, on
           : meta.voice_effect === 'chipmunk' ? 1.45
             : meta.voice_effect === 'robot' ? 0.9 : 1
         ;(voice as HTMLAudioElement & { preservesPitch?: boolean }).preservesPitch = false
-        voice.play().catch(() => {})
+        voice.play().catch(() => { if (!voice.muted) { reportAutoplayBlocked(); voice.muted = true; voice.play().catch(() => {}) } })
       }
     } else {
       v.pause()
@@ -238,7 +294,7 @@ export function ReelCard({ post, active, muted, onToggleMute, onOpenComments, on
     try {
       const res = (next ? await api.savePost(post.id) : await api.unsavePost(post.id)) as { save_count?: number }
       if (typeof res?.save_count === 'number') setSaveCount(res.save_count)
-      toast(next ? 'Saved · تم الحفظ' : 'Removed from saved · اتشال من المحفوظة', 'success')
+      toast(next ? 'Saved' : 'Removed from saved', 'success')
     } catch (e) {
       setSaved(!next)
       setSaveCount((c) => Math.max(0, c + (next ? -1 : 1)))
@@ -265,7 +321,7 @@ export function ReelCard({ post, active, muted, onToggleMute, onOpenComments, on
   const copyLink = async () => {
     try {
       await navigator.clipboard.writeText(`${window.location.origin}/reel/${post.id}`)
-      toast('Link copied · اتنسخ الرابط', 'success')
+      toast('Link copied', 'success')
     } catch { toast('Could not copy link', 'error') }
   }
 
@@ -273,7 +329,7 @@ export function ReelCard({ post, active, muted, onToggleMute, onOpenComments, on
     setShowMenu(false)
     onHide(post.id)
     try { await api.hidePost(post.id) } catch { /* already hidden locally */ }
-    toast('We will show you less like this · هنقلل النوع ده', 'success')
+    toast('We will show you less like this', 'success')
   }
 
   // TikTok gestures: single tap pause/play (icon flash), double tap like
@@ -414,7 +470,7 @@ export function ReelCard({ post, active, muted, onToggleMute, onOpenComments, on
         </span>
       )}
 
-      <button onClick={onToggleMute} aria-label={muted ? 'Unmute · شغّل الصوت' : 'Mute · اكتم الصوت'}
+      <button onClick={onToggleMute} aria-label={muted ? 'Unmute' : 'Mute'}
         className="absolute right-3 top-3 z-10 flex items-center gap-1.5 rounded-full bg-black/40 px-3 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur-md transition-all hover:bg-black/55 active:scale-95">
         {muted ? <><IconVolumeOff size={14} /> Muted</> : <><IconVolume size={14} /> Sound</>}
       </button>
@@ -429,7 +485,7 @@ export function ReelCard({ post, active, muted, onToggleMute, onOpenComments, on
           {!isOwn && !following && (
             <button onClick={toggleFollow}
               className="rounded-md border border-white/70 px-2.5 py-0.5 text-xs font-semibold transition-all active:scale-95">
-              {followRequested ? 'Requested · تم الطلب' : 'Follow · متابعة'}
+              {followRequested ? 'Requested' : 'Follow'}
             </button>
           )}
         </div>
@@ -447,7 +503,7 @@ export function ReelCard({ post, active, muted, onToggleMute, onOpenComments, on
           </Link>
         ) : (
           <p className="mt-2 flex items-center gap-1.5 text-xs text-white/90 [text-shadow:0_1px_6px_rgb(0_0_0/0.5)]">
-            <span aria-hidden>♪</span> Original sound · الصوت الأصلي — @{post.author?.username}
+            <span aria-hidden>♪</span> Original sound — @{post.author?.username}
           </p>
         )}
       </div>
@@ -459,35 +515,35 @@ export function ReelCard({ post, active, muted, onToggleMute, onOpenComments, on
             <Avatar user={post.author} size={48} className="ring-2 ring-white" />
           </Link>
           {!isOwn && !following && (
-            <button onClick={toggleFollow} aria-label="Follow · متابعة"
+            <button onClick={toggleFollow} aria-label="Follow"
               className="absolute -bottom-2.5 left-1/2 flex h-5 w-5 -translate-x-1/2 items-center justify-center rounded-full bg-rose-500 text-white shadow transition-transform active:scale-90">
               {followRequested ? <IconCheck size={12} /> : <IconPlus size={14} />}
             </button>
           )}
         </span>
-        <RailButton ariaLabel="Like · إعجاب" count={likeCount} onClick={() => toggleLike()}>
+        <RailButton ariaLabel="Like" count={likeCount} onClick={() => toggleLike()}>
           <span key={String(liked)} className="animate-reaction-pop">
             {liked
               ? <IconHeartFilled size={30} className="text-rose-500 drop-shadow-[0_2px_10px_rgb(244_63_94/0.55)]" />
               : <IconHeart size={30} />}
           </span>
         </RailButton>
-        <RailButton ariaLabel="Comments · التعليقات" count={commentCount} onClick={() => {
-          if (post.allow_comments === false && !isOwn) { toast('Comments are off · التعليقات مقفولة', 'error'); return }
+        <RailButton ariaLabel="Comments" count={commentCount} onClick={() => {
+          if (post.allow_comments === false && !isOwn) { toast('Comments are off', 'error'); return }
           onOpenComments({ ...post, comment_count: commentCount })
         }}>
           <IconComment size={28} />
         </RailButton>
-        <RailButton ariaLabel="Save · حفظ" count={saveCount} onClick={toggleSave}>
+        <RailButton ariaLabel="Save" count={saveCount} onClick={toggleSave}>
           <span key={String(saved)} className="animate-reaction-pop">
             {saved ? <IconBookmarkFilled size={26} className="text-amber-400" /> : <IconBookmark size={26} />}
           </span>
         </RailButton>
-        <RailButton ariaLabel="Share · مشاركة" count={shareCount} onClick={() => setShowShare(true)}>
+        <RailButton ariaLabel="Share" count={shareCount} onClick={() => setShowShare(true)}>
           <IconShare size={28} />
         </RailButton>
         {post.sound ? (
-          <Link to={`/sound/${post.sound.id}`} aria-label="Sound page · صفحة الصوت"
+          <Link to={`/sound/${post.sound.id}`} aria-label="Sound page"
             className="mt-1 block animate-spin overflow-hidden rounded-full ring-2 ring-white/40" style={{ animationDuration: '6s' }}>
             <Avatar user={post.sound.creator || post.author} size={36} />
           </Link>
@@ -519,14 +575,14 @@ export function ReelCard({ post, active, muted, onToggleMute, onOpenComments, on
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 animate-fade-in" onClick={() => setShowWhy(false)}>
           <div className="w-full max-w-md rounded-t-3xl bg-surface p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-pop animate-slide-up dark:bg-zinc-900"
             onClick={(e) => e.stopPropagation()}>
-            <h3 className="text-lg font-black text-ink dark:text-zinc-50">Why this video · ليه الفيديو ده؟</h3>
+            <h3 className="text-lg font-black text-ink dark:text-zinc-50">Why this video</h3>
             <p className="mt-1 text-sm muted">Based only on your activity inside the app. Reset it any time in Settings.</p>
             <ul className="mt-4 space-y-2">
-              {(post.recommendation_reasons?.length ? post.recommendation_reasons : [{ code: 'popular', label: 'Popular with viewers · رائج عند المشاهدين' }]).map((r) => (
+              {(post.recommendation_reasons?.length ? post.recommendation_reasons : [{ code: 'popular', label: 'Popular with viewers' }]).map((r) => (
                 <li key={r.code} className="rounded-2xl bg-surface-2 px-4 py-3 text-sm font-semibold text-ink dark:bg-zinc-800 dark:text-zinc-100">{r.label}</li>
               ))}
             </ul>
-            <button onClick={() => setShowWhy(false)} className="btn-primary mt-4 w-full">Got it · فهمت</button>
+            <button onClick={() => setShowWhy(false)} className="btn-primary mt-4 w-full">Got it</button>
           </div>
         </div>
       )}
@@ -538,12 +594,12 @@ export function ReelCard({ post, active, muted, onToggleMute, onOpenComments, on
             onClick={(e) => e.stopPropagation()}>
             <div className="mx-auto mb-2 h-1.5 w-10 rounded-full bg-zinc-300 dark:bg-zinc-700" />
             {[
-              { icon: <IconEyeOff size={20} />, label: 'Not interested · مش مهتم', fn: notInterested },
-              { icon: <span className="flex h-5 w-5 items-center justify-center rounded-full bg-brand-600 text-xs font-black text-white">?</span>, label: 'Why this video · ليه الفيديو ده؟', fn: () => { setShowMenu(false); setShowWhy(true) } },
-              { icon: saved ? <IconBookmarkFilled size={20} /> : <IconBookmark size={20} />, label: saved ? 'Remove from saved · إزالة من المحفوظة' : 'Save · حفظ', fn: () => { setShowMenu(false); toggleSave() } },
-              { icon: <IconShare size={20} />, label: 'Share · مشاركة', fn: () => { setShowMenu(false); setShowShare(true) } },
-              { icon: <IconLink size={20} />, label: 'Copy link · نسخ الرابط', fn: () => { setShowMenu(false); copyLink() } },
-              ...(!isOwn ? [{ icon: <IconFlag size={20} />, label: 'Report · إبلاغ', fn: () => { setShowMenu(false); setShowReport(true) } }] : []),
+              { icon: <IconEyeOff size={20} />, label: 'Not interested', fn: notInterested },
+              { icon: <span className="flex h-5 w-5 items-center justify-center rounded-full bg-brand-600 text-xs font-black text-white">?</span>, label: 'Why this video', fn: () => { setShowMenu(false); setShowWhy(true) } },
+              { icon: saved ? <IconBookmarkFilled size={20} /> : <IconBookmark size={20} />, label: saved ? 'Remove from saved' : 'Save', fn: () => { setShowMenu(false); toggleSave() } },
+              { icon: <IconShare size={20} />, label: 'Share', fn: () => { setShowMenu(false); setShowShare(true) } },
+              { icon: <IconLink size={20} />, label: 'Copy link', fn: () => { setShowMenu(false); copyLink() } },
+              ...(!isOwn ? [{ icon: <IconFlag size={20} />, label: 'Report', fn: () => { setShowMenu(false); setShowReport(true) } }] : []),
             ].map((item) => (
               <button key={item.label} onClick={item.fn}
                 className="flex w-full items-center gap-3 rounded-2xl px-4 py-3.5 text-left text-[15px] font-medium text-ink transition-colors hover:bg-surface-2 active:bg-surface-2 dark:text-zinc-100 dark:hover:bg-zinc-800">
@@ -552,7 +608,7 @@ export function ReelCard({ post, active, muted, onToggleMute, onOpenComments, on
             ))}
             <button onClick={() => setShowMenu(false)}
               className="mt-1 w-full rounded-2xl px-4 py-3.5 text-center text-[15px] font-semibold muted">
-              Cancel · إلغاء
+              Cancel
             </button>
           </div>
         </div>
@@ -578,7 +634,7 @@ export function ReelCommentsSheet({ post, onClose, onCountChange }: {
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center animate-fade-in">
       <button aria-label="Close comments" className="absolute inset-x-0 top-0 h-[30dvh] cursor-default" onClick={close} />
-      <section role="dialog" aria-label="Comments · التعليقات"
+      <section role="dialog" aria-label="Comments"
         className={`relative flex h-[70dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl bg-surface shadow-pop dark:bg-zinc-900 ${closing ? 'animate-sheet-down' : 'animate-sheet-up'}`}
         style={dragY > 0 && !closing ? { transform: `translateY(${dragY}px)`, animation: 'none' } : undefined}>
         <div className="shrink-0 touch-none select-none px-4 pb-2 pt-2"
@@ -596,9 +652,9 @@ export function ReelCommentsSheet({ post, onClose, onCountChange }: {
           <div className="mx-auto mb-2 h-1.5 w-11 rounded-full bg-zinc-300 dark:bg-zinc-700" />
           <div className="flex items-center gap-2">
             <h2 className="flex-1 text-center text-[15px] font-bold tracking-tight text-ink dark:text-zinc-50">
-              {fmtCount(count)} comments · تعليق
+              {fmtCount(count)} comments
             </h2>
-            <button onClick={close} aria-label="Close comments · إغلاق التعليقات"
+            <button onClick={close} aria-label="Close comments"
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-900/5 text-ink-2 transition-all hover:bg-zinc-900/10 active:scale-90 dark:bg-white/10 dark:text-zinc-300 dark:hover:bg-white/15">
               <IconX size={18} />
             </button>
@@ -626,7 +682,7 @@ export function ReelQueueView({ initialPosts, initialIndex = 0, onClose, appendF
 }) {
   const [posts, setPosts] = useState<Post[]>(() => initialPosts.filter(hasVideo))
   const [activeIdx, setActiveIdx] = useState(initialIndex)
-  const [muted, setMuted] = useState(startMuted)
+  const { muted, toggleMute } = useReelSound(startMuted)
   const [commentsFor, setCommentsFor] = useState<Post | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const appendedRef = useRef(false)
@@ -673,14 +729,14 @@ export function ReelQueueView({ initialPosts, initialIndex = 0, onClose, appendF
         {posts.map((p, i) => (
           <div key={p.id} data-index={i} className="h-full">
             <ReelCard post={p} active={i === activeIdx} muted={muted}
-              onToggleMute={() => setMuted((m) => !m)}
+              onToggleMute={toggleMute}
               onOpenComments={setCommentsFor}
               onHide={(id) => setPosts((prev) => prev.filter((x) => x.id !== id))} />
           </div>
         ))}
       </div>
       {onClose && (
-        <button onClick={onClose} aria-label="Close · إغلاق"
+        <button onClick={onClose} aria-label="Close"
           className="absolute left-3 top-3 z-30 flex h-10 w-10 items-center justify-center rounded-full bg-black/40 text-white shadow-lg backdrop-blur-md transition-all hover:bg-black/55 active:scale-90">
           <IconChevronLeft size={22} />
         </button>
@@ -767,7 +823,7 @@ export function ReelViewerProvider({ children }: { children: ReactNode }) {
     <ReelViewerContext.Provider value={open}>
       {children}
       {session && (
-        <div className="fixed inset-0 z-[60] bg-black animate-fade-in" role="dialog" aria-label="Reel · ريل">
+        <div className="fixed inset-0 z-[60] bg-black animate-fade-in" role="dialog" aria-label="Reel">
           <div className="mx-auto h-full w-full max-w-md">
             <ReelQueueView key={session.id} initialPosts={session.posts} initialIndex={session.index}
               appendForYou={session.posts.length <= 1}

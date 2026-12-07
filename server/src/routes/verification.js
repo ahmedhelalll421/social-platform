@@ -30,7 +30,6 @@ const adminOnly = requireRole('admin', 'super_admin');
 
 const DEFAULT_PRICE = '';
 const DEFAULT_INSTRUCTIONS =
-  'للحصول على علامة التوثيق، تواصل مع إدارة الموقع لإتمام الدفع ثم أرسل طلبك هنا مع رقم العملية.\n' +
   'To get verified, contact the site admin to complete payment, then submit your request here with the transaction number.';
 
 const requestLimiter = rateLimit({
@@ -180,7 +179,7 @@ router.post('/request', requestLimiter, asyncHandler(async (req, res) => {
     await notifyAdmins(db, {
       actorId: req.user.id,
       type: 'verification_request',
-      body: 'requested account verification · طلب توثيق الحساب — راجعه من لوحة الأدمن',
+      body: 'requested account verification',
     });
   } catch (e) {
     console.error('[verification] admin notify failed:', e.message);
@@ -195,20 +194,20 @@ router.post('/trial', requestLimiter, asyncHandler(async (req, res) => {
   await sweepVerificationTrials().catch(() => {});
   const settings = await getSettings(db);
   if (!settings.trial_enabled) {
-    return fail(res, 403, 'trial_disabled', 'The free verification week is not available right now. · الأسبوع المجاني غير متاح حاليًا');
+    return fail(res, 403, 'trial_disabled', 'The free verification week is not available right now.');
   }
   const me = await db.user.findUnique({ where: { id: req.user.id }, select: ME_SELECT });
   if (me && me.verified_permanent) {
     return fail(res, 400, 'already_verified', 'Your account is already verified.');
   }
   if (me && me.verification_trial_started_at) {
-    return fail(res, 409, 'trial_used', 'You already used your free verification week. · استخدمت أسبوعك المجاني قبل كده');
+    return fail(res, 409, 'trial_used', 'You already used your free verification week.');
   }
   const pending = await db.verificationRequest.findFirst({
     where: { user_id: req.user.id, status: 'pending' },
   });
   if (pending) {
-    return fail(res, 409, 'request_pending', 'You already have a pending verification request. · عندك طلب توثيق قيد المراجعة');
+    return fail(res, 409, 'request_pending', 'You already have a pending verification request.');
   }
   const now = new Date();
   const ends = new Date(now.getTime() + TRIAL_DAYS * DAY_MS);
@@ -224,7 +223,7 @@ router.post('/trial', requestLimiter, asyncHandler(async (req, res) => {
     },
   });
   if (claimed.count === 0) {
-    return fail(res, 409, 'trial_used', 'You already used your free verification week. · استخدمت أسبوعك المجاني قبل كده');
+    return fail(res, 409, 'trial_used', 'You already used your free verification week.');
   }
   audit(db, req.user.id, 'verification.trial.start', { ends_at: ends.toISOString() }, req.ip);
   await createNotification({
@@ -233,13 +232,13 @@ router.post('/trial', requestLimiter, asyncHandler(async (req, res) => {
     type: 'verification_trial_started',
     entityType: 'user',
     entityId: req.user.id,
-    body: `your free verification week started — badge active for ${TRIAL_DAYS} days · بدأ أسبوع التوثيق المجاني، العلامة شغالة ${TRIAL_DAYS} أيام`,
+    body: `Your free verification week started — badge active for ${TRIAL_DAYS} days`,
   }).catch(() => {});
   try {
     await notifyAdmins(db, {
       actorId: req.user.id,
       type: 'verification_trial_started',
-      body: 'activated the free verification week · فعّل أسبوع التوثيق المجاني',
+      body: 'activated the free verification week',
     });
   } catch (e) {
     console.error('[verification] admin trial notify failed:', e.message);

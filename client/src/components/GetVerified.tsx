@@ -30,7 +30,7 @@ export default function GetVerified() {
       const req = await api.requestVerification(note.trim())
       setInfo((prev) => (prev ? { ...prev, request: req } : prev))
       setNote('')
-      toast('تم إرسال طلب التوثيق · Verification request sent', 'success')
+      toast('Verification request sent', 'success')
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Could not send request', 'error')
       load()
@@ -41,7 +41,7 @@ export default function GetVerified() {
     setTrialBusy(true)
     try {
       await api.activateVerificationTrial()
-      toast('بدأ أسبوعك المجاني ✓ · Your free verification week started', 'success')
+      toast('Your free verification week started', 'success')
       load()
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Could not start the free week', 'error')
@@ -63,9 +63,8 @@ export default function GetVerified() {
           <VerifiedBadge size={24} />
         </span>
         <div className="min-w-0">
-          <h2 className="section-title">Get verified · احصل على علامة التوثيق</h2>
+          <h2 className="section-title">Get verified</h2>
           <p className="mt-1 text-sm leading-relaxed muted">
-            العلامة الزرقاء جنب اسمك في كل مكان في الموقع.
             The blue check next to your name, everywhere on the site.
           </p>
         </div>
@@ -80,7 +79,7 @@ export default function GetVerified() {
 
       {info?.verified_permanent && (
         <div className="mt-4 flex items-center gap-2 rounded-2xl bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 dark:ring-emerald-900/60">
-          <VerifiedBadge size={18} /> حسابك موثّق · Your account is verified
+          <VerifiedBadge size={18} /> Your account is verified
         </div>
       )}
 
@@ -90,13 +89,12 @@ export default function GetVerified() {
             <VerifiedBadge size={18} />
             Free week active — ends in {info.trial.days_left} {info.trial.days_left === 1 ? 'day' : 'days'}
           </p>
-          <p className="mt-1 text-sm text-sky-700 dark:text-sky-300" dir="rtl" lang="ar">
-            أسبوعك المجاني شغال — بيخلص كمان {info.trial.days_left} {info.trial.days_left === 1 ? 'يوم' : 'أيام'}.
-            وثّق حسابك بالدفع قبل ما يخلص عشان العلامة تفضل معاك.
+          <p className="mt-1 text-sm text-sky-700 dark:text-sky-300">
+            Get verified with payment before it ends to keep the badge.
           </p>
           {info.trial.ends_at && (
             <p className="mt-1 text-xs text-sky-600/80 dark:text-sky-400/80">
-              Ends · بينتهي: {new Date(info.trial.ends_at).toLocaleString()}
+              Ends {new Date(info.trial.ends_at).toLocaleString()}
             </p>
           )}
         </div>
@@ -113,18 +111,18 @@ export default function GetVerified() {
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="font-extrabold">Try it free for 7 days</p>
-                  <p className="text-sm text-blue-100" dir="rtl" lang="ar">جرّب العلامة الزرقاء أسبوع كامل مجانًا — من غير دفع، مرة واحدة بس لكل حساب.</p>
+                  <p className="text-sm text-blue-100">Try the blue badge free for a full week — no payment, once per account.</p>
                 </div>
                 <button onClick={startTrial} disabled={trialBusy}
                   className="press shrink-0 rounded-full bg-white px-5 py-2.5 text-sm font-extrabold text-blue-700 shadow transition hover:bg-blue-50 disabled:opacity-60">
-                  {trialBusy ? 'Starting…' : 'ابدأ الأسبوع المجاني · Start free week'}
+                  {trialBusy ? 'Starting…' : 'Start free week'}
                 </button>
               </div>
             </div>
           )}
           {info.price && (
             <p className="text-sm">
-              <span className="font-semibold">السعر · Price:</span>{' '}
+              <span className="font-semibold">Price:</span>{' '}
               <span className="text-base font-bold tracking-tight text-sky-600 dark:text-sky-400">{info.price}</span>
             </p>
           )}
@@ -135,36 +133,35 @@ export default function GetVerified() {
           {status === 'pending' ? (
             <div className="space-y-2">
               <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ring-1 ring-inset ${statusChip}`}>
-                ⏳ طلبك قيد المراجعة · Request pending review
+                ⏳ Request pending review
               </span>
               <p className="text-sm muted">
-                هنبعتلك إشعار أول ما الإدارة تراجع طلبك.
                 You will get a notification once the admin reviews it.
               </p>
               {info.request?.note && (
-                <p className="text-xs muted">رقم العملية · Reference: <span className="font-mono">{info.request.note}</span></p>
+                <p className="text-xs muted">Reference: <span className="font-mono">{info.request.note}</span></p>
               )}
             </div>
           ) : (
             <div className="space-y-3">
               {status === 'rejected' && (
                 <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ring-1 ring-inset ${statusChip}`}>
-                  الطلب السابق لم يُقبل — تقدر تقدم تاني · Previous request was not approved — you can apply again
+                  Previous request was not approved — you can apply again
                 </span>
               )}
               <label className="block text-sm">
-                <span className="font-medium">رقم العملية / ملحوظة · Payment reference / note</span>
+                <span className="font-medium">Payment reference / note</span>
                 <textarea
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   rows={2}
                   maxLength={1000}
-                  placeholder="مثال: رقم عملية فودافون كاش أو إنستاباي · e.g. Vodafone Cash / InstaPay transaction number"
+                  placeholder="e.g. Vodafone Cash / InstaPay transaction number"
                   className="input mt-1.5 w-full"
                 />
               </label>
               <button onClick={submit} disabled={busy} className="btn-primary disabled:opacity-60">
-                {busy ? 'Sending…' : 'إرسال طلب التوثيق · Submit verification request'}
+                {busy ? 'Sending…' : 'Submit verification request'}
               </button>
             </div>
           )}

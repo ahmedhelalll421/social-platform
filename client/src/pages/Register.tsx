@@ -9,13 +9,13 @@ import VerifyCode from '../components/VerifyCode'
 type FieldErrors = Partial<Record<'username' | 'email' | 'password' | 'display_name' | 'form', string>>
 
 const MSG = {
-  emailTaken: 'This email is already registered · الإيميل ده مسجل قبل كده',
-  usernameTaken: 'This username is already taken · اسم المستخدم ده مستخدم قبل كده',
-  usernameInvalid: 'Username must be 3–30 letters, numbers or _ · اسم المستخدم من 3 لـ 30 حرف أو رقم أو _',
-  emailInvalid: 'Enter a valid email address · دخّل إيميل صحيح',
-  passwordShort: 'Password must be at least 8 characters · كلمة المرور 8 حروف على الأقل',
-  rateLimited: 'Too many attempts — wait a few minutes and try again · محاولات كتير، استنى شوية وجرّب تاني',
-  network: 'Connection problem — check your internet and try again · مشكلة في الاتصال، اتأكد من النت وجرّب تاني',
+  emailTaken: 'This email is already registered',
+  usernameTaken: 'This username is already taken',
+  usernameInvalid: 'Username must be 3–30 letters, numbers or _',
+  emailInvalid: 'Enter a valid email address',
+  passwordShort: 'Password must be at least 8 characters',
+  rateLimited: 'Too many attempts — wait a few minutes and try again',
+  network: 'Connection problem — check your internet and try again',
 }
 
 export default function Register() {
@@ -65,7 +65,7 @@ export default function Register() {
     try {
       const res = await register(username.trim(), email.trim(), password, displayName.trim() || undefined)
       if (res.verificationRequired) {
-        toast('Account created — enter the code sent to your email · تم إنشاء الحساب، أدخل الكود المرسل لإيميلك', 'success')
+        toast('Account created — enter the code sent to your email', 'success')
         setVerifyEmail(res.email || email.trim())
         return
       }
@@ -129,7 +129,7 @@ export default function Register() {
             {errors.username ? fieldError('username') : usernameState === 'checking' ? (
               <p className="mt-1.5 text-sm muted">Checking availability…</p>
             ) : usernameState === 'ok' ? (
-              <p className="mt-1.5 text-sm font-medium text-emerald-500">✓ Username is available · اسم المستخدم متاح</p>
+              <p className="mt-1.5 text-sm font-medium text-emerald-500">✓ Username is available</p>
             ) : usernameState === 'taken' ? (
               <p className="mt-1.5 text-sm font-medium text-red-500" role="alert">{MSG.usernameTaken}</p>
             ) : usernameState === 'invalid' ? (

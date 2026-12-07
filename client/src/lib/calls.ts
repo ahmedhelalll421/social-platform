@@ -61,14 +61,14 @@ type AckError = { error: { code: string; message: string } }
 function emitWithAck(event: string, payload: unknown, ack?: (res: unknown) => void) {
   const s = getSocket()
   if (!s) {
-    ack?.({ error: { code: 'not_connected', message: 'Not connected · مفيش اتصال' } } satisfies AckError)
+    ack?.({ error: { code: 'not_connected', message: 'Not connected' } } satisfies AckError)
     return
   }
   if (!ack) { s.emit(event, payload); return }
   let done = false
   const finish = (res: unknown) => { if (!done) { done = true; ack(res) } }
   const timer = window.setTimeout(() => {
-    finish({ error: { code: 'ack_timeout', message: 'No response from server — check your connection and try again · السيرفر مش بيرد، اتأكد من النت وجرّب تاني' } } satisfies AckError)
+    finish({ error: { code: 'ack_timeout', message: 'No response from server — check your connection and try again' } } satisfies AckError)
   }, ACK_TIMEOUT_MS)
   s.emit(event, payload, (res: unknown) => { window.clearTimeout(timer); finish(res) })
 }

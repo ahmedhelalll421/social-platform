@@ -2751,10 +2751,10 @@ describe('admin dashboard — overview KPIs, deleted filter, readable logs', () 
     const outcome = mine.body.items.find((n) => n.type === 'report_outcome');
     expect(outcome.actor).toBeTruthy();
     expect(outcome.actor.is_system).toBe(true);
-    expect(outcome.actor.display_name).toContain('إدارة المنصة');
+    expect(outcome.actor.display_name).toBe('Social');
     const deleted = mine.body.items.find((n) => n.type === 'like' && n.actor_id === ghost.id);
     expect(deleted.actor.is_deleted).toBe(true);
-    expect(deleted.actor.display_name).toContain('مستخدم محذوف');
+    expect(deleted.actor.display_name).toBe('Deleted user');
     for (const n of mine.body.items) {
       expect(n.actor).toBeTruthy();
       expect(n.actor.display_name || n.actor.username).toBeTruthy();

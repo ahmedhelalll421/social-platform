@@ -635,7 +635,7 @@ router.post(
       const post = await getPost(parseInt(req.params.id, 10));
       await requirePostVisible(req, post);
       if (post.allow_comments === false && req.userId !== post.user_id) {
-        throw forbidden('Comments are turned off for this post · التعليقات مقفولة على المنشور ده');
+        throw forbidden('Comments are turned off for this post');
       }
       let parent = null;
       if (req.body.parent_id) {

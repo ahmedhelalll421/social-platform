@@ -32,22 +32,22 @@ export default function VerifyCode({
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!/^\d{6}$/.test(code.trim())) {
-      setError('Enter the 6-digit code · أدخل الكود المكوّن من 6 أرقام')
+      setError('Enter the 6-digit code')
       return
     }
     setBusy(true)
     setError('')
     try {
       await verifyEmailCode(email.trim(), code.trim())
-      toast('Email verified — welcome! · تم تأكيد الإيميل، أهلًا بيك!', 'success')
+      toast('Email verified — welcome!', 'success')
       onVerified()
     } catch (err) {
       const message =
         err instanceof ApiError
           ? err.code === 'INVALID_VERIFICATION_CODE'
-            ? 'Invalid or expired code — check the code or request a new one · الكود غير صحيح أو منتهي، اتأكد منه أو اطلب كود جديد'
+            ? 'Invalid or expired code — check the code or request a new one'
             : err.message
-          : 'Connection problem — check your internet and try again · مشكلة في الاتصال، اتأكد من النت وجرّب تاني'
+          : 'Connection problem — check your internet and try again'
       setError(message)
       toast(message, 'error')
     } finally {
@@ -62,10 +62,10 @@ export default function VerifyCode({
       await api.resendVerificationCode(email.trim())
       setCode('')
       setCooldown(60)
-      toast('A new code was sent to your email · تم إرسال كود جديد إلى إيميلك', 'success')
+      toast('A new code was sent to your email', 'success')
     } catch (err) {
       const message =
-        err instanceof ApiError ? err.message : 'Connection problem — try again · مشكلة في الاتصال، جرّب تاني'
+        err instanceof ApiError ? err.message : 'Connection problem — try again'
       setError(message)
       toast(message, 'error')
       if (err instanceof ApiError && err.code === 'RESEND_COOLDOWN') setCooldown(30)
@@ -79,7 +79,7 @@ export default function VerifyCode({
       <h1 className="text-[26px] font-extrabold tracking-tight">Verify your email</h1>
       <p className="mt-1.5 text-[15px] leading-relaxed muted">
         We sent a 6-digit code to <span className="font-semibold">{email}</span>. Enter it to
-        activate your account. · بعتنا كود من 6 أرقام لإيميلك، أدخله لتفعيل حسابك.
+        activate your account.
       </p>
       <form onSubmit={submit} className="mt-7 space-y-4" noValidate>
         {!initialEmail && (
@@ -98,7 +98,7 @@ export default function VerifyCode({
           </div>
         )}
         <div>
-          <label className="label" htmlFor="verify-code">Verification code · كود التأكيد</label>
+          <label className="label" htmlFor="verify-code">Verification code</label>
           <input
             id="verify-code"
             inputMode="numeric"
@@ -121,7 +121,7 @@ export default function VerifyCode({
           )}
         </div>
         <button disabled={busy || code.length !== 6} className="btn-primary w-full !py-3 text-[15px]">
-          {busy ? 'Verifying…' : 'Verify and continue · تأكيد ومتابعة'}
+          {busy ? 'Verifying…' : 'Verify and continue'}
         </button>
       </form>
       <p className="mt-5 text-center text-sm muted">
@@ -132,7 +132,7 @@ export default function VerifyCode({
           disabled={cooldown > 0 || busy}
           className="link disabled:cursor-not-allowed disabled:opacity-50"
         >
-          {cooldown > 0 ? `Resend in ${cooldown}s · إعادة الإرسال بعد ${cooldown} ثانية` : 'Resend code · إعادة إرسال الكود'}
+          {cooldown > 0 ? `Resend in ${cooldown}s` : 'Resend code'}
         </button>
       </p>
     </div>

@@ -7,16 +7,16 @@ const { getDb, authorSummary } = require('./_shims');
 const { createNotification } = require('./notifications');
 
 const CATEGORIES = {
-  spam: 'Spam · محتوى مزعج',
-  harassment: 'Harassment or bullying · مضايقة أو تنمر',
-  hate_speech: 'Hate speech · خطاب كراهية',
-  nudity: 'Nudity or sexual content · عُري أو محتوى جنسي',
-  violence: 'Violence · عنف',
-  false_information: 'False information · معلومات مضللة',
-  scam: 'Scam or fraud · نصب أو احتيال',
-  impersonation: 'Impersonation · انتحال شخصية',
-  self_harm: 'Self-harm · إيذاء النفس',
-  other: 'Other · أخرى',
+  spam: 'Spam',
+  harassment: 'Harassment or bullying',
+  hate_speech: 'Hate speech',
+  nudity: 'Nudity or sexual content',
+  violence: 'Violence',
+  false_information: 'False information',
+  scam: 'Scam or fraud',
+  impersonation: 'Impersonation',
+  self_harm: 'Self-harm',
+  other: 'Other',
 };
 const TARGET_TYPES = ['user', 'post', 'video', 'comment', 'story', 'group', 'message'];
 const DEFAULT_AUTO_HIDE_THRESHOLD = 5;
@@ -57,7 +57,7 @@ async function resolveTarget(db, targetType, targetId) {
         ownerId: p.user_id,
         preview: {
           kind: vid ? 'video' : 'post', id: p.id,
-          title: p.caption ? p.caption.slice(0, 140) : (vid ? 'Video / Reel · فيديو' : 'Post · منشور'),
+          title: p.caption ? p.caption.slice(0, 140) : (vid ? 'Video / Reel' : 'Post'),
           text: p.caption || null,
           image_url: (vid && vid.thumbnail_url) || (img && img.url) || null,
           link: `/post/${p.id}`, created_at: p.created_at,
@@ -83,7 +83,7 @@ async function resolveTarget(db, targetType, targetId) {
       return {
         ownerId: s.user_id,
         preview: {
-          kind: 'story', id: s.id, title: s.caption || 'Story · قصة', text: s.caption || null,
+          kind: 'story', id: s.id, title: s.caption || 'Story', text: s.caption || null,
           image_url: s.thumbnail_url || (s.media_kind === 'image' ? s.media_url : null),
           link: `/story/${s.id}`, created_at: s.created_at,
           moderation_hidden: !!s.moderation_hidden,
@@ -109,7 +109,7 @@ async function resolveTarget(db, targetType, targetId) {
         ownerId: m.sender_id,
         preview: {
           kind: 'message', id: m.id,
-          title: m.body ? m.body.slice(0, 140) : 'Message · رسالة',
+          title: m.body ? m.body.slice(0, 140) : 'Message',
           text: m.body || null, image_url: m.thumbnail_url || null,
           link: `/messages?c=${m.conversation_id}`, created_at: m.created_at,
           moderation_hidden: !!m.moderation_hidden,
@@ -156,8 +156,8 @@ async function notifyAdminsOfReport(db, report, autoFlagged) {
       entityType: 'report',
       entityId: report.id,
       body: autoFlagged
-        ? `⚠️ محتوى اتخفى تلقائيًا بعد بلاغات كتير (${report.target_type}) — راجعه من لوحة الأدمن · Content auto-hidden after many reports — review it in Admin → Reports`
-        : `بلاغ جديد (${report.target_type} · ${CATEGORIES[report.category] || report.category}) — راجعه من لوحة الأدمن · New report — review it in Admin → Reports`,
+        ? `⚠️ Content auto-hidden after many reports (${report.target_type}) — review it in Admin → Reports`
+        : `New report (${report.target_type} · ${CATEGORIES[report.category] || report.category}) — review it in Admin → Reports`,
       allowSelf: true,
     }).catch(() => {});
   }
@@ -176,7 +176,7 @@ async function createReport({ reporterId, targetType, targetId, category, detail
   const target = await resolveTarget(db, targetType, targetId);
   if (!target) throw new ReportError(404, 'not_found', 'Reported content not found');
   if (target.ownerId === reporterId) {
-    throw new ReportError(400, 'cannot_report_self', 'You cannot report your own content · مينفعش تبلّغ عن محتواك');
+    throw new ReportError(400, 'cannot_report_self', 'You cannot report your own content');
   }
   const existing = await db.report.findFirst({
     where: { reporter_id: reporterId, target_type: targetType, target_id: targetId, status: 'open' },

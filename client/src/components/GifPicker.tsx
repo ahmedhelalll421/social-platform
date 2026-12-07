@@ -32,7 +32,7 @@ export default function GifPicker({ onPick }: { onPick: (gif: GifItem) => void }
         .catch((e) => {
           if (seqRef.current !== seq) return
           setItems([])
-          setError(e instanceof Error ? e.message : 'GIF search failed · بحث الـ GIF فشل')
+          setError(e instanceof Error ? e.message : 'GIF search failed')
         })
         .finally(() => {
           if (seqRef.current === seq) setLoading(false)
@@ -46,12 +46,12 @@ export default function GifPicker({ onPick }: { onPick: (gif: GifItem) => void }
       <input
         value={query}
         onChange={(e) => setQuery(e.target.value)}
-        placeholder="Search GIFs… · دوّر على GIF"
-        aria-label="Search GIFs · بحث GIF"
+        placeholder="Search GIFs…"
+        aria-label="Search GIFs"
         className="w-full rounded-full border border-transparent bg-surface-2 px-4 py-2.5 text-sm outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/15 dark:bg-zinc-800"
       />
       {!searched && !error && (
-        <p className="px-1 text-xs font-medium muted">Trending · الرائج دلوقتي</p>
+        <p className="px-1 text-xs font-medium muted">Trending</p>
       )}
       <div className="max-h-64 overflow-y-auto pr-0.5">
         {loading && items.length === 0 ? (
@@ -60,7 +60,7 @@ export default function GifPicker({ onPick }: { onPick: (gif: GifItem) => void }
           <p className="py-6 text-center text-sm text-rose-600 dark:text-rose-400">{error}</p>
         ) : items.length === 0 ? (
           <p className="py-6 text-center text-sm muted">
-            No GIFs found · مفيش نتائج — جرّب كلمة تانية
+            No GIFs found
           </p>
         ) : (
           <div className="columns-2 gap-2 sm:columns-3">
@@ -86,7 +86,7 @@ export default function GifPicker({ onPick }: { onPick: (gif: GifItem) => void }
           </div>
         )}
         {loading && items.length > 0 && (
-          <p className="py-1 text-center text-xs muted">Searching… · بدوّر…</p>
+          <p className="py-1 text-center text-xs muted">Searching…</p>
         )}
       </div>
       <p className="text-end text-[10px] font-semibold uppercase tracking-wide faint">

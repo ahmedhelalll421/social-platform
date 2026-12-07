@@ -258,7 +258,7 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
     try {
       const m = await api.sendMessage(conversation.id, fd)
       setMessages((ms) => (ms.some((x) => x.id === m.id) ? ms : [...ms, m]))
-    } catch (err) { toast(err instanceof Error ? err.message : 'Could not send sticker · مش قادر أبعت الملصق', 'error') }
+    } catch (err) { toast(err instanceof Error ? err.message : 'Could not send sticker', 'error') }
   }
 
   const sendGifUrl = async (rawUrl?: string) => {
@@ -319,7 +319,7 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
           )}
           <p className={`truncate text-xs leading-tight ${typingUsers.length > 0 ? 'font-medium text-brand-600 dark:text-brand-400' : 'muted'}`}>
             {typingUsers.length > 0
-              ? `${typingUsers.map((id) => displayName(memberById(id))).join(', ')} typing… · بيكتب…`
+              ? `${typingUsers.map((id) => displayName(memberById(id))).join(', ')} typing…`
               : conversation.type === 'group'
                 ? `${conversation.members?.length ?? 0} members`
                 : activeLabel(otherLive) || 'Direct message'}
@@ -327,13 +327,13 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
         </div>
         <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
           <button onClick={() => startCall({ conversationId: conversation.id, kind: 'voice', peerName: conversation.title || displayName(other), peerAvatar: other?.avatar_url })}
-            title="Voice call · مكالمة صوتية" aria-label="Voice call · مكالمة صوتية"
+            title="Voice call" aria-label="Voice call"
             className="grid h-10 w-10 place-items-center rounded-full text-brand-600 transition-colors hover:bg-brand-50 active:scale-95 dark:text-brand-400 dark:hover:bg-brand-500/10"><IconPhone size={19} /></button>
           <button onClick={() => startCall({ conversationId: conversation.id, kind: 'video', peerName: conversation.title || displayName(other), peerAvatar: other?.avatar_url })}
-            title="Video call · مكالمة فيديو" aria-label="Video call · مكالمة فيديو"
+            title="Video call" aria-label="Video call"
             className="grid h-10 w-10 place-items-center rounded-full text-brand-600 transition-colors hover:bg-brand-50 active:scale-95 dark:text-brand-400 dark:hover:bg-brand-500/10"><IconVideo size={20} /></button>
           <button onClick={() => setMenuOpen((o) => !o)}
-            title="More · المزيد" aria-label="More options · خيارات أكتر" aria-expanded={menuOpen}
+            title="More" aria-label="More options" aria-expanded={menuOpen}
             className="grid h-10 w-10 place-items-center rounded-full text-ink-2 transition-colors hover:bg-surface-2 active:scale-95 dark:text-zinc-300 dark:hover:bg-zinc-800"><IconDots size={19} /></button>
         </div>
         {menuOpen && (
@@ -341,11 +341,11 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
             <button aria-hidden="true" tabIndex={-1} onClick={() => setMenuOpen(false)} className="fixed inset-0 z-30 cursor-default" />
             <div className="absolute end-3 top-full z-40 mt-1 w-52 overflow-hidden rounded-2xl border border-line bg-surface py-1.5 shadow-pop animate-fade-in dark:border-zinc-700 dark:bg-zinc-900">
               <button onClick={() => { setMenuOpen(false); api.pinConversation(conversation.id).then(() => toast('Conversation pinned', 'success')).catch((e) => toast(e.message, 'error')) }}
-                className="flex w-full items-center gap-2.5 px-4 py-2.5 text-start text-sm transition-colors hover:bg-surface-2 dark:hover:bg-zinc-800"><IconPin size={16} /> Pin · تثبيت</button>
+                className="flex w-full items-center gap-2.5 px-4 py-2.5 text-start text-sm transition-colors hover:bg-surface-2 dark:hover:bg-zinc-800"><IconPin size={16} /> Pin</button>
               <button onClick={() => { setMenuOpen(false); api.muteConversation(conversation.id).then(() => toast('Conversation muted', 'success')).catch((e) => toast(e.message, 'error')) }}
-                className="flex w-full items-center gap-2.5 px-4 py-2.5 text-start text-sm transition-colors hover:bg-surface-2 dark:hover:bg-zinc-800"><IconBellOff size={16} /> Mute · كتم</button>
+                className="flex w-full items-center gap-2.5 px-4 py-2.5 text-start text-sm transition-colors hover:bg-surface-2 dark:hover:bg-zinc-800"><IconBellOff size={16} /> Mute</button>
               <button onClick={() => { setMenuOpen(false); api.archiveConversation(conversation.id).then(() => toast('Conversation archived', 'success')).catch((e) => toast(e.message, 'error')) }}
-                className="flex w-full items-center gap-2.5 px-4 py-2.5 text-start text-sm transition-colors hover:bg-surface-2 dark:hover:bg-zinc-800"><IconArchive size={16} /> Archive · أرشفة</button>
+                className="flex w-full items-center gap-2.5 px-4 py-2.5 text-start text-sm transition-colors hover:bg-surface-2 dark:hover:bg-zinc-800"><IconArchive size={16} /> Archive</button>
             </div>
           </>
         )}
@@ -370,9 +370,9 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
           const dayLabel = (iso: string) => {
             const d = new Date(iso); const now = new Date()
             const sameDay = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
-            if (sameDay(d, now)) return 'Today · النهاردة'
+            if (sameDay(d, now)) return 'Today'
             const y = new Date(now); y.setDate(now.getDate() - 1)
-            if (sameDay(d, y)) return 'Yesterday · امبارح'
+            if (sameDay(d, y)) return 'Yesterday'
             return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' })
           }
           return messages.map((m, idx) => {
@@ -391,15 +391,15 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
             const outgoing = c.initiatorId === user?.id
             const missed = c.status === 'missed' && !outgoing
             const label = c.status === 'missed'
-              ? (outgoing ? 'No answer · لا يوجد رد' : 'Missed call · مكالمة فائتة')
+              ? (outgoing ? 'No answer' : 'Missed call')
               : c.status === 'rejected'
-                ? (outgoing ? 'Call declined · تم رفض المكالمة' : 'You declined · رفضت المكالمة')
+                ? (outgoing ? 'Call declined' : 'You declined')
                 : `${outgoing ? 'Outgoing' : 'Incoming'} ${c.kind} call${c.durationSec != null ? ` · ${fmtDuration(c.durationSec)}` : ''}`
             return [separator, (
               <div key={m.id} className={`flex justify-center ${isNew ? 'animate-msg-in' : ''}`}>
                 <button
                   onClick={() => startCall({ conversationId: conversation.id, kind: c.kind, peerName: conversation.title || displayName(other), peerAvatar: other?.avatar_url })}
-                  title="Call back · اتصال مرة أخرى"
+                  title="Call back"
                   className={`inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-medium shadow-sm ring-1 ring-inset transition-transform hover:scale-[1.03] active:scale-95 ${missed ? 'bg-rose-50 text-rose-600 ring-rose-100 dark:bg-rose-500/10 dark:text-rose-400 dark:ring-rose-500/20' : 'bg-surface text-ink-2 ring-line dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700/60'}`}>
                   {c.kind === 'video' ? <IconVideo size={14} /> : <IconPhone size={14} className={missed ? 'rotate-[135deg]' : ''} />}
                   <span>{label}</span>
@@ -420,7 +420,7 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
                     {stickerEmoji(m.body)}
                   </div>
                 ) : m.kind === 'gif' && m.media_url ? (
-                  <button type="button" onClick={() => openChatPhoto(m)} aria-label="View GIF full screen · عرض كامل"
+                  <button type="button" onClick={() => openChatPhoto(m)} aria-label="View GIF full screen"
                     className="block cursor-zoom-in overflow-hidden rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
                     <img src={mediaUrl(m.media_url)} alt="GIF" className="max-h-64 w-56 max-w-full rounded-2xl object-cover ring-1 ring-black/5 dark:ring-white/10" loading="lazy" draggable={false} />
                   </button>
@@ -432,7 +432,7 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
                       </p>
                     )}
                     {m.media_url && (m.media_kind === 'image' || m.media_kind === 'gif'
-                      ? <button type="button" onClick={() => openChatPhoto(m)} aria-label="View photo full screen · عرض الصورة كاملة"
+                      ? <button type="button" onClick={() => openChatPhoto(m)} aria-label="View photo full screen"
                           className="mb-1.5 block cursor-zoom-in overflow-hidden rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70">
                           <img src={mediaUrl(m.media_url)} alt="" className="max-h-64 rounded-xl ring-1 ring-black/5 dark:ring-white/10" draggable={false} />
                         </button>
@@ -456,7 +456,7 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
                 <div className={`mt-1 flex items-center gap-2 text-[11px] tabular-nums faint ${mine ? 'justify-end' : ''}`}>
                   <span>{timeAgo(m.created_at)}</span>
                   {mine && m === lastMine && seers.length === 0 && (
-                    <span title={otherLive?.online ? 'Delivered · تم التسليم' : 'Sent · تم الإرسال'}>
+                    <span title={otherLive?.online ? 'Delivered' : 'Sent'}>
                       {otherLive?.online ? '✓✓ Delivered' : '✓ Sent'}
                     </span>
                   )}
@@ -468,14 +468,14 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
                       <button onClick={() => setReplyTo(m)} className="font-medium transition-colors hover:text-brand-600 dark:hover:text-brand-400">Reply</button>
                       {mine && <button onClick={() => { setEditing(m); setBody(m.body ?? '') }} className="font-medium transition-colors hover:text-brand-600 dark:hover:text-brand-400">Edit</button>}
                       {mine && <button onClick={() => remove(m)} className="font-medium transition-colors hover:text-rose-600 dark:hover:text-rose-400">Delete</button>}
-                      {!mine && <button onClick={() => setReportMsg(m)} className="font-medium transition-colors hover:text-rose-600 dark:hover:text-rose-400">Report · إبلاغ</button>}
+                      {!mine && <button onClick={() => setReportMsg(m)} className="font-medium transition-colors hover:text-rose-600 dark:hover:text-rose-400">Report</button>}
                     </span>
                   )}
                 </div>
                 {seers.length > 0 && (
                   <div className="mt-0.5 flex items-center justify-end gap-1 animate-seen-in"
-                    title={`Seen · تمت المشاهدة ${seers.map((r) => displayName(memberById(r.user_id))).join(', ')}`}>
-                    <span className="text-[10px] faint">Seen · شوهدت</span>
+                    title={`Seen by ${seers.map((r) => displayName(memberById(r.user_id))).join(', ')}`}>
+                    <span className="text-[10px] faint">Seen</span>
                     <span className="flex -space-x-1.5">
                       {seers.slice(0, 5).map((r) => (
                         <Avatar key={r.user_id} user={memberById(r.user_id)} size={14} className="ring-1 ring-surface dark:ring-zinc-900" />
@@ -522,7 +522,7 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
       {panel && (
         <div className="border-t border-line bg-surface px-3 pb-3 pt-2 animate-slide-up dark:border-zinc-800 dark:bg-zinc-900">
           <div className="mb-2 flex gap-1 rounded-full bg-surface-2 p-1 dark:bg-zinc-800/70">
-            {([['emoji', '😀 Emoji'], ['stickers', '🎨 Stickers · ملصقات'], ['gif', 'GIF']] as const).map(([key, label]) => (
+            {([['emoji', '😀 Emoji'], ['stickers', '🎨 Stickers'], ['gif', 'GIF']] as const).map(([key, label]) => (
               <button key={key} type="button" onClick={() => setPanel(key)}
                 className={`tab-btn ${panel === key ? 'tab-btn-active' : ''}`}>{label}</button>
             ))}
@@ -553,12 +553,12 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
               <GifPicker onPick={(gif: GifItem) => void sendGifUrl(gif.url)} />
               <div className="flex gap-2">
                 <input value={gifUrl} onChange={(e) => setGifUrl(e.target.value)}
-                  placeholder="Or paste a Tenor/Giphy GIF link… · أو الصق لينك GIF"
+                  placeholder="Or paste a Tenor/Giphy GIF link…"
                   className="min-w-0 flex-1 rounded-full border border-transparent bg-surface-2 px-4 py-2.5 text-sm outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/15 dark:bg-zinc-800" />
                 <button type="button" onClick={() => void sendGifUrl()} disabled={!gifUrl.trim()} className="btn-primary shrink-0 !px-4 !py-2.5">Send GIF</button>
               </div>
               <label className="btn-secondary flex w-full cursor-pointer items-center justify-center !py-2.5">
-                Upload a GIF from your device · ارفع GIF من جهازك
+                Upload a GIF from your device
                 <input type="file" className="hidden" accept="image/gif"
                   onChange={(e) => { const f = e.target.files?.[0]; if (f) void sendGifFile(f); e.target.value = '' }} />
               </label>
@@ -568,7 +568,7 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
       )}
       <form onSubmit={submit} className="glass flex shrink-0 items-center gap-1.5 border-t border-line p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] dark:border-zinc-800 sm:gap-2">
         <button type="button" onClick={() => setPanel(panel ? null : 'emoji')}
-          title="Emoji, stickers & GIFs · إيموجي وملصقات" aria-label="Emoji, stickers and GIFs"
+          title="Emoji, stickers & GIFs" aria-label="Emoji, stickers and GIFs"
           className={`grid h-10 w-10 shrink-0 place-items-center rounded-full text-xl transition-all hover:bg-brand-50 active:scale-95 dark:hover:bg-brand-500/10 ${panel ? 'bg-brand-50 dark:bg-brand-500/10' : ''}`}>😀</button>
         <label className="icon-btn shrink-0 cursor-pointer hover:bg-brand-50 hover:text-brand-600 dark:hover:bg-brand-500/10 dark:hover:text-brand-400" title="Attach media">
           <IconPaperclip size={20} />

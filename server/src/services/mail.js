@@ -79,16 +79,16 @@ function appBaseUrl() {
 async function sendVerificationCodeEmail(user, code) {
   return sendMail({
     to: user.email,
-    subject: 'Your verification code / كود تأكيد الحساب',
-    text: `Hi ${user.display_name || user.username},\n\nYour email verification code is:\n\n${code}\n\nEnter this code in the app to activate your account. It is valid for 15 minutes.\n\nكود تأكيد حسابك هو: ${code}\nأدخل الكود في التطبيق لتفعيل حسابك. الكود صالح لمدة 15 دقيقة.\n\nIf you did not create this account, ignore this email.`,
+    subject: 'Your verification code',
+    text: `Hi ${user.display_name || user.username},\n\nYour email verification code is:\n\n${code}\n\nEnter this code in the app to activate your account. It is valid for 15 minutes.\n\nIf you did not create this account, ignore this email.`,
   });
 }
 
 async function sendPasswordResetEmail(user, code) {
   return sendMail({
     to: user.email,
-    subject: 'Your password reset code / كود إعادة تعيين كلمة المرور',
-    text: `Hi ${user.display_name || user.username},\n\nYour password reset code is:\n\n${code}\n\nEnter this code in the app to set a new password. It is valid for 15 minutes.\n\nكود إعادة تعيين كلمة المرور هو: ${code}\nأدخل الكود في التطبيق لتعيين كلمة مرور جديدة. الكود صالح لمدة 15 دقيقة.\n\nIf you did not request this, ignore this email.`,
+    subject: 'Your password reset code',
+    text: `Hi ${user.display_name || user.username},\n\nYour password reset code is:\n\n${code}\n\nEnter this code in the app to set a new password. It is valid for 15 minutes.\n\nIf you did not request this, ignore this email.`,
   });
 }
 

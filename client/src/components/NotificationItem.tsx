@@ -81,7 +81,7 @@ function defaultBody(type: string): string {
       return 'activity in your group.'
     case 'story_reply': return 'replied to your story.'
     case 'story_reaction': return 'reacted to your story.'
-    case 'missed_call': return 'called you — missed call · مكالمة فائتة.'
+    case 'missed_call': return 'called you — missed call'
     default: return 'sent you a notification.'
   }
 }

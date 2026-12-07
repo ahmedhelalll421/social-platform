@@ -234,8 +234,8 @@ export function useMentionAutocomplete({
         {results.length === 0 ? (
           <p className="px-3 py-3 text-sm muted">
             {searched && query.length > 0
-              ? <>No people found for “@{query}” · لا توجد نتائج</>
-              : 'Searching… · جارٍ البحث…'}
+              ? <>No people found for “@{query}”</>
+              : 'Searching…'}
           </p>
         ) : (
           results.map((u, i) => (

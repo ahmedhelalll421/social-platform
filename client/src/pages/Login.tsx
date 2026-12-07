@@ -30,12 +30,12 @@ export default function Login() {
         // Correct password, email not verified: show the code screen
         // (the server already sent a fresh code if cooldown allowed).
         setVerifyEmail(email.trim())
-        toast('Verify your email to continue · أكّد إيميلك للمتابعة', 'error')
+        toast('Verify your email to continue', 'error')
         return
       }
       const message = err instanceof ApiError
         ? err.message
-        : 'Connection problem — check your internet and try again · مشكلة في الاتصال، اتأكد من النت وجرّب تاني'
+        : 'Connection problem — check your internet and try again'
       setFormError(message)
       toast(message, 'error')
     } finally { setBusy(false) }
@@ -48,7 +48,7 @@ export default function Login() {
           <VerifyCode email={verifyEmail} onVerified={() => navigate(from, { replace: true })} />
           <p className="mt-4 text-center text-sm muted">
             <button type="button" className="link" onClick={() => setVerifyEmail('')}>
-              Back to login · رجوع لتسجيل الدخول
+              Back to login
             </button>
           </p>
         </div>

@@ -26,7 +26,7 @@ export default function OutgoingCallBanner() {
           <p className="text-2xl font-bold tracking-tight">{name}</p>
           <p className="mt-3 inline-flex items-center gap-2 text-sm font-medium text-zinc-300">
             {isVideo ? <IconVideo size={16} /> : <IconPhone size={16} />}
-            {isVideo ? 'Calling… video · جارٍ الاتصال… فيديو' : 'Calling… · جارٍ الاتصال…'}
+            {isVideo ? 'Calling… video' : 'Calling…'}
           </p>
         </div>
       </div>
@@ -34,12 +34,12 @@ export default function OutgoingCallBanner() {
         <div className="flex flex-col items-center gap-2">
           <button
             onClick={cancelOutgoing}
-            aria-label="Cancel call · إلغاء المكالمة"
+            aria-label="Cancel call"
             className="flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-b from-rose-500 to-rose-600 text-white shadow-lg shadow-rose-950/50 transition-transform hover:scale-105 active:scale-95"
           >
             <IconPhone size={28} className="rotate-[135deg]" />
           </button>
-          <span className="text-xs font-medium text-zinc-300">Cancel · إلغاء</span>
+          <span className="text-xs font-medium text-zinc-300">Cancel</span>
         </div>
       </div>
     </div>

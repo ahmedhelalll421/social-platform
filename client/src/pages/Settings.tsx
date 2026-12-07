@@ -141,7 +141,7 @@ export default function Settings() {
             </label>
           ))}
           <label className="flex cursor-pointer items-center justify-between gap-3 py-3 text-sm">
-            <span className="font-medium">Show online status · إظهار حالة النشاط
+            <span className="font-medium">Show online status
               <span className="block text-xs font-normal muted">Green dot and “Active now” in chat. Turning this off hides yours and others' from you is unaffected.</span>
             </span>
             <input type="checkbox" checked={settings?.show_online_status !== false && settings?.show_online_status !== 0}
@@ -152,19 +152,19 @@ export default function Settings() {
       </section>
 
       <section className="card p-5 sm:p-6">
-        <h2 className="section-title">Recommendations & ads privacy · خصوصية التوصيات والإعلانات</h2>
+        <h2 className="section-title">Recommendations & ads privacy</h2>
         <p className="mt-2 text-sm leading-relaxed muted">
           We use only your activity inside this app — watch time, completion, likes, comments, shares, saves,
           follows, searches, hashtags, sounds and groups — to rank For You reels and build internal audience
           reports for future ads. This data is not sold or shared externally. Turning this off excludes you
           from audience segments/exports and makes For You non-personalized.
           <span className="mt-1 block">
-            بنستخدم نشاطك جوه التطبيق بس لترتيب الريلز وتقارير جمهور داخلية لإعلانات مستقبلية.
-            البيانات مش بتتباع ولا بتتشارك بره. إيقافها بيستبعدك من الشرائح والتصدير وبيخلي For You غير مخصص.
+            We use your in-app activity only to rank reels and for internal audience reports for future ads.
+            Your data is never sold or shared. Turning this off excludes you from segments and exports and makes For You non-personalized.
           </span>
         </p>
         <label className="mt-2 flex cursor-pointer items-center justify-between gap-3 py-3 text-sm">
-          <span className="font-medium">Personalized recommendations & ads · توصيات وإعلانات مخصصة</span>
+          <span className="font-medium">Personalized recommendations & ads</span>
           <input type="checkbox"
             checked={settings?.personalized_ads !== false && settings?.personalized_ads !== 0}
             onChange={(e) => update({ personalized_ads: e.target.checked })}
@@ -173,12 +173,12 @@ export default function Settings() {
         <button className="btn-secondary" onClick={async () => {
           try {
             await api.resetInterests()
-            toast('Interests reset · اتصفّرت اهتماماتك، الخوارزمية هتتعلم من جديد', 'success')
+            toast('Interests reset', 'success')
           } catch (e) {
             toast(e instanceof Error ? e.message : 'Reset failed', 'error')
           }
         }}>
-          Reset my interests · صفّر اهتماماتي
+          Reset my interests
         </button>
       </section>
 
@@ -250,7 +250,7 @@ export default function Settings() {
       </section>
 
       <section className="card p-5 sm:p-6">
-        <h2 className="section-title">Change password · تغيير كلمة المرور</h2>
+        <h2 className="section-title">Change password</h2>
         <p className="mt-1 text-sm muted">Changing your password signs out every other browser/device. This browser stays signed in with a fresh session.</p>
         <form className="mt-4 space-y-3" onSubmit={async (e) => {
           e.preventDefault()
@@ -274,7 +274,7 @@ export default function Settings() {
       </section>
 
       <section className="card p-5 sm:p-6">
-        <h2 className="section-title">Active sessions · الجلسات النشطة</h2>
+        <h2 className="section-title">Active sessions</h2>
         <p className="mt-1 text-sm muted">A profile or post link never signs anyone in. Only a browser that already completed login has a session below.</p>
         {sessions.length === 0 ? <div className="mt-2"><EmptyState title="No active sessions" /></div> : (
           <ul className="mt-2 divide-y divide-line/70 dark:divide-zinc-800">
@@ -283,7 +283,7 @@ export default function Settings() {
                 <span className="min-w-0">
                   <span className="block truncate font-medium">
                     {s.device_info || 'Unknown device'}
-                    {s.current && <span className="ml-2 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-900/60">This browser · هذا المتصفح</span>}
+                    {s.current && <span className="ml-2 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-900/60">This browser</span>}
                   </span>
                   <span className="text-xs tabular-nums faint">
                     {s.ip || ''} · signed in {timeAgo(s.created_at)} · last used {timeAgo(s.last_used_at || s.created_at)}

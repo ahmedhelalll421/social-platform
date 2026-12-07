@@ -252,7 +252,7 @@ router.post(
         verificationRequired: true,
         email: user.email,
         message:
-          'Account created. Enter the 6-digit code sent to your email to activate it. · تم إنشاء الحساب، أدخل الكود المرسل إلى إيميلك لتفعيله',
+          'Account created. Enter the 6-digit code sent to your email to activate it.',
       });
     } catch (err) {
       next(err);
@@ -308,7 +308,7 @@ router.post(
         }
         writeAudit(user.id, 'auth.login_unverified', {}, req.ip);
         throw forbidden(
-          'Please verify your email first — enter the code sent to your email. · أكّد إيميلك الأول، أدخل الكود المرسل إليك',
+          'Please verify your email first — enter the code sent to your email.',
           'EMAIL_NOT_VERIFIED'
         );
       }
@@ -538,12 +538,12 @@ router.post(
       });
       const invalid = () =>
         badRequest(
-          'Invalid or expired verification code · الكود غير صحيح أو منتهي الصلاحية',
+          'Invalid or expired verification code',
           'INVALID_VERIFICATION_CODE'
         );
       if (!user || user.deleted_at) throw invalid();
       if (user.email_verified) {
-        throw badRequest('Email is already verified — please log in. · الإيميل مؤكد بالفعل، سجّل دخولك', 'EMAIL_ALREADY_VERIFIED');
+        throw badRequest('Email is already verified — please log in.', 'EMAIL_ALREADY_VERIFIED');
       }
       const candidate = await prisma.emailVerification.findFirst({
         where: { user_id: user.id, used: false },
@@ -582,7 +582,7 @@ router.post(
           return res.status(429).json({
             error: {
               code: 'RESEND_COOLDOWN',
-              message: `Please wait ${wait} seconds before requesting a new code · استنى ${wait} ثانية قبل طلب كود جديد`,
+              message: `Please wait ${wait} seconds before requesting a new code`,
             },
             retryAfterSeconds: wait,
           });

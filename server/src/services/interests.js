@@ -11,22 +11,22 @@
 const prisma = require('../db/prisma');
 
 const CATEGORIES = {
-  fitness: { label: 'Fitness · لياقة وجيم', keywords: ['fitness', 'gym', 'workout', 'muscle', 'protein', 'جيم', 'تمرين', 'عضلات', 'لياقة', 'كمال اجسام', 'بروتين'] },
-  comedy: { label: 'Comedy · كوميديا', keywords: ['comedy', 'funny', 'meme', 'ضحك', 'كوميديا', 'نكتة', 'ميم'] },
-  music: { label: 'Music · موسيقى', keywords: ['music', 'song', 'beat', 'dance', 'موسيقى', 'اغنية', 'أغنية', 'رقص', 'ايقاع', 'إيقاع'] },
-  nursing_education: { label: 'Nursing & Education · تمريض وتعليم', keywords: ['nursing', 'nurse', 'medical', 'anatomy', 'education', 'study', 'تمريض', 'ممرض', 'تشريح', 'طب', 'تعليم', 'دراسة', 'مذاكرة'] },
-  food: { label: 'Food · أكل وطبخ', keywords: ['food', 'recipe', 'cooking', 'chef', 'اكل', 'أكل', 'طبخ', 'وصفة', 'مطبخ'] },
-  travel: { label: 'Travel · سفر', keywords: ['travel', 'trip', 'tourism', 'سفر', 'رحلة', 'سياحة'] },
-  fashion_beauty: { label: 'Fashion & Beauty · موضة وجمال', keywords: ['fashion', 'beauty', 'makeup', 'style', 'موضة', 'مكياج', 'جمال', 'ستايل'] },
-  gaming: { label: 'Gaming · ألعاب', keywords: ['gaming', 'game', 'gamer', 'العاب', 'ألعاب', 'جيمينج'] },
-  technology: { label: 'Technology · تقنية', keywords: ['technology', 'tech', 'phone', 'ai', 'تقنية', 'تكنولوجيا', 'هاتف', 'ذكاء اصطناعي'] },
-  sports: { label: 'Sports · رياضة', keywords: ['football', 'soccer', 'sport', 'كرة', 'كورة', 'رياضة', 'مباراة'] },
-  movies: { label: 'Movies & Series · أفلام ومسلسلات', keywords: ['movie', 'film', 'series', 'cinema', 'فيلم', 'مسلسل', 'سينما'] },
-  business: { label: 'Business · بيزنس', keywords: ['business', 'marketing', 'money', 'startup', 'بيزنس', 'تسويق', 'فلوس', 'مشروع'] },
-  nature: { label: 'Nature · طبيعة', keywords: ['nature', 'sea', 'mountain', 'طبيعة', 'بحر', 'جبل'] },
-  pets: { label: 'Pets · حيوانات أليفة', keywords: ['cat', 'dog', 'pet', 'قطة', 'كلب', 'حيوان'] },
-  cars: { label: 'Cars · عربيات', keywords: ['car', 'cars', 'auto', 'عربية', 'سيارة', 'عربيات'] },
-  cinematic: { label: 'Cinematic · سينمائي', keywords: ['cinematic', 'drama', 'سينمائي', 'دراما'] },
+  fitness: { label: 'Fitness', keywords: ['fitness', 'gym', 'workout', 'muscle', 'protein', 'جيم', 'تمرين', 'عضلات', 'لياقة', 'كمال اجسام', 'بروتين'] },
+  comedy: { label: 'Comedy', keywords: ['comedy', 'funny', 'meme', 'ضحك', 'كوميديا', 'نكتة', 'ميم'] },
+  music: { label: 'Music', keywords: ['music', 'song', 'beat', 'dance', 'موسيقى', 'اغنية', 'أغنية', 'رقص', 'ايقاع', 'إيقاع'] },
+  nursing_education: { label: 'Nursing & Education', keywords: ['nursing', 'nurse', 'medical', 'anatomy', 'education', 'study', 'تمريض', 'ممرض', 'تشريح', 'طب', 'تعليم', 'دراسة', 'مذاكرة'] },
+  food: { label: 'Food', keywords: ['food', 'recipe', 'cooking', 'chef', 'اكل', 'أكل', 'طبخ', 'وصفة', 'مطبخ'] },
+  travel: { label: 'Travel', keywords: ['travel', 'trip', 'tourism', 'سفر', 'رحلة', 'سياحة'] },
+  fashion_beauty: { label: 'Fashion & Beauty', keywords: ['fashion', 'beauty', 'makeup', 'style', 'موضة', 'مكياج', 'جمال', 'ستايل'] },
+  gaming: { label: 'Gaming', keywords: ['gaming', 'game', 'gamer', 'العاب', 'ألعاب', 'جيمينج'] },
+  technology: { label: 'Technology', keywords: ['technology', 'tech', 'phone', 'ai', 'تقنية', 'تكنولوجيا', 'هاتف', 'ذكاء اصطناعي'] },
+  sports: { label: 'Sports', keywords: ['football', 'soccer', 'sport', 'كرة', 'كورة', 'رياضة', 'مباراة'] },
+  movies: { label: 'Movies & Series', keywords: ['movie', 'film', 'series', 'cinema', 'فيلم', 'مسلسل', 'سينما'] },
+  business: { label: 'Business', keywords: ['business', 'marketing', 'money', 'startup', 'بيزنس', 'تسويق', 'فلوس', 'مشروع'] },
+  nature: { label: 'Nature', keywords: ['nature', 'sea', 'mountain', 'طبيعة', 'بحر', 'جبل'] },
+  pets: { label: 'Pets', keywords: ['cat', 'dog', 'pet', 'قطة', 'كلب', 'حيوان'] },
+  cars: { label: 'Cars', keywords: ['car', 'cars', 'auto', 'عربية', 'سيارة', 'عربيات'] },
+  cinematic: { label: 'Cinematic', keywords: ['cinematic', 'drama', 'سينمائي', 'دراما'] },
 };
 
 function normalizeText(value) {

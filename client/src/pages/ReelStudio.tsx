@@ -180,7 +180,7 @@ export default function ReelStudio() {
     api.trending().then((d) => setHashtagPool((d.hashtags || []).map((h) => h.tag))).catch(() => {})
     const soundId = Number(params.get('sound'))
     if (soundId) {
-      api.getSound(soundId).then((d) => setSound(d.sound)).catch(() => toast('Sound not found · الصوت مش موجود', 'error'))
+      api.getSound(soundId).then((d) => setSound(d.sound)).catch(() => toast('Sound not found', 'error'))
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -257,7 +257,7 @@ export default function ReelStudio() {
         }
       })
     } catch {
-      toast('Camera/mic permission needed · اسمح بإذن الكاميرا والميكروفون', 'error')
+      toast('Camera/mic permission needed', 'error')
     }
   }
 
@@ -276,8 +276,8 @@ export default function ReelStudio() {
   })
 
   const addClipFile = async (f: File, goEdit = true) => {
-    if (!f.type.startsWith('video/')) { toast('Choose a video · اختار فيديو', 'error'); return }
-    if (f.size > 50 * 1024 * 1024) { toast('Video is over 50 MB · الفيديو أكبر من 50 ميجا', 'error'); return }
+    if (!f.type.startsWith('video/')) { toast('Choose a video', 'error'); return }
+    if (f.size > 50 * 1024 * 1024) { toast('Video is over 50 MB', 'error'); return }
     const url = URL.createObjectURL(f)
     const clipDuration = await probeDuration(url)
     const clip: StudioClip = {
@@ -317,7 +317,7 @@ export default function ReelStudio() {
     }) | undefined
     const caps = track?.getCapabilities?.() || {}
     if (!track || !('torch' in caps)) {
-      toast('Flash/torch is not supported on this camera · الفلاش مش مدعوم على الكاميرا دي', 'error')
+      toast('Flash/torch is not supported on this camera', 'error')
       return
     }
     try {
@@ -325,7 +325,7 @@ export default function ReelStudio() {
       await track.applyConstraints?.({ advanced: [{ torch: next } as MediaTrackConstraintSet] })
       setTorch(next)
     } catch {
-      toast('Could not toggle flash · مقدرتش أشغّل الفلاش', 'error')
+      toast('Could not toggle flash', 'error')
     }
   }
 
@@ -415,7 +415,7 @@ export default function ReelStudio() {
       const blob = new Blob(chunksRef.current, { type })
       const ext = type.includes('mp4') ? 'mp4' : 'webm'
       void addClipFile(new File([blob], `reel-${Date.now()}.${ext}`, { type }), false)
-      toast('Segment added · اتضافت لقطة — صوّر كمان أو ادخل التعديل', 'success')
+      toast('Segment added', 'success')
     }
     recorderRef.current = rec
     rec.start(250)
@@ -571,7 +571,7 @@ export default function ReelStudio() {
     const a = new Audio(mediaUrl(s.audio_url))
     previewAudioRef.current = a
     a.onended = () => setPlayingSoundId(null)
-    a.play().then(() => setPlayingSoundId(s.id)).catch(() => toast('Could not play sound · مش قادر أشغّل الصوت', 'error'))
+    a.play().then(() => setPlayingSoundId(s.id)).catch(() => toast('Could not play sound', 'error'))
   }
 
   const attachSound = (s: Sound | null) => {
@@ -591,7 +591,7 @@ export default function ReelStudio() {
       else await api.unfavoriteSound(s.id)
       if (soundTab === 'favorites' && !next) void loadSounds()
     } catch {
-      toast('Could not update favorites · مقدرتش أحدّث المفضلة', 'error')
+      toast('Could not update favorites', 'error')
       void loadSounds()
     }
   }
@@ -622,13 +622,13 @@ export default function ReelStudio() {
         const ext = type.includes('mp4') ? 'm4a' : 'webm'
         setVoice(new File([new Blob(voiceChunksRef.current, { type })], `voiceover-${Date.now()}.${ext}`, { type }))
         stream.getTracks().forEach((t) => t.stop())
-        toast('Voiceover recorded · اتسجل التعليق الصوتي', 'success')
+        toast('Voiceover recorded', 'success')
       }
       voiceRecorderRef.current = rec
       rec.start(250)
       setVoiceRecording(true)
     } catch {
-      toast('Microphone permission needed · اسمح بإذن الميكروفون', 'error')
+      toast('Microphone permission needed', 'error')
     }
   }
 
@@ -646,7 +646,7 @@ export default function ReelStudio() {
       caption, visibility, allowComments, allowDuet, meta: metaWithClips(), sound,
     })
     refreshDrafts()
-    toast('Draft saved · اتحفظت المسودة', 'success')
+    toast('Draft saved', 'success')
   }
 
   const resumeDraft = (d: Draft) => {
@@ -697,10 +697,10 @@ export default function ReelStudio() {
     fd.append('edit_meta', JSON.stringify(metaWithClips()))
     try {
       await api.createPost(fd)
-      toast('Reel published · اتنشر الريل 🎉', 'success')
+      toast('Reel published', 'success')
       navigate('/reels')
     } catch (e) {
-      toast(e instanceof Error ? e.message : 'Publish failed · النشر فشل', 'error')
+      toast(e instanceof Error ? e.message : 'Publish failed', 'error')
       setPublishing(false)
     }
   }
@@ -733,7 +733,7 @@ export default function ReelStudio() {
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-semibold text-white">
           {s.rank ? <span className="mr-1 text-amber-300">#{s.rank}</span> : null}{s.title}
-          {s.rising && <span className="ml-2 rounded-full bg-rose-500 px-2 py-0.5 text-[10px] font-black">↗ Rising · صاعد</span>}
+          {s.rising && <span className="ml-2 rounded-full bg-rose-500 px-2 py-0.5 text-[10px] font-black">↗ Rising</span>}
           {s.is_generated && <span className="ml-2 rounded-full bg-emerald-500 px-2 py-0.5 text-[10px] font-black">Royalty-free</span>}
         </p>
         <p className="truncate text-xs text-white/60">
@@ -748,8 +748,8 @@ export default function ReelStudio() {
         {s.is_favorited ? '♥' : '♡'}
       </button>
       {sound?.id === s.id
-        ? <button onClick={() => attachSound(null)} className="rounded-full bg-rose-500 px-3 py-1.5 text-xs font-bold text-white">Remove · شيل</button>
-        : <button onClick={() => attachSound(s)} className="rounded-full bg-white px-3 py-1.5 text-xs font-bold text-black">Use · استخدم</button>}
+        ? <button onClick={() => attachSound(null)} className="rounded-full bg-rose-500 px-3 py-1.5 text-xs font-bold text-white">Remove</button>
+        : <button onClick={() => attachSound(s)} className="rounded-full bg-white px-3 py-1.5 text-xs font-bold text-black">Use</button>}
     </div>
   )
 
@@ -854,9 +854,9 @@ export default function ReelStudio() {
           aria-label="Back" className="flex h-9 w-9 items-center justify-center rounded-full bg-surface-2 dark:bg-zinc-800">
           <IconChevronLeft size={18} />
         </button>
-        <h1 className="page-title flex-1">Reels studio · استديو الريلز</h1>
+        <h1 className="page-title flex-1">Reels studio</h1>
         <span className="text-xs font-semibold muted">
-          {step === 'capture' ? '1/3 · صوّر أو ارفع' : step === 'edit' ? '2/3 · عدّل' : '3/3 · انشر'}
+          {step === 'capture' ? '1/3' : step === 'edit' ? '2/3' : '3/3'}
         </span>
       </div>
 
@@ -889,8 +889,8 @@ export default function ReelStudio() {
             ) : (
               <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-white">
                 <IconVideo size={44} />
-                <p className="text-sm text-white/70">Record with your camera or upload a video · صوّر بالكاميرا أو ارفع فيديو</p>
-                <button onClick={() => startCamera()} className="rounded-full bg-rose-500 px-5 py-2.5 text-sm font-bold">Open camera · افتح الكاميرا</button>
+                <p className="text-sm text-white/70">Record with your camera or upload a video</p>
+                <button onClick={() => startCamera()} className="rounded-full bg-rose-500 px-5 py-2.5 text-sm font-bold">Open camera</button>
               </div>
             )}
             {cameraOn && grid && (
@@ -941,14 +941,14 @@ export default function ReelStudio() {
                 </div>
                 <div className="absolute bottom-24 left-3 right-16 z-10 space-y-2 rounded-3xl bg-black/35 p-3 text-white backdrop-blur-md">
                   <label className="flex items-center gap-2 text-xs font-bold">
-                    ✨ Beauty · تجميل
+                    ✨ Beauty
                     <input type="range" min={0} max={1} step={0.05} value={meta.beauty || 0}
                       onChange={(e) => setMeta((m) => ({ ...m, beauty: Number(e.target.value) }))}
                       className="min-w-0 flex-1 accent-rose-500" />
                     {Math.round((meta.beauty || 0) * 100)}%
                   </label>
                   <label className="flex items-center gap-2 text-xs font-bold">
-                    🔎 Zoom · زوم
+                    🔎 Zoom
                     <input type="range" min={1} max={3} step={0.05} value={meta.zoom || 1}
                       onChange={(e) => void applyZoom(Number(e.target.value))}
                       className="min-w-0 flex-1 accent-rose-500" />
@@ -982,13 +982,13 @@ export default function ReelStudio() {
             <section className="card p-3">
               <div className="flex items-center gap-2">
                 <h2 className="flex-1 text-sm font-bold">
-                  Segments · اللقطات ({clips.length}) · {fmtTime(clips.reduce((a, c) => a + Math.max(0, (c.trim_end ?? c.duration) - c.trim_start), 0))}
+                  Segments ({clips.length}) · {fmtTime(clips.reduce((a, c) => a + Math.max(0, (c.trim_end ?? c.duration) - c.trim_start), 0))}
                 </h2>
                 <button onClick={deleteLastSegment} className="rounded-full bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-600 dark:bg-rose-950/50">
-                  Delete last · احذف آخر لقطة
+                  Delete last
                 </button>
                 <button onClick={() => { stopCamera(); setStep('edit') }} className="btn-primary px-4 py-1.5 text-xs">
-                  Edit · عدّل
+                  Edit
                 </button>
               </div>
               <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
@@ -1006,13 +1006,13 @@ export default function ReelStudio() {
           )}
 
           <label className="flex cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-zinc-300 py-4 text-sm font-bold dark:border-zinc-700">
-            <IconPlus size={18} /> Upload clips · ارفع مقاطع (حتى 10، كل واحد 50MB)
+            <IconPlus size={18} /> Upload clips
             <input type="file" accept="video/*" multiple className="hidden" onChange={(e) => pickFiles(e.target.files)} />
           </label>
 
           {drafts.length > 0 && (
             <section>
-              <h2 className="text-sm font-bold">Drafts · مسودات ({drafts.length})</h2>
+              <h2 className="text-sm font-bold">Drafts{drafts.length})</h2>
               <div className="mt-2 space-y-2">
                 {drafts.map((d) => (
                   <div key={d.id} className="card flex items-center gap-3 p-3">
@@ -1020,7 +1020,7 @@ export default function ReelStudio() {
                       <p className="truncate text-sm font-semibold">{d.caption || d.clips?.[0]?.name || d.name || 'Draft'}</p>
                       <p className="text-xs faint">{new Date(d.created).toLocaleString()}</p>
                     </div>
-                    <button onClick={() => resumeDraft(d)} className="btn-primary px-4 py-1.5 text-xs">Resume · كمّل</button>
+                    <button onClick={() => resumeDraft(d)} className="btn-primary px-4 py-1.5 text-xs">Resume</button>
                     <button aria-label="Delete draft" onClick={async () => { await deleteDraft(d.id); refreshDrafts() }}
                       className="text-rose-500"><IconTrash size={18} /></button>
                   </div>
@@ -1030,8 +1030,8 @@ export default function ReelStudio() {
           )}
 
           <section className="rounded-3xl bg-zinc-950 p-4">
-            <h2 className="text-sm font-bold text-white">Trending sounds · أصوات رائجة ♪</h2>
-            <p className="mt-0.5 text-xs text-white/50">Creator originals + generated royalty-free loops · أصوات أصلية وحلقات مولّدة بدون حقوق</p>
+            <h2 className="text-sm font-bold text-white">Trending sounds</h2>
+            <p className="mt-0.5 text-xs text-white/50">Creator originals + generated royalty-free loops</p>
             <div className="mt-3 flex gap-1.5 overflow-x-auto pb-1">
               {([['trending', '🔥 Trending'], ['generated', '🎧 Royalty-free'], ['favorites', '♥ Saved']] as const).map(([tab, label]) => (
                 <button key={tab} onClick={() => { setSoundTab(tab); void loadSounds(tab) }}
@@ -1043,7 +1043,7 @@ export default function ReelStudio() {
               ))}
             </div>
             <div className="mt-3 space-y-2">
-              {sounds.length === 0 && <p className="text-sm text-white/60">No sounds yet — publish a reel and its audio becomes reusable · لسه مفيش أصوات</p>}
+              {sounds.length === 0 && <p className="text-sm text-white/60">No sounds yet — publish a reel and its audio becomes reusable</p>}
               {sounds.slice(0, 8).map(soundRow)}
             </div>
           </section>
@@ -1056,11 +1056,11 @@ export default function ReelStudio() {
           {previewBox(true)}
           <div className="flex flex-wrap justify-center gap-1.5">
             {([
-              ['timeline', '🎞 Timeline · خط زمني'], ['trim', '✂️ Trim · قص'],
-              ['text', 'T Text · نص'], ['stickers', '😀 Stickers/GIF'],
-              ['filters', '✨ Filters · فلاتر'], ['effects', '🪄 Effects · مؤثرات'],
-              ['draw', '✏️ Draw · رسم'], ['voice', '🎙 Voice · تعليق صوتي'],
-              ['sound', '♪ Sound · صوت'], ['cover', '🖼 Cover · غلاف'],
+              ['timeline', '🎞 Timeline'], ['trim', '✂️ Trim'],
+              ['text', 'T Text'], ['stickers', '😀 Stickers/GIF'],
+              ['filters', '✨ Filters'], ['effects', '🪄 Effects'],
+              ['draw', '✏️ Draw'], ['voice', '🎙 Voice'],
+              ['sound', '♪ Sound'], ['cover', '🖼 Cover'],
             ] as [Tool, string][]).map(([t, label]) => (
               <button key={t} onClick={() => setTool(t)}
                 className={`rounded-full px-3.5 py-2 text-[13px] font-bold transition-all active:scale-95 ${tool === t ? 'bg-gradient-to-b from-brand-500 to-brand-600 text-white shadow-brand' : 'bg-surface-2 muted dark:bg-zinc-800'}`}>
@@ -1101,22 +1101,22 @@ export default function ReelStudio() {
                     </div>
                   ))}
                   <label className="flex w-24 shrink-0 cursor-pointer flex-col items-center justify-center gap-2 rounded-3xl border-2 border-dashed border-zinc-300 text-xs font-bold dark:border-zinc-700">
-                    <IconPlus size={22} /> Add clip · ضيف مقطع
+                    <IconPlus size={22} /> Add clip
                     <input type="file" accept="video/*" multiple className="hidden" onChange={(e) => pickFiles(e.target.files)} />
                   </label>
                 </div>
                 {activeClip && (
                   <div className="grid gap-3 sm:grid-cols-3">
-                    <label className="text-xs font-bold">Transition in · انتقال الدخول
+                    <label className="text-xs font-bold">Transition in
                       <select value={activeClip.transition} onChange={(e) => updateActiveClip({ transition: e.target.value })} className="input mt-1 w-full">
-                        <option value="none">None · بدون</option>
-                        <option value="fade">Fade · تلاشي</option>
-                        <option value="zoom">Zoom · زوم</option>
-                        <option value="slide">Slide · انزلاق</option>
-                        <option value="blur">Blur · ضبابي</option>
+                        <option value="none">None</option>
+                        <option value="fade">Fade</option>
+                        <option value="zoom">Zoom</option>
+                        <option value="slide">Slide</option>
+                        <option value="blur">Blur</option>
                       </select>
                     </label>
-                    <label className="text-xs font-bold">Clip speed · سرعة المقطع
+                    <label className="text-xs font-bold">Clip speed
                       <select value={activeClip.speed} onChange={(e) => updateActiveClip({ speed: Number(e.target.value) })} className="input mt-1 w-full">
                         {[0.5, 0.75, 1, 1.25, 1.5, 2].map((sp) => <option key={sp} value={sp}>{sp}×</option>)}
                       </select>
@@ -1124,7 +1124,7 @@ export default function ReelStudio() {
                     <button className="btn-secondary self-end" onClick={() => {
                       const at = Math.min(Math.max(previewTime, activeClip.trim_start + 0.2), (activeClip.trim_end ?? activeClip.duration) - 0.2)
                       if (!Number.isFinite(at) || at <= activeClip.trim_start) {
-                        toast('Move the playhead inside the clip first · حرّك التشغيل جوه المقطع الأول', 'error')
+                        toast('Move the playhead inside the clip first', 'error')
                         return
                       }
                       setClips((prev) => [
@@ -1133,8 +1133,8 @@ export default function ReelStudio() {
                         { ...activeClip, id: `clip-${Date.now()}-split`, trim_start: at, transition: 'fade' },
                         ...prev.slice(activeClipIndex + 1),
                       ].slice(0, 10))
-                      toast('Clip split · اتقسم المقطع ✂️', 'success')
-                    }}>✂️ Split here · اقسم هنا</button>
+                      toast('Clip split', 'success')
+                    }}>✂️ Split here</button>
                   </div>
                 )}
               </div>
@@ -1143,7 +1143,7 @@ export default function ReelStudio() {
             {tool === 'trim' && (
               <div className="space-y-3">
                 <div>
-                  <label className="label">Start · البداية {fmtTime(activeClip?.trim_start || 0)}</label>
+                  <label className="label">Start{fmtTime(activeClip?.trim_start || 0)}</label>
                   <input type="range" min={0} max={Math.max(0, duration - 0.5)} step={0.1} value={activeClip?.trim_start || 0} className="w-full accent-rose-500"
                     onChange={(e) => {
                       const v = Number(e.target.value)
@@ -1152,12 +1152,12 @@ export default function ReelStudio() {
                     }} />
                 </div>
                 <div>
-                  <label className="label">End · النهاية {fmtTime(trimEnd)}</label>
+                  <label className="label">End{fmtTime(trimEnd)}</label>
                   <input type="range" min={0.5} max={duration || 0.5} step={0.1} value={trimEnd} className="w-full accent-rose-500"
                     onChange={(e) => updateActiveClip({ trim_end: Number(e.target.value) >= duration ? null : Number(e.target.value) })} />
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="label">Speed · السرعة</span>
+                  <span className="label">Speed</span>
                   {[0.5, 0.75, 1, 1.25, 1.5, 2].map((sp) => (
                     <button key={sp} onClick={() => updateActiveClip({ speed: sp })}
                       className={`rounded-full px-3 py-1.5 text-xs font-bold ${activeClip?.speed === sp ? 'bg-brand-600 text-white' : 'bg-surface-2 muted dark:bg-zinc-800'}`}>{sp}×</button>
@@ -1165,7 +1165,7 @@ export default function ReelStudio() {
                 </div>
                 <div className="rounded-2xl bg-surface-2 p-3 dark:bg-zinc-800">
                   <label className="flex items-center justify-between text-sm font-bold">
-                    Speed ramp · تسارع تدريجي
+                    Speed ramp
                     <input type="checkbox" checked={!!meta.speed_ramp}
                       onChange={(e) => setMeta((m) => ({ ...m, speed_ramp: e.target.checked ? { from: 0.5, to: 1.5 } : null }))}
                       className="h-5 w-5 accent-rose-500" />
@@ -1173,7 +1173,7 @@ export default function ReelStudio() {
                   {meta.speed_ramp && (
                     <div className="mt-3 grid grid-cols-2 gap-3">
                       {(['from', 'to'] as const).map((key) => (
-                        <label key={key} className="text-xs font-bold">{key === 'from' ? 'From · من' : 'To · إلى'} {meta.speed_ramp?.[key]}×
+                        <label key={key} className="text-xs font-bold">{key === 'from' ? 'From' : 'To'} {meta.speed_ramp?.[key]}×
                           <input type="range" min={0.5} max={2} step={0.25} value={meta.speed_ramp?.[key] || 1}
                             onChange={(e) => setMeta((m) => ({ ...m, speed_ramp: { from: m.speed_ramp?.from || 1, to: m.speed_ramp?.to || 1, [key]: Number(e.target.value) } }))}
                             className="w-full accent-rose-500" />
@@ -1189,14 +1189,14 @@ export default function ReelStudio() {
               <div className="space-y-3">
                 <div className="flex gap-2">
                   <input value={textInput} onChange={(e) => setTextInput(e.target.value)} maxLength={80}
-                    placeholder="Write text · اكتب نص" className="input flex-1" />
+                    placeholder="Write text" className="input flex-1" />
                   <input type="color" value={textColor} onChange={(e) => setTextColor(e.target.value)}
                     className="h-11 w-12 cursor-pointer rounded-xl bg-transparent" aria-label="Text color" />
                   <button className="btn-primary px-4" onClick={() => {
                     if (!textInput.trim()) return
                     addOverlay({ type: 'text', text: textInput.trim(), x: 50, y: 30, size: 32, color: textColor, background: textBackground || null, font: textFont, animation: textAnimation, start: 0, end: null })
                     setTextInput('')
-                  }}>Add · ضيف</button>
+                  }}>Add</button>
                 </div>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   <select value={textFont} onChange={(e) => setTextFont(e.target.value)} className="input" aria-label="Font">
@@ -1209,13 +1209,13 @@ export default function ReelStudio() {
                   </select>
                   <label className="flex items-center gap-2 rounded-2xl bg-surface-2 px-3 text-xs font-bold dark:bg-zinc-800">
                     <input type="checkbox" checked={!!textBackground} onChange={(e) => setTextBackground(e.target.checked ? '#000000' : '')} className="accent-rose-500" />
-                    Background · خلفية
+                    Background
                   </label>
                   {textBackground && <input type="color" value={textBackground} onChange={(e) => setTextBackground(e.target.value)} className="h-11 w-full cursor-pointer rounded-xl bg-transparent" aria-label="Background color" />}
                 </div>
                 {selected != null && meta.overlays[selected] && (
                   <div className="flex items-center gap-3">
-                    <span className="label">Size · الحجم</span>
+                    <span className="label">Size</span>
                     <input type="range" min={14} max={72} value={meta.overlays[selected].size} className="flex-1 accent-rose-500"
                       onChange={(e) => setMeta((m) => ({ ...m, overlays: m.overlays.map((o, i) => i === selected ? { ...o, size: Number(e.target.value) } : o) }))} />
                     <button className="text-rose-500" aria-label="Delete overlay"
@@ -1224,14 +1224,14 @@ export default function ReelStudio() {
                     </button>
                   </div>
                 )}
-                <p className="text-xs faint">Drag text on the video to move it · اسحب النص على الفيديو لتحريكه</p>
+                <p className="text-xs faint">Drag text on the video to move it</p>
               </div>
             )}
 
             {tool === 'stickers' && (
               <div className="space-y-3">
                 <button onClick={() => setShowGifPicker((v) => !v)} className="btn-secondary w-full">
-                  {showGifPicker ? 'Hide GIFs · اخفي الـGIF' : 'Add GIF overlay · ضيف GIF'}
+                  {showGifPicker ? 'Hide GIFs' : 'Add GIF overlay'}
                 </button>
                 {showGifPicker && (
                   <GifPicker onPick={(gif) => {
@@ -1261,10 +1261,10 @@ export default function ReelStudio() {
                     </button>
                   ))}
                 </div>
-                <label className="label">Beauty / smooth · تجميل وتنعيم {Math.round((meta.beauty || 0) * 100)}%</label>
+                <label className="label">Beauty / smooth{Math.round((meta.beauty || 0) * 100)}%</label>
                 <input type="range" min={0} max={1} step={0.05} value={meta.beauty || 0} className="w-full accent-rose-500"
                   onChange={(e) => setMeta((m) => ({ ...m, beauty: Number(e.target.value) }))} />
-                <label className="label">Zoom · زوم {(meta.zoom || 1).toFixed(1)}×</label>
+                <label className="label">Zoom{(meta.zoom || 1).toFixed(1)}×</label>
                 <input type="range" min={1} max={3} step={0.05} value={meta.zoom || 1} className="w-full accent-rose-500"
                   onChange={(e) => setMeta((m) => ({ ...m, zoom: Number(e.target.value) }))} />
               </div>
@@ -1284,20 +1284,20 @@ export default function ReelStudio() {
 
             {tool === 'draw' && (
               <div className="space-y-3">
-                <p className="text-sm muted">Draw directly on the preview · ارسم على المعاينة على طول</p>
+                <p className="text-sm muted">Draw directly on the preview</p>
                 <div className="flex flex-wrap items-center gap-3">
                   <input type="color" value={drawColor} onChange={(e) => setDrawColor(e.target.value)}
                     className="h-11 w-14 cursor-pointer rounded-xl bg-transparent" aria-label="Drawing color" />
                   <label className="flex min-w-40 flex-1 items-center gap-2 text-xs font-bold">
-                    Width · السمك
+                    Width
                     <input type="range" min={2} max={16} value={drawWidth} onChange={(e) => setDrawWidth(Number(e.target.value))}
                       className="flex-1 accent-rose-500" />
                   </label>
                   <button className="btn-secondary" onClick={() => setMeta((m) => ({ ...m, drawing: (m.drawing || []).slice(0, -1) }))}>
-                    Undo · تراجع
+                    Undo
                   </button>
                   <button className="btn-ghost text-rose-500" onClick={() => setMeta((m) => ({ ...m, drawing: [] }))}>
-                    Clear · امسح
+                    Clear
                   </button>
                 </div>
               </div>
@@ -1308,26 +1308,26 @@ export default function ReelStudio() {
                 <div className="flex flex-wrap gap-2">
                   <button onClick={toggleVoiceRecording}
                     className={`rounded-full px-5 py-2.5 text-sm font-bold text-white ${voiceRecording ? 'bg-zinc-900' : 'bg-rose-500'}`}>
-                    {voiceRecording ? '■ Stop · وقّف' : '🎙 Record voiceover · سجّل تعليق صوتي'}
+                    {voiceRecording ? '■ Stop' : '🎙 Record voiceover'}
                   </button>
                   <label className="btn-secondary cursor-pointer">
-                    Upload audio · ارفع صوت
+                    Upload audio
                     <input type="file" accept="audio/*" className="hidden"
                       onChange={(e) => { const f = e.target.files?.[0]; if (f) setVoice(f) }} />
                   </label>
                   {voiceFile && (
-                    <button onClick={() => setVoice(null)} className="btn-ghost text-rose-500">Remove · شيل</button>
+                    <button onClick={() => setVoice(null)} className="btn-ghost text-rose-500">Remove</button>
                   )}
                 </div>
                 {voiceFile && <p className="truncate text-sm font-semibold">🎧 {voiceFile.name}</p>}
-                <label className="label">Voice volume · مستوى الصوت {Math.round((meta.voiceover_volume ?? 1) * 100)}%</label>
+                <label className="label">Voice volume{Math.round((meta.voiceover_volume ?? 1) * 100)}%</label>
                 <input type="range" min={0} max={1} step={0.05} value={meta.voiceover_volume ?? 1} className="w-full accent-rose-500"
                   onChange={(e) => setMeta((m) => ({ ...m, voiceover_volume: Number(e.target.value) }))} />
-                <label className="label">Original video volume · صوت الفيديو {Math.round(meta.original_volume * 100)}%</label>
+                <label className="label">Original video volume{Math.round(meta.original_volume * 100)}%</label>
                 <input type="range" min={0} max={1} step={0.05} value={meta.original_volume} className="w-full accent-rose-500"
                   onChange={(e) => setMeta((m) => ({ ...m, original_volume: Number(e.target.value) }))} />
                 <div className="flex flex-wrap gap-2">
-                  {([['none', 'Natural · طبيعي'], ['deep', 'Deep · عميق'], ['chipmunk', 'Chipmunk · رفيع'], ['robot', 'Robot · روبوت']] as const).map(([effect, label]) => (
+                  {([['none', 'Natural'], ['deep', 'Deep'], ['chipmunk', 'Chipmunk'], ['robot', 'Robot']] as const).map(([effect, label]) => (
                     <button key={effect} onClick={() => setMeta((m) => ({ ...m, voice_effect: effect }))}
                       className={`rounded-full px-3.5 py-2 text-xs font-bold ${meta.voice_effect === effect ? 'bg-brand-600 text-white' : 'bg-surface-2 muted dark:bg-zinc-800'}`}>
                       {label}
@@ -1342,24 +1342,24 @@ export default function ReelStudio() {
                 {sound ? (
                   <div className="rounded-2xl bg-zinc-950 p-3">{soundRow(sound)}</div>
                 ) : (
-                  <p className="text-sm muted">Original audio · الصوت الأصلي للفيديو — or attach a sound below · أو ركّب صوت من تحت</p>
+                  <p className="text-sm muted">Original audio</p>
                 )}
                 {sound && (
                   <>
                     <div>
-                      <label className="label">Sound volume · صوت الأغنية {Math.round(meta.sound_volume * 100)}%</label>
+                      <label className="label">Sound volume{Math.round(meta.sound_volume * 100)}%</label>
                       <input type="range" min={0} max={1} step={0.05} value={meta.sound_volume} className="w-full accent-rose-500"
                         onChange={(e) => { const v = Number(e.target.value); setMeta((m) => ({ ...m, sound_volume: v })); if (audioRef.current) audioRef.current.volume = v }} />
                     </div>
                     <div>
-                      <label className="label">Original volume · صوت الفيديو الأصلي {Math.round(meta.original_volume * 100)}%</label>
+                      <label className="label">Original volume{Math.round(meta.original_volume * 100)}%</label>
                       <input type="range" min={0} max={1} step={0.05} value={meta.original_volume} className="w-full accent-rose-500"
                         onChange={(e) => setMeta((m) => ({ ...m, original_volume: Number(e.target.value) }))} />
                     </div>
                   </>
                 )}
                 <div className="flex gap-1.5 overflow-x-auto pb-1">
-                  {([['trending', '🔥 Trending · رائج'], ['generated', '🎧 Royalty-free · بدون حقوق'], ['favorites', '♥ Saved · محفوظة']] as const).map(([tab, label]) => (
+                  {([['trending', '🔥 Trending'], ['generated', '🎧 Royalty-free'], ['favorites', '♥ Saved']] as const).map(([tab, label]) => (
                     <button key={tab} onClick={() => { setSoundTab(tab); void loadSounds(tab) }}
                       className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-bold ${soundTab === tab ? 'bg-brand-600 text-white' : 'bg-surface-2 muted dark:bg-zinc-800'}`}>{label}</button>
                   ))}
@@ -1367,19 +1367,19 @@ export default function ReelStudio() {
                 <div className="grid grid-cols-2 gap-2">
                   <select value={soundCategory} className="input" aria-label="Sound category"
                     onChange={(e) => { setSoundCategory(e.target.value); void loadSounds(soundTab, soundQuery, e.target.value, soundMood) }}>
-                    <option value="">All categories · كل التصنيفات</option>
+                    <option value="">All categories</option>
                     {['music', 'fitness', 'comedy', 'education', 'cinematic', 'original'].map((cat) => <option key={cat} value={cat}>{cat}</option>)}
                   </select>
                   <select value={soundMood} className="input" aria-label="Sound mood"
                     onChange={(e) => { setSoundMood(e.target.value); void loadSounds(soundTab, soundQuery, soundCategory, e.target.value) }}>
-                    <option value="">All moods · كل الأمزجة</option>
+                    <option value="">All moods</option>
                     {['energetic', 'calm', 'funny', 'dramatic', 'groovy', 'focus', 'happy'].map((mood) => <option key={mood} value={mood}>{mood}</option>)}
                   </select>
                 </div>
                 <input value={soundQuery} onChange={(e) => searchSounds(e.target.value)}
-                  placeholder="Search sounds · دوّر على صوت" className="input w-full" />
+                  placeholder="Search sounds" className="input w-full" />
                 <div className="max-h-64 space-y-2 overflow-y-auto rounded-2xl bg-zinc-950 p-2">
-                  {sounds.length === 0 && <p className="px-2 py-3 text-sm text-white/60">No sounds found · مفيش أصوات</p>}
+                  {sounds.length === 0 && <p className="px-2 py-3 text-sm text-white/60">No sounds found</p>}
                   {sounds.map(soundRow)}
                 </div>
               </div>
@@ -1387,25 +1387,25 @@ export default function ReelStudio() {
 
             {tool === 'cover' && (
               <div className="space-y-2">
-                <label className="label">Cover frame · لقطة الغلاف {fmtTime(meta.cover_time ?? 0)}</label>
+                <label className="label">Cover frame{fmtTime(meta.cover_time ?? 0)}</label>
                 <input type="range" min={0} max={duration || 0} step={0.1} value={meta.cover_time ?? 0} className="w-full accent-rose-500"
                   onChange={(e) => {
                     const v = Number(e.target.value)
                     setMeta((m) => ({ ...m, cover_time: v }))
                     if (videoRef.current) { videoRef.current.pause(); videoRef.current.currentTime = v }
                   }} />
-                <p className="text-xs faint">Scrub to pick the cover frame · حرّك لاختيار لقطة الغلاف</p>
-                <label className="label">Cover text · نص الغلاف</label>
+                <p className="text-xs faint">Scrub to pick the cover frame</p>
+                <label className="label">Cover text</label>
                 <input value={meta.cover_text || ''} maxLength={80} className="input w-full"
-                  placeholder="Big title on the cover · عنوان كبير على الغلاف"
+                  placeholder="Big title on the cover"
                   onChange={(e) => setMeta((m) => ({ ...m, cover_text: e.target.value }))} />
               </div>
             )}
           </div>
 
           <div className="flex gap-2">
-            <button onClick={saveDraft} className="btn-ghost flex-1 !py-3">Save draft · احفظ مسودة</button>
-            <button onClick={() => setStep('publish')} className="btn-primary flex-1 !py-3">Next · التالي</button>
+            <button onClick={saveDraft} className="btn-ghost flex-1 !py-3">Save draft</button>
+            <button onClick={() => setStep('publish')} className="btn-primary flex-1 !py-3">Next</button>
           </div>
         </div>
       )}
@@ -1418,7 +1418,7 @@ export default function ReelStudio() {
             <div className="relative min-w-0 flex-1">
               <textarea ref={captionRef} value={caption} rows={5} maxLength={2200}
                 onChange={captionChange} onKeyDown={mention.onKeyDown} onBlur={mention.onBlur}
-                placeholder="Describe your reel… @mention #hashtag · اوصف الريل"
+                placeholder="Describe your reel… @mention #hashtag"
                 className="input w-full resize-none leading-relaxed" />
               {mention.dropdown}
               {hashtagSuggestions.length > 0 && (
@@ -1436,7 +1436,7 @@ export default function ReelStudio() {
                 {[
                   ...hashtagPool.slice(0, 5).map((tag) => `#${tag}`),
                   ...(caption.toLowerCase().includes('gym') || caption.includes('جيم') ? ['#fitness', '#workout'] : []),
-                  ...(caption.includes('تمريض') || caption.toLowerCase().includes('nursing') ? ['#nursing', '#تمريض'] : []),
+                  ...(caption.includes('تمريض') || caption.toLowerCase().includes('nursing') ? ['#nursing', '#nursingschool'] : []),
                   '#reels', '#viral',
                 ].filter((tag, i, arr) => arr.indexOf(tag) === i && !caption.includes(tag)).slice(0, 8).map((tag) => (
                   <button key={tag} onClick={() => setCaption((c) => `${c.trim()} ${tag}`.trim())}
@@ -1445,9 +1445,9 @@ export default function ReelStudio() {
                   </button>
                 ))}
                 {!caption.trim() && (
-                  <button onClick={() => setCaption('شوف للآخر 👀🔥 #reels')}
+                  <button onClick={() => setCaption('Watch till the end 👀🔥 #reels')}
                     className="rounded-full bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-600 dark:bg-rose-950/50">
-                    ✨ Caption idea · فكرة كابشن
+                    ✨ Caption idea
                   </button>
                 )}
               </div>
@@ -1462,16 +1462,16 @@ export default function ReelStudio() {
 
           <div className="card divide-y divide-line dark:divide-zinc-800">
             <label className="flex items-center justify-between gap-3 p-4">
-              <span className="text-sm font-semibold">Who can watch · مين يشوفه</span>
+              <span className="text-sm font-semibold">Who can watch</span>
               <select value={visibility} onChange={(e) => setVisibility(e.target.value)} className="input w-auto">
-                <option value="public">Everyone · الكل</option>
-                <option value="followers">Followers · المتابعين</option>
-                <option value="private">Only me · أنا بس</option>
+                <option value="public">Everyone</option>
+                <option value="followers">Followers</option>
+                <option value="private">Only me</option>
               </select>
             </label>
             {([
-              ['Allow comments · السماح بالتعليقات', allowComments, setAllowComments],
-              ['Allow duet · السماح بالدويتو', allowDuet, setAllowDuet],
+              ['Allow comments', allowComments, setAllowComments],
+              ['Allow duet', allowDuet, setAllowDuet],
             ] as [string, boolean, (v: boolean) => void][]).map(([label, val, set]) => (
               <div key={label} className="flex items-center justify-between gap-3 p-4">
                 <span className="text-sm font-semibold">{label}</span>
@@ -1484,14 +1484,14 @@ export default function ReelStudio() {
           </div>
 
           <div className="flex gap-2">
-            <button onClick={saveDraft} disabled={publishing} className="btn-ghost flex-1 !py-3">Drafts · مسودة</button>
+            <button onClick={saveDraft} disabled={publishing} className="btn-ghost flex-1 !py-3">Drafts</button>
             <button onClick={publish} disabled={publishing} className="flex-1 rounded-full bg-rose-500 py-3 text-[15px] font-bold text-white shadow-lg transition-all hover:bg-rose-600 active:scale-[0.98] disabled:opacity-60">
-              {publishing ? 'Publishing… · بينشر' : 'Post · انشر'}
+              {publishing ? 'Publishing…' : 'Post'}
             </button>
           </div>
-          {publishing && <Spinner label="Uploading reel · بيرفع الريل" />}
+          {publishing && <Spinner label="Uploading reel" />}
           <p className="text-center text-xs faint">
-            <Link to="/reels" className="font-semibold text-brand-600 dark:text-brand-400">Back to reels · ارجع للريلز</Link>
+            <Link to="/reels" className="font-semibold text-brand-600 dark:text-brand-400">Back to reels</Link>
           </p>
         </div>
       )}

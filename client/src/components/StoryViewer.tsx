@@ -246,7 +246,7 @@ export default function StoryViewer({ stories, index, onClose, onNavigate, onVie
               {expiresInLabel(story.expires_at, nowMs)}
             </span>
             {!isOwner && (
-              <button onClick={() => { setPaused(true); setShowReport(true) }} aria-label="Report story · الإبلاغ عن القصة"
+              <button onClick={() => { setPaused(true); setShowReport(true) }} aria-label="Report story"
                 className="press flex h-9 items-center justify-center rounded-full bg-black/45 px-3 text-xs font-semibold text-white ring-1 ring-white/15 backdrop-blur-md transition-colors hover:bg-black/60">
                 🚩 Report
               </button>
@@ -317,14 +317,14 @@ export default function StoryViewer({ stories, index, onClose, onNavigate, onVie
                 <p className="section-title tabular-nums">👁 {fmtCount(viewCount)} {viewCount === 1 ? 'view' : 'views'}</p>
                 {expiryExact && <p className="mt-0.5 text-xs tabular-nums muted">Expires {expiryExact}</p>}
                 <div className="mt-3 flex gap-1 rounded-full bg-surface-2 p-1 dark:bg-zinc-800/70">
-                  <button onClick={() => setSheetTab('viewers')} className={`tab-btn ${sheetTab === 'viewers' ? 'tab-btn-active' : ''}`}>Viewers · المشاهدون</button>
-                  <button onClick={() => setSheetTab('reactions')} className={`tab-btn ${sheetTab === 'reactions' ? 'tab-btn-active' : ''}`}>Reactions · التفاعلات ({reactions.length})</button>
+                  <button onClick={() => setSheetTab('viewers')} className={`tab-btn ${sheetTab === 'viewers' ? 'tab-btn-active' : ''}`}>Viewers</button>
+                  <button onClick={() => setSheetTab('reactions')} className={`tab-btn ${sheetTab === 'reactions' ? 'tab-btn-active' : ''}`}>Reactions{reactions.length})</button>
                 </div>
               </div>
               <div className="overflow-y-auto px-3 py-2" style={{ maxHeight: '50vh' }}>
                 {sheetTab === 'reactions' ? (
                   reactions.length === 0 ? (
-                    <p className="py-8 text-center text-sm muted">No reactions yet · لا تفاعلات بعد.</p>
+                    <p className="py-8 text-center text-sm muted">No reactions yet</p>
                   ) : reactions.map((r) => (
                     <div key={r.id} className="flex items-center gap-3 rounded-2xl px-2 py-2.5 transition-colors hover:bg-zinc-900/[0.03] dark:hover:bg-white/[0.04] animate-list-in">
                       <Avatar user={r.user} size={36} link />

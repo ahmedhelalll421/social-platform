@@ -396,8 +396,8 @@ async function finalizeCall(db, callId) {
           entityType: 'conversation',
           entityId: row.conversation_id,
           body: row.kind === 'video'
-            ? 'Missed video call · مكالمة فيديو فائتة'
-            : 'Missed voice call · مكالمة صوتية فائتة',
+            ? 'Missed video call'
+            : 'Missed voice call',
         });
       }
     } catch (e) { console.error('[calls] missed notification failed:', e.message); }

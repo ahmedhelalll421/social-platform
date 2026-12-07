@@ -136,7 +136,7 @@ export default function Messages() {
         // Re-check fresh status: it may have ended since the list loaded.
         const fresh = await api.getCall(c.id).catch(() => null)
         if (!fresh || fresh.status !== 'ringing') {
-          toast('This call has already ended · المكالمة دي انتهت خلاص', 'info')
+          toast('This call has already ended', 'info')
           loadCalls(false)
           return
         }
@@ -166,14 +166,14 @@ export default function Messages() {
         setConversations((cs) => (cs.some((x) => x.id === conv.id) ? cs : [conv, ...cs]))
       }
       if (!conversationId) {
-        toast('Conversation not found · المحادثة مش موجودة', 'error')
+        toast('Conversation not found', 'error')
         return
       }
       if (!conversations.some((x) => x.id === conversationId)) await load()
       setTab('chats')
       select(conversationId)
     } catch (e) {
-      toast(e instanceof Error ? e.message : 'Could not open this call · مش قادر أفتح المكالمة دي', 'error')
+      toast(e instanceof Error ? e.message : 'Could not open this call', 'error')
     }
   }
 
@@ -190,8 +190,8 @@ export default function Messages() {
               className="w-full rounded-full border border-transparent bg-surface-2 px-4 py-2.5 text-sm text-ink placeholder:text-ink-3 outline-none transition-all duration-150 focus:border-brand-500 focus:bg-surface focus:ring-4 focus:ring-brand-500/15 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:bg-zinc-900" />
           </div>
           <div className="mx-4 mb-2 flex gap-1 rounded-full bg-surface-2 p-1 dark:bg-zinc-800/70">
-            <button onClick={() => setTab('chats')} className={`tab-btn ${tab === 'chats' ? 'tab-btn-active' : ''}`}>Chats · المحادثات</button>
-            <button onClick={() => setTab('calls')} className={`tab-btn ${tab === 'calls' ? 'tab-btn-active' : ''}`}>Calls · المكالمات</button>
+            <button onClick={() => setTab('chats')} className={`tab-btn ${tab === 'chats' ? 'tab-btn-active' : ''}`}>Chats</button>
+            <button onClick={() => setTab('calls')} className={`tab-btn ${tab === 'calls' ? 'tab-btn-active' : ''}`}>Calls</button>
           </div>
           {tab === 'calls' ? (
             callsLoading ? <Spinner /> : calls.length === 0 ? (
@@ -204,8 +204,8 @@ export default function Messages() {
                   const ringing = c.status === 'ringing'
                   const ringingIncoming = ringing && c.direction === 'incoming'
                   const label = ringing
-                    ? (ringingIncoming ? 'Ringing… Tap to answer · بيرن دلوقتي — اضغط للرد' : 'Calling… · جارٍ الاتصال…')
-                    : c.status === 'active' ? 'Ongoing call · مكالمة شغالة — اضغط للرجوع'
+                    ? (ringingIncoming ? 'Ringing… Tap to answer' : 'Calling…')
+                    : c.status === 'active' ? 'Ongoing call'
                     : c.status === 'missed'
                     ? (c.direction === 'outgoing' ? 'No answer' : 'Missed')
                     : c.status === 'rejected' ? 'Declined'
@@ -238,9 +238,9 @@ export default function Messages() {
                               e.stopPropagation()
                               if (c.conversationId) startCall({ conversationId: c.conversationId, kind: c.kind, peerName: otherP?.displayName || otherP?.username, peerAvatar: otherP?.avatarUrl })
                               else if (otherP) startCall({ userId: otherP.userId, kind: c.kind, peerName: otherP.displayName || otherP.username, peerAvatar: otherP.avatarUrl })
-                              else toast('Cannot call back · مش قادر أتصل تاني', 'error')
+                              else toast('Cannot call back', 'error')
                             }}
-                            title="Call back · اتصال مرة أخرى"
+                            title="Call back"
                             className="icon-btn shrink-0 text-brand-600 transition-transform hover:scale-110 active:scale-95 dark:text-brand-400">
                             {c.kind === 'video' ? <IconVideo size={18} /> : <IconPhone size={18} />}
                           </button>
@@ -272,8 +272,8 @@ export default function Messages() {
                         </span>
                         <span className={`mt-0.5 block truncate text-sm ${(c.unread_count || 0) > 0 ? 'font-semibold text-ink dark:text-zinc-100' : 'muted'}`}>
                           {c.last_message?.kind === 'call'
-                            ? (c.last_message.call?.status === 'missed' ? '📞 Missed call · مكالمة فائتة' : '📞 Call · مكالمة')
-                            : c.last_message?.kind === 'sticker' ? '🎨 Sticker · ملصق'
+                            ? (c.last_message.call?.status === 'missed' ? '📞 Missed call' : '📞 Call')
+                            : c.last_message?.kind === 'sticker' ? '🎨 Sticker'
                             : c.last_message?.kind === 'gif' ? 'GIF'
                             : c.last_message
                               ? `${c.last_message.sender_id === user?.id ? 'You: ' : ''}${c.last_message.body || (c.last_message.media_url ? 'Attachment' : '')}`
@@ -284,7 +284,7 @@ export default function Messages() {
                         <span className="badge-count shrink-0 tabular-nums animate-reaction-pop">{c.unread_count}</span>
                       ) : c.last_message?.sender_id === user?.id
                         && (c.last_message?.readBy ?? []).some((r) => r.user_id !== user?.id) ? (
-                        <span title="Seen · شوهدت" className="shrink-0 animate-seen-in">
+                        <span title="Seen" className="shrink-0 animate-seen-in">
                           <Avatar user={other} size={16} />
                         </span>
                       ) : null}
