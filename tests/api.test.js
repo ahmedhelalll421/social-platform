@@ -669,6 +669,31 @@ describe('authorization', () => {
       .set(auth(admin.token));
     expect(self.status).toBe(400);
   });
+
+  it('admin can manually activate an unverified email (mail outage fallback); register reports emailSent', async () => {
+    const admin = await register('mailboss', 'mailboss@test.local', 'Boss1234!');
+    await db.user.update({ where: { id: admin.id }, data: { role: 'super_admin' } });
+    const { res } = await registerRaw('stuckuser', 'stuck@test.local', 'Stuck123!');
+    expect(res.status).toBe(201);
+    expect(typeof res.body.emailSent).toBe('boolean');
+    const stuckId = res.body.user.id;
+    // Unverified: login is blocked.
+    expect((await login('stuck@test.local', 'Stuck123!')).status).toBe(403);
+    // Non-admin cannot activate.
+    const plain = await register('plainuser', 'plain@test.local', 'Plain123!');
+    expect(
+      (await request(app).post(`/api/admin/users/${stuckId}/verify-email`).set(auth(plain.token))).status
+    ).toBe(403);
+    // Admin activates; login now works (new-device approval may hold it,
+    // but it must no longer be EMAIL_NOT_VERIFIED).
+    const act = await request(app)
+      .post(`/api/admin/users/${stuckId}/verify-email`)
+      .set(auth(admin.token));
+    expect(act.status).toBe(200);
+    expect(act.body.email_verified).toBe(true);
+    const after = await login('stuck@test.local', 'Stuck123!');
+    expect([200, 202]).toContain(after.status);
+  });
 });
 
 // ================================================================ posts (extended)

@@ -25,6 +25,7 @@ export default function Register() {
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [verifyEmail, setVerifyEmail] = useState('')
+  const [emailSent, setEmailSent] = useState(true)
   const [errors, setErrors] = useState<FieldErrors>({})
   const [usernameState, setUsernameState] = useState<'idle' | 'checking' | 'ok' | 'taken' | 'invalid'>('idle')
   const { register } = useAuth()
@@ -65,7 +66,12 @@ export default function Register() {
     try {
       const res = await register(username.trim(), email.trim(), password, displayName.trim() || undefined)
       if (res.verificationRequired) {
-        toast('Account created — enter the code sent to your email', 'success')
+        if (res.emailSent === false) {
+          toast(res.message || 'Account created, but the verification email could not be sent right now', 'error')
+        } else {
+          toast('Account created — enter the code sent to your email', 'success')
+        }
+        setEmailSent(res.emailSent !== false)
         setVerifyEmail(res.email || email.trim())
         return
       }
@@ -80,7 +86,8 @@ export default function Register() {
         return
       }
       if (err instanceof ApiError) {
-        if (err.code === 'USERNAME_TAKEN') { setErrors({ username: MSG.usernameTaken }); setUsernameState('taken') }
+        if (err.code === 'EMAIL_UNDELIVERABLE') setErrors({ email: 'Enter a real email address — this domain cannot receive mail' })
+        else if (err.code === 'USERNAME_TAKEN') { setErrors({ username: MSG.usernameTaken }); setUsernameState('taken') }
         else if (err.code === 'RATE_LIMITED') setErrors({ form: MSG.rateLimited })
         else if (err.code === 'VALIDATION_ERROR') {
           // Server messages look like "email: Enter a valid email address".
@@ -115,7 +122,7 @@ export default function Register() {
     return (
       <AuthLayout>
         <div className="card !rounded-[1.75rem] p-6 shadow-lift sm:p-8">
-          <VerifyCode email={verifyEmail} onVerified={() => navigate('/', { replace: true })} />
+          <VerifyCode email={verifyEmail} emailSent={emailSent} onVerified={() => navigate('/', { replace: true })} />
         </div>
       </AuthLayout>
     )

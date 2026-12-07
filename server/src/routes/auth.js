@@ -182,8 +182,8 @@ async function createEmailVerificationCode(user) {
       expires_at: new Date(expiresIn(VERIFY_CODE_TTL_MIN)),
     },
   });
-  await sendVerificationCodeEmail(user, code);
-  return code;
+  const mail = await sendVerificationCodeEmail(user, code);
+  return { code, mail };
 }
 
 /** Seconds until a new code may be sent (0 = allowed now). */
@@ -401,6 +401,22 @@ router.get('/check-username', usernameCheckLimiter, async (req, res, next) => {
   }
 });
 
+// Fake/reserved domains (example.com, *.test, *.local) can never receive
+// mail; every code sent to one bounces and damages the sender reputation
+// (Brevo deactivated the SMTP account after bounce spikes from test
+// signups). Reject them in production only — local tests use @test.local.
+function isUndeliverableEmail(email) {
+  if (process.env.NODE_ENV !== 'production') return false;
+  const domain = String(email).toLowerCase().split('@')[1] || '';
+  return (
+    domain === 'localhost' ||
+    domain === 'example.com' || domain === 'example.org' || domain === 'example.net' ||
+    domain.endsWith('.example.com') || domain.endsWith('.example.org') || domain.endsWith('.example.net') ||
+    domain.endsWith('.test') || domain.endsWith('.local') || domain.endsWith('.invalid') ||
+    domain.endsWith('.example')
+  );
+}
+
 // ---------------------------------------------------------------- register
 router.post(
   '/register',
@@ -420,6 +436,9 @@ router.post(
   async (req, res, next) => {
     try {
       const { username, email, password, display_name } = req.body;
+      if (isUndeliverableEmail(email)) {
+        throw badRequest('Enter a real email address — this domain cannot receive mail', 'EMAIL_UNDELIVERABLE');
+      }
       if (await prisma.user.findUnique({ where: { username }, select: { id: true } })) {
         throw conflict('Username is already taken', 'USERNAME_TAKEN');
       }
@@ -440,15 +459,20 @@ router.post(
         update: {},
         create: { user_id: user.id },
       });
-      await createEmailVerificationCode(user);
+      const { mail } = await createEmailVerificationCode(user);
       writeAudit(user.id, 'auth.register', { username }, req.ip);
-      // No session until the email code is verified.
+      // No session until the email code is verified. If the mail provider
+      // rejected the send, say so plainly instead of leaving the user
+      // waiting for a code that will never arrive.
+      const emailSent = !!mail?.sent;
       res.status(201).json({
         user: publicUser(user),
         verificationRequired: true,
         email: user.email,
-        message:
-          'Account created. Enter the 6-digit code sent to your email to activate it.',
+        emailSent,
+        message: emailSent
+          ? 'Account created. Enter the 6-digit code sent to your email to activate it.'
+          : 'Account created, but the verification email could not be sent right now. Use "Resend code" in a few minutes, or contact the admin to activate your account.',
       });
     } catch (err) {
       next(err);
@@ -1072,7 +1096,15 @@ router.post(
             retryAfterSeconds: wait,
           });
         }
-        await createEmailVerificationCode(user);
+        const { mail } = await createEmailVerificationCode(user);
+        if (!mail?.sent) {
+          return res.status(502).json({
+            error: {
+              code: 'EMAIL_SEND_FAILED',
+              message: 'The verification email could not be sent right now. Try again in a few minutes, or contact the admin to activate your account.',
+            },
+          });
+        }
       }
       // Generic response either way (no account-existence leak beyond
       // the cooldown case above, which only triggers for a real
@@ -1087,7 +1119,12 @@ router.post(
 router.post('/resend-verification', requireAuth, async (req, res, next) => {
   try {
     if (req.user.email_verified) return res.json({ ok: true, message: 'Email already verified' });
-    await createEmailVerificationCode(req.user);
+    const { mail } = await createEmailVerificationCode(req.user);
+    if (!mail?.sent) {
+      return res.status(502).json({
+        error: { code: 'EMAIL_SEND_FAILED', message: 'The verification email could not be sent right now. Try again in a few minutes.' },
+      });
+    }
     res.json({ ok: true, message: 'Verification code sent' });
   } catch (err) {
     next(err);

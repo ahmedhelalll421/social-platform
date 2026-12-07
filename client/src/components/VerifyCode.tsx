@@ -10,9 +10,11 @@ import { useToast } from '../context/ToastContext'
  */
 export default function VerifyCode({
   email: initialEmail,
+  emailSent = true,
   onVerified,
 }: {
   email: string
+  emailSent?: boolean
   onVerified: () => void
 }) {
   const [email, setEmail] = useState(initialEmail)
@@ -81,6 +83,13 @@ export default function VerifyCode({
         We sent a 6-digit code to <span className="font-semibold">{email}</span>. Enter it to
         activate your account.
       </p>
+      {!emailSent && (
+        <p className="mt-3 rounded-xl bg-amber-50 px-3.5 py-3 text-sm font-medium text-amber-800 ring-1 ring-inset ring-amber-200 dark:bg-amber-950/50 dark:text-amber-200 dark:ring-amber-900/60" role="alert">
+          ⚠️ The verification email could not be sent right now — our email service is having
+          a problem. Wait a few minutes and tap “Resend code”, or ask the admin to activate
+          your account manually.
+        </p>
+      )}
       <form onSubmit={submit} className="mt-7 space-y-4" noValidate>
         {!initialEmail && (
           <div>

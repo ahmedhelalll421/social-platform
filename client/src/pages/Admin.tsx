@@ -613,8 +613,9 @@ export default function Admin() {
     )
   }
 
-  const userAction = async (u: User, action: 'suspend' | 'ban' | 'restore' | 'verify' | 'revoke') => {
+  const userAction = async (u: User, action: 'suspend' | 'ban' | 'restore' | 'verify' | 'revoke' | 'verify_email') => {
     try {
+      if (action === 'verify_email') await api.verifyUserEmail(u.id)
       if (action === 'suspend') await api.suspendUser(u.id)
       if (action === 'ban') await api.banUser(u.id)
       if (action === 'restore') await api.restoreUser(u.id)
@@ -908,6 +909,7 @@ export default function Admin() {
                   </div>
                   {!u.deleted_at && (
                     <div className="mt-3 flex flex-wrap gap-1.5">
+                      {u.email_verified === false && <button onClick={() => userAction(u, 'verify_email')} className="rounded-full bg-violet-50 px-3 py-1.5 text-xs font-semibold text-violet-700 ring-1 ring-inset ring-violet-100 transition-all hover:bg-violet-100 active:scale-95 dark:bg-violet-950/60 dark:text-violet-300 dark:ring-violet-900/60">Activate email</button>}
                       {!u.is_verified && <button onClick={() => userAction(u, 'verify')} className="rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-100 transition-all hover:bg-emerald-100 active:scale-95 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-900/60">Verify</button>}
                       {!!u.is_verified && <button onClick={() => userAction(u, 'revoke')} className="rounded-full bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-700 ring-1 ring-inset ring-sky-100 transition-all hover:bg-sky-100 active:scale-95 dark:bg-sky-950/60 dark:text-sky-300 dark:ring-sky-900/60">Revoke badge</button>}
                       {u.is_active && !u.is_banned && <button onClick={() => userAction(u, 'suspend')} className="rounded-full bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-700 ring-1 ring-inset ring-amber-100 transition-all hover:bg-amber-100 active:scale-95 dark:bg-amber-950/60 dark:text-amber-300 dark:ring-amber-900/60">Suspend</button>}

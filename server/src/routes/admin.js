@@ -310,6 +310,7 @@ function adminUserAction(action, allowedRoles, mutate) {
       ban: 'Your account was banned by an admin',
       restore: 'Your account was reactivated ✓',
       verify: 'Your account is now verified ✓',
+      verify_email: 'Your account was activated by an admin — you can log in now ✓',
     };
     if (NOTIFY[action]) {
       await createNotification({
@@ -343,6 +344,14 @@ router.post('/users/:id/restore', ...adminUserAction('restore', adminOnly, async
 // POST /admin/users/:id/verify — moderator+.
 router.post('/users/:id/verify', ...adminUserAction('verify', moderator, async (db, id) => {
   await db.user.update({ where: { id }, data: { is_verified: true, verified_permanent: true } });
+}));
+
+// POST /admin/users/:id/verify-email — admin+ manually activates an
+// account whose verification code could not be delivered (e.g. mail
+// provider outage), so the user is not locked out of registration.
+router.post('/users/:id/verify-email', ...adminUserAction('verify_email', adminOnly, async (db, id) => {
+  await db.user.update({ where: { id }, data: { email_verified: true } });
+  await db.emailVerification.updateMany({ where: { user_id: id, used: false }, data: { used: true } });
 }));
 
 // GET /admin/posts — moderator+.

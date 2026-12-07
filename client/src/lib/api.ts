@@ -330,7 +330,7 @@ const q = (params: Record<string, string | number | undefined>) => {
 export const api = {
   // ---- Auth ----
   register: (body: { username: string; email: string; password: string; display_name?: string }) =>
-    request<{ user: User; verificationRequired?: boolean; email?: string }>('/api/auth/register', { method: 'POST', body }),
+    request<{ user: User; verificationRequired?: boolean; email?: string; emailSent?: boolean; message?: string }>('/api/auth/register', { method: 'POST', body }),
   verifyEmailCode: (email: string, code: string) =>
     request<{ ok: boolean; user: User; accessToken?: string; token?: string }>('/api/auth/verify-email-code', { method: 'POST', body: { email, code } }),
   resendVerificationCode: (email: string) =>
@@ -614,6 +614,7 @@ export const api = {
   banUser: (id: number) => request(`/api/admin/users/${id}/ban`, { method: 'POST' }),
   restoreUser: (id: number) => request(`/api/admin/users/${id}/restore`, { method: 'POST' }),
   verifyUser: (id: number) => request(`/api/admin/users/${id}/verify`, { method: 'POST' }),
+  verifyUserEmail: (id: number) => request(`/api/admin/users/${id}/verify-email`, { method: 'POST' }),
   adminPosts: (page = 1) => request<Page<Post>>(`/api/admin/posts${q({ page })}`),
   adminDeletePost: (id: number) => request(`/api/admin/posts/${id}`, { method: 'DELETE' }),
   adminGroups: (page = 1) => request<Page<Group>>(`/api/admin/groups${q({ page })}`),

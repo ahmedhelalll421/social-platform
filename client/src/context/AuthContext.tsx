@@ -8,7 +8,7 @@ interface AuthCtx {
   loading: boolean
   login: (email: string, password: string) => Promise<{ approvalRequired?: boolean; pendingToken?: string; expiresAt?: string; deviceLabel?: string; location?: string | null }>
   adoptSession: (data: { user?: User; accessToken?: string; token?: string }) => void
-  register: (username: string, email: string, password: string, displayName?: string) => Promise<{ verificationRequired?: boolean; email?: string }>
+  register: (username: string, email: string, password: string, displayName?: string) => Promise<{ verificationRequired?: boolean; email?: string; emailSent?: boolean; message?: string }>
   verifyEmailCode: (email: string, code: string) => Promise<void>
   logout: () => Promise<void>
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>
@@ -69,7 +69,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // No session yet: the account activates only after the emailed
     // 6-digit code is verified (verifyEmailCode below logs the user in).
     const data = await api.register({ username, email, password, display_name: displayName })
-    return { verificationRequired: data.verificationRequired, email: data.email }
+    return { verificationRequired: data.verificationRequired, email: data.email, emailSent: data.emailSent, message: data.message }
   }
 
   const verifyEmailCode = async (email: string, code: string) => {

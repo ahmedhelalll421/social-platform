@@ -2,6 +2,7 @@ export interface User {
   id: number
   username: string
   email?: string
+  email_verified?: boolean
   display_name?: string | null
   bio?: string | null
   avatar_url?: string | null
