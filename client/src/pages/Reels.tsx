@@ -13,6 +13,8 @@ import ReportDialog from '../components/ReportDialog'
 import CommentThread from '../components/CommentThread'
 import ShareSheet from '../components/ShareSheet'
 import { onSocket, joinPostComments, leavePostComments } from '../lib/socket'
+import ReelOverlays from '../components/ReelOverlays'
+import { FILTER_CSS, coverPoster } from '../lib/reelEdit'
 
 type Tab = 'foryou' | 'following' | 'trending'
 
@@ -48,6 +50,9 @@ function ReelCard({ post, active, muted, onToggleMute, onOpenComments, onHide }:
   onHide: (id: number) => void
 }) {
   const videoRef = useRef<HTMLVideoElement>(null)
+  const audioRef = useRef<HTMLAudioElement>(null)
+  const meta = post.edit_meta
+  const reusedSound = post.sound && !post.sound.is_original_for_post ? post.sound : null
   const [liked, setLiked] = useState(!!post.is_liked)
   const [likeCount, setLikeCount] = useState(post.like_count || 0)
   const [commentCount, setCommentCount] = useState(post.comment_count || 0)
@@ -73,12 +78,34 @@ function ReelCard({ post, active, muted, onToggleMute, onOpenComments, onHide }:
   const video = post.media?.find((m) => m.kind === 'video')
 
   // Play only the active reel; comments sheet opening does NOT pause it.
+  // Reused sound: synced <audio> track + original-volume mix (edit_meta).
   useEffect(() => {
     const v = videoRef.current
     if (!v) return
-    v.muted = muted
-    if (active && !paused) v.play().catch(() => {})
-    else v.pause()
+    v.playbackRate = meta?.speed || 1
+    if (reusedSound) {
+      v.muted = muted || (meta?.original_volume ?? 0) === 0
+      v.volume = meta?.original_volume ?? 0
+    } else {
+      v.muted = muted
+      v.volume = 1
+    }
+    const a = audioRef.current
+    if (active && !paused) {
+      if (meta?.trim_start && v.currentTime < meta.trim_start) v.currentTime = meta.trim_start
+      v.play().catch(() => {})
+      if (a && reusedSound) {
+        a.volume = meta?.sound_volume ?? 1
+        a.muted = muted
+        const pos = Math.max(0, v.currentTime - (meta?.trim_start || 0))
+        if (a.duration && Math.abs(a.currentTime - (pos % a.duration)) > 0.6) a.currentTime = pos % a.duration
+        a.play().catch(() => {})
+      }
+    } else {
+      v.pause()
+      a?.pause()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, muted, paused])
 
   // Live counts: join the post room while this reel is on screen.
@@ -201,7 +228,12 @@ function ReelCard({ post, active, muted, onToggleMute, onOpenComments, onHide }:
     if (!v || !v.duration) return
     const rect = e.currentTarget.getBoundingClientRect()
     const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width))
-    v.currentTime = ratio * v.duration
+    const start = meta?.trim_start || 0
+    const end = meta?.trim_end ?? v.duration
+    v.currentTime = start + ratio * Math.max(0.1, end - start)
+    if (audioRef.current?.duration) {
+      audioRef.current.currentTime = (v.currentTime - start) % audioRef.current.duration
+    }
     setProgress(ratio)
   }
 
@@ -209,8 +241,10 @@ function ReelCard({ post, active, muted, onToggleMute, onOpenComments, onHide }:
 
   return (
     <div className="relative h-full w-full snap-start snap-always select-none overflow-hidden bg-black">
-      <video ref={videoRef} src={mediaUrl(video.url)} poster={mediaUrl(video.thumbnail_url)} loop playsInline preload="metadata"
+      <video ref={videoRef} src={mediaUrl(video.url)}
+        poster={mediaUrl(coverPoster(video.url, meta?.cover_time, video.thumbnail_url))} loop playsInline preload="metadata"
         className="h-full w-full object-contain"
+        style={{ filter: FILTER_CSS[meta?.filter || 'none'] || 'none' }}
         onClick={onVideoTap}
         onPointerDown={startLongPress}
         onPointerUp={cancelLongPress}
@@ -219,13 +253,24 @@ function ReelCard({ post, active, muted, onToggleMute, onOpenComments, onHide }:
         onContextMenu={(e) => { e.preventDefault(); setShowMenu(true) }}
         onTimeUpdate={(e) => {
           const v = e.currentTarget
-          if (v.duration) setProgress(v.currentTime / v.duration)
+          const start = meta?.trim_start || 0
+          const end = meta?.trim_end ?? v.duration
+          if (end && v.currentTime >= end) {
+            v.currentTime = start
+            if (audioRef.current) audioRef.current.currentTime = 0
+          }
+          if (v.duration) {
+            const span = Math.max(0.1, (end || v.duration) - start)
+            setProgress(Math.min(1, Math.max(0, (v.currentTime - start) / span)))
+          }
           if (v.duration && v.currentTime > 0 && !v.dataset.viewed) {
             v.dataset.viewed = '1'
             api.viewPost(post.id, v.currentTime, false, false).catch(() => {})
           }
         }}
         onEnded={() => api.viewPost(post.id, 0, true, false).catch(() => {})} />
+      {reusedSound && <audio ref={audioRef} src={mediaUrl(reusedSound.audio_url)} loop preload="auto" />}
+      <ReelOverlays overlays={meta?.overlays} />
 
       {heartBurst && (
         <span key={heartBurst.n} className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-1/2 text-rose-500 drop-shadow-[0_8px_24px_rgb(244_63_94/0.45)] animate-heart-pop"
@@ -266,9 +311,17 @@ function ReelCard({ post, active, muted, onToggleMute, onOpenComments, onHide }:
             {post.caption}
           </p>
         )}
-        <p className="mt-2 flex items-center gap-1.5 text-xs text-white/90 [text-shadow:0_1px_6px_rgb(0_0_0/0.5)]">
-          <span aria-hidden>♪</span> Original sound · الصوت الأصلي — @{post.author?.username}
-        </p>
+        {post.sound ? (
+          <Link to={`/sound/${post.sound.id}`}
+            className="mt-2 flex max-w-full items-center gap-1.5 text-xs font-medium text-white/95 [text-shadow:0_1px_6px_rgb(0_0_0/0.5)]">
+            <span aria-hidden className="shrink-0">♪</span>
+            <span className="truncate">{post.sound.title}</span>
+          </Link>
+        ) : (
+          <p className="mt-2 flex items-center gap-1.5 text-xs text-white/90 [text-shadow:0_1px_6px_rgb(0_0_0/0.5)]">
+            <span aria-hidden>♪</span> Original sound · الصوت الأصلي — @{post.author?.username}
+          </p>
+        )}
       </div>
 
       {/* Right rail (TikTok): avatar+follow, like, comment, save, share, disc */}
@@ -291,7 +344,10 @@ function ReelCard({ post, active, muted, onToggleMute, onOpenComments, onHide }:
               : <IconHeart size={30} />}
           </span>
         </RailButton>
-        <RailButton ariaLabel="Comments · التعليقات" count={commentCount} onClick={() => onOpenComments({ ...post, comment_count: commentCount })}>
+        <RailButton ariaLabel="Comments · التعليقات" count={commentCount} onClick={() => {
+          if (post.allow_comments === false && !isOwn) { toast('Comments are off · التعليقات مقفولة', 'error'); return }
+          onOpenComments({ ...post, comment_count: commentCount })
+        }}>
           <IconComment size={28} />
         </RailButton>
         <RailButton ariaLabel="Save · حفظ" count={saveCount} onClick={toggleSave}>
@@ -302,9 +358,16 @@ function ReelCard({ post, active, muted, onToggleMute, onOpenComments, onHide }:
         <RailButton ariaLabel="Share · مشاركة" count={shareCount} onClick={() => setShowShare(true)}>
           <IconShare size={28} />
         </RailButton>
-        <span className="mt-1 block animate-spin overflow-hidden rounded-full ring-2 ring-white/40" style={{ animationDuration: '6s' }}>
-          <Avatar user={post.author} size={36} />
-        </span>
+        {post.sound ? (
+          <Link to={`/sound/${post.sound.id}`} aria-label="Sound page · صفحة الصوت"
+            className="mt-1 block animate-spin overflow-hidden rounded-full ring-2 ring-white/40" style={{ animationDuration: '6s' }}>
+            <Avatar user={post.sound.creator || post.author} size={36} />
+          </Link>
+        ) : (
+          <span className="mt-1 block animate-spin overflow-hidden rounded-full ring-2 ring-white/40" style={{ animationDuration: '6s' }}>
+            <Avatar user={post.author} size={36} />
+          </span>
+        )}
       </div>
 
       {/* Scrubbable progress bar */}
@@ -426,6 +489,10 @@ export default function Reels() {
   return (
     <div className="mx-auto flex h-[calc(100dvh-57px-64px)] max-w-md flex-col lg:h-[calc(100dvh-57px)]">
       <div className="glass z-30 flex shrink-0 justify-center gap-1 border-b border-line/60 px-2 py-2 dark:border-zinc-800/60">
+        <Link to="/studio" aria-label="Reels studio · استديو الريلز"
+          className="mr-1 flex items-center gap-1 rounded-full bg-rose-500 px-3 py-1.5 text-sm font-bold text-white shadow-lg transition-transform active:scale-95">
+          🎬 Studio
+        </Link>
         {tabs.map((t) => (
           <button key={t.id} onClick={() => setTab(t.id)}
             className={`rounded-full px-4 py-1.5 text-sm font-semibold transition-all active:scale-95 ${tab === t.id ? 'bg-gradient-to-b from-brand-500 to-brand-600 text-white shadow-brand' : 'muted hover:bg-surface-2 hover:text-ink dark:hover:bg-zinc-800 dark:hover:text-zinc-100'}`}>
@@ -438,7 +505,7 @@ export default function Reels() {
         : posts.length === 0 ? (
           <div className="px-4 py-6"><EmptyState title="No videos here yet"
             body={tab === 'following' ? 'Follow people who post videos to see them here.' : 'Be the first to upload a video.'}
-            action={<Link to="/create" className="btn-primary">Upload a video</Link>} /></div>
+            action={<Link to="/studio" className="btn-primary">Open reels studio · افتح الاستديو</Link>} /></div>
         ) : (
           <div ref={containerRef} className="no-scrollbar min-h-0 flex-1 snap-y snap-mandatory overflow-y-auto overscroll-contain">
             {posts.map((p, i) => (

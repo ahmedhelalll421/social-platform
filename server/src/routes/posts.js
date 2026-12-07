@@ -9,6 +9,7 @@ const { notify } = require('../utils/notify');
 const { getSocketIo } = require('../services/notifications');
 const { parsePagination, pageResponse } = require('../utils/pagination');
 const { badRequest, notFound, forbidden, conflict } = require('../middleware/errorHandler');
+const soundsSvc = require('../services/sounds');
 
 const router = express.Router();
 
@@ -73,9 +74,13 @@ async function serializePost(row, viewerId, depth = 0) {
     where: { id: row.user_id },
     select: { id: true, username: true, display_name: true, avatar_url: true, is_verified: true },
   });
-  const [media, reactions] = await Promise.all([getMedia(row.id), getReactions(row.id)]);
+  const [media, reactions, sound] = await Promise.all([
+    getMedia(row.id), getReactions(row.id), soundsSvc.soundForPost(row),
+  ]);
   const out = {
     ...row,
+    edit_meta: soundsSvc.parseEditMeta(row),
+    sound,
     is_draft: !!row.is_draft,
     author: authorSummary(author),
     media,
@@ -217,7 +222,7 @@ function extractMentionUsernames(caption) {
  * group_id (and optionally is_announcement); feed posts leave them null.
  * Returns the created post id.
  */
-async function createPostRecord({ userId, username, caption, visibility, location, is_draft, group_id, is_announcement, files }) {
+async function createPostRecord({ userId, username, caption, visibility, location, is_draft, group_id, is_announcement, files, sound_id, allow_comments, allow_duet, edit_meta }) {
   const kinds = (files || []).map((f) => kindOf(f.mimetype));
   let media_type = 'text';
   if (kinds.length) {
@@ -226,6 +231,15 @@ async function createPostRecord({ userId, username, caption, visibility, locatio
     media_type = hasImage && hasVideo ? 'mixed' : hasVideo ? 'video' : hasImage ? 'image' : 'mixed';
     if (kinds.includes('audio') || kinds.includes('file')) media_type = 'mixed';
   }
+  // Reused sound must exist (only user-uploaded original audio is in
+  // the sounds table — no external catalog).
+  let soundId = null;
+  if (sound_id) {
+    const sound = await prisma.sound.findUnique({ where: { id: sound_id }, select: { id: true } });
+    if (!sound) throw badRequest('Sound not found', 'SOUND_NOT_FOUND');
+    soundId = sound.id;
+  }
+  const cleanEditMeta = soundsSvc.sanitizeEditMeta(edit_meta);
   const post = await prisma.post.create({
     data: {
       user_id: userId,
@@ -236,6 +250,10 @@ async function createPostRecord({ userId, username, caption, visibility, locatio
       location: location || null,
       group_id: group_id || null,
       is_announcement: !!is_announcement,
+      sound_id: soundId,
+      allow_comments: allow_comments !== false,
+      allow_duet: allow_duet !== false,
+      edit_meta: cleanEditMeta ? JSON.stringify(cleanEditMeta) : null,
     },
   });
   const postId = post.id;
@@ -262,6 +280,21 @@ async function createPostRecord({ userId, username, caption, visibility, locatio
     if (kind === 'video') {
       await prisma.media.update({ where: { id: media.id }, data: { status: 'processing' } });
       enqueueTranscodeMedia(media.id);
+    }
+  }
+  // Published reel without a reused sound → register its own audio as
+  // a reusable original sound (TikTok sound identity).
+  if (!soundId && !is_draft && media_type === 'video') {
+    const videoFile = (files || []).find((f) => kindOf(f.mimetype) === 'video');
+    if (videoFile) {
+      await soundsSvc.ensureOriginalSound({
+        postId,
+        userId,
+        username,
+        videoUrl: publicUrlFor(videoFile),
+        thumbnailUrl: null,
+        duration: (videoFile.cloudMeta && videoFile.cloudMeta.duration) || null,
+      }).catch(() => { /* sound registration is best-effort */ });
     }
   }
   for (const tag of extractHashtags(caption)) {
@@ -296,11 +329,17 @@ router.post(
       visibility: z.enum(['public', 'followers', 'private']).default('public'),
       location: z.string().max(200).optional(),
       is_draft: z.coerce.boolean().optional().default(false),
+      sound_id: z.coerce.number().int().positive().optional(),
+      allow_comments: z.union([z.boolean(), z.enum(['true', 'false'])]).optional()
+        .transform((v) => v !== false && v !== 'false'),
+      allow_duet: z.union([z.boolean(), z.enum(['true', 'false'])]).optional()
+        .transform((v) => v !== false && v !== 'false'),
+      edit_meta: z.string().max(8000).optional(),
     })
   ),
   async (req, res, next) => {
     try {
-      const { caption, visibility, location, is_draft } = req.body;
+      const { caption, visibility, location, is_draft, sound_id, allow_comments, allow_duet, edit_meta } = req.body;
       const postId = await createPostRecord({
         userId: req.userId,
         username: req.user.username,
@@ -309,6 +348,10 @@ router.post(
         location,
         is_draft,
         files: req.files || [],
+        sound_id,
+        allow_comments,
+        allow_duet,
+        edit_meta,
       });
       writeAudit(req.userId, 'posts.create', { postId }, req.ip);
       // A new post can change trending results — drop cached trending pages.
@@ -585,6 +628,9 @@ router.post(
     try {
       const post = await getPost(parseInt(req.params.id, 10));
       await requirePostVisible(req, post);
+      if (post.allow_comments === false && req.userId !== post.user_id) {
+        throw forbidden('Comments are turned off for this post · التعليقات مقفولة على المنشور ده');
+      }
       let parent = null;
       if (req.body.parent_id) {
         parent = await prisma.comment.findFirst({

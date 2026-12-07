@@ -440,6 +440,14 @@ export const api = {
   videosFollowing: (page = 1) => request<Page<Post>>(`/api/videos/following${q({ page })}`).then((d) => normalizePagePosts(d) as Page<Post>),
   videosTrending: (page = 1) => request<Page<Post>>(`/api/videos/trending${q({ page })}`).then((d) => normalizePagePosts(d) as Page<Post>),
 
+  // ---- Sounds (TikTok-style reuse) ----
+  soundsTrending: (page = 1) =>
+    request<Page<import('./types').Sound>>(`/api/sounds/trending${q({ page, limit: 30 })}`),
+  soundsSearch: (query: string, page = 1) =>
+    request<Page<import('./types').Sound>>(`/api/sounds/search${q({ q: query, page, limit: 30 })}`),
+  getSound: (id: number, page = 1) =>
+    request<{ sound: import('./types').Sound; reels: Page<Post> }>(`/api/sounds/${id}${q({ page, limit: 30 })}`),
+
   // ---- Stories ----
   createStory: (fd: FormData, onProgress?: (pct: number) => void) =>
     uploadWithProgress<Story>('/api/stories', fd, onProgress, { label: 'Publishing story…', retry: false }),

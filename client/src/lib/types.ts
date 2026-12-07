@@ -36,6 +36,40 @@ export interface User {
   active_story?: { has_active: boolean; has_unseen: boolean; count: number; latest_id: number | null }
 }
 
+export interface Sound {
+  id: number
+  title: string
+  audio_url: string
+  cover_url?: string | null
+  duration?: number | null
+  source_post_id?: number | null
+  creator?: User | null
+  usage_count: number
+  is_original?: boolean
+  is_original_for_post?: boolean
+  created_at?: string
+}
+
+export interface ReelOverlay {
+  type: 'text' | 'sticker'
+  text: string
+  x: number
+  y: number
+  size: number
+  color: string
+}
+
+export interface ReelEditMeta {
+  trim_start: number
+  trim_end: number | null
+  speed: number
+  filter: string
+  overlays: ReelOverlay[]
+  sound_volume: number
+  original_volume: number
+  cover_time: number | null
+}
+
 export interface MediaItem {
   id: number
   kind: 'image' | 'video' | 'audio' | 'file'
@@ -114,6 +148,11 @@ export interface Post {
   my_reaction?: string | null
   reactions?: Record<string, number>
   media?: MediaItem[]
+  sound_id?: number | null
+  sound?: Sound | null
+  allow_comments?: boolean
+  allow_duet?: boolean
+  edit_meta?: ReelEditMeta | null
   created_at: string
   updated_at?: string
 }

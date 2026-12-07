@@ -11,6 +11,7 @@ const {
 } = require('../services/_shims');
 const { scoreVideo, aggregateVideoStats, followedAuthorIds } = require('../services/recommender');
 const { cacheGet, cacheSet, trendingVideosKey } = require('../services/cache');
+const soundsSvc = require('../services/sounds');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -22,6 +23,8 @@ async function videoPostRow(db, post, viewerId, stats, followsAuthor, viewerStat
   const state = viewerState || {};
   return {
     ...post,
+    edit_meta: soundsSvc.parseEditMeta(post),
+    sound: await soundsSvc.soundForPost(post),
     author: await authorSummary(db, post.user_id),
     media,
     counts: { views: counts.views, likes: counts.likes, comments: counts.comments, shares: counts.shares },

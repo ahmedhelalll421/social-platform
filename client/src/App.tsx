@@ -36,6 +36,8 @@ const Settings = lazy(() => import('./pages/Settings'))
 const Create = lazy(() => import('./pages/Create'))
 const Admin = lazy(() => import('./pages/Admin'))
 const StoryPage = lazy(() => import('./pages/StoryPage'))
+const ReelStudio = lazy(() => import('./pages/ReelStudio'))
+const SoundPage = lazy(() => import('./pages/SoundPage'))
 
 function Protected({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth()
@@ -78,6 +80,8 @@ function Shell() {
           <Route path="/story/:id" element={<Protected><StoryPage /></Protected>} />
           <Route path="/settings" element={<Protected><Settings /></Protected>} />
           <Route path="/create" element={<Protected><Create /></Protected>} />
+          <Route path="/studio" element={<Protected><ReelStudio /></Protected>} />
+          <Route path="/sound/:id" element={<Protected><SoundPage /></Protected>} />
           <Route path="/admin" element={<Protected><Admin /></Protected>} />
           <Route path="*" element={<div className="mx-auto max-w-2xl px-4 py-20 text-center animate-fade-in">
             <p className="text-gradient text-6xl font-extrabold tracking-tight">404</p>

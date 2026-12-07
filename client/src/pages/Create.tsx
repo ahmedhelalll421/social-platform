@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, ApiError, mediaUrl, UploadTimeoutError } from '../lib/api'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
@@ -74,10 +74,25 @@ export default function Create() {
     } finally { setBusy(false) }
   }
 
+  const createTabs = (
+    <div className="mt-4 flex gap-1.5">
+      <span className={`rounded-full px-4 py-2 text-sm font-bold ${!storyMode ? 'bg-gradient-to-b from-brand-500 to-brand-600 text-white shadow-brand' : 'bg-surface-2 muted dark:bg-zinc-800'}`}>
+        <Link to="/create">Post · بوست</Link>
+      </span>
+      <Link to="/studio" className="rounded-full bg-rose-500 px-4 py-2 text-sm font-bold text-white shadow-lg transition-transform active:scale-95">
+        🎬 Reel studio · استديو الريلز
+      </Link>
+      <span className={`rounded-full px-4 py-2 text-sm font-bold ${storyMode ? 'bg-gradient-to-b from-brand-500 to-brand-600 text-white shadow-brand' : 'bg-surface-2 muted dark:bg-zinc-800'}`}>
+        <Link to="/create?story=1">Story · ستوري</Link>
+      </span>
+    </div>
+  )
+
   if (!storyMode) {
     return (
       <div className="mx-auto max-w-2xl px-3 py-4 animate-fade-in sm:px-4 sm:py-5">
         <h1 className="page-title">Create a post</h1>
+        {createTabs}
         <div className="card mt-4 p-5 sm:p-6">
           <ComposerForm showDraftTools
             onSubmitStart={(publish) => { if (publish) navigate('/') }}

@@ -2853,3 +2853,92 @@ describe('reels — payload counts/state + live post:counts + user:follow events
     sViewer.disconnect();
   }, 30000);
 });
+
+// ================================================================ sounds + studio
+describe('sounds — original registration, reuse, sound page, studio edit_meta', () => {
+  let creator; let reuser; let reel; let soundId;
+
+  beforeAll(async () => {
+    creator = await register('soundcreator', 'soundcreator@test.local', 'Sound123!');
+    reuser = await register('soundreuser', 'soundreuser@test.local', 'Sound123!');
+  });
+
+  it('publishing a reel registers its original sound with identity', async () => {
+    reel = await createVideoPost(creator.token, 'my original reel #soundtest');
+    expect(reel.sound).toBeTruthy();
+    expect(reel.sound.title).toContain('@soundcreator');
+    expect(reel.sound.creator.username).toBe('soundcreator');
+    expect(reel.sound.is_original_for_post).toBe(true);
+    expect(reel.sound.usage_count).toBe(1);
+    expect(reel.sound_id).toBe(reel.sound.id);
+    soundId = reel.sound.id;
+  });
+
+  it('sound page returns identity + reels using it; trending + search find it', async () => {
+    const page = await request(app).get(`/api/sounds/${soundId}`).set(auth(reuser.token));
+    expect(page.status).toBe(200);
+    expect(page.body.sound.id).toBe(soundId);
+    expect(page.body.sound.usage_count).toBe(1);
+    expect(page.body.reels.items.map((r) => r.id)).toContain(reel.id);
+
+    const trending = await request(app).get('/api/sounds/trending').set(auth(reuser.token));
+    expect(trending.status).toBe(200);
+    expect(trending.body.items.some((s) => s.id === soundId)).toBe(true);
+
+    const search = await request(app).get('/api/sounds/search?q=soundcreator').set(auth(reuser.token));
+    expect(search.status).toBe(200);
+    expect(search.body.items.some((s) => s.id === soundId)).toBe(true);
+
+    const missing = await request(app).get('/api/sounds/999999').set(auth(reuser.token));
+    expect(missing.status).toBe(404);
+  });
+
+  it('reusing a sound links the new reel, bumps usage, keeps edit_meta', async () => {
+    const editMeta = JSON.stringify({
+      trim_start: 1, trim_end: 8, speed: 1.5, filter: 'vivid',
+      overlays: [{ type: 'text', text: 'hello', x: 50, y: 20, size: 32, color: '#ff0000' }],
+      sound_volume: 0.8, original_volume: 0.2, cover_time: 2,
+    });
+    const res = await request(app)
+      .post('/api/posts')
+      .set(auth(reuser.token))
+      .field('caption', 'reusing the sound')
+      .field('sound_id', String(soundId))
+      .field('edit_meta', editMeta)
+      .field('allow_comments', 'false')
+      .attach('media', FAKE_MP4, { filename: 'reuse.mp4', contentType: 'video/mp4' });
+    expect(res.status).toBe(201);
+    expect(res.body.sound.id).toBe(soundId);
+    expect(res.body.sound.is_original_for_post).toBe(false);
+    expect(res.body.sound.creator.username).toBe('soundcreator');
+    expect(res.body.edit_meta.filter).toBe('vivid');
+    expect(res.body.edit_meta.overlays[0].text).toBe('hello');
+    expect(res.body.allow_comments).toBe(false);
+
+    const page = await request(app).get(`/api/sounds/${soundId}`).set(auth(creator.token));
+    expect(page.body.sound.usage_count).toBe(2);
+    expect(page.body.reels.total).toBe(2);
+
+    // Comments off is enforced for non-authors.
+    const blocked = await request(app)
+      .post(`/api/posts/${res.body.id}/comments`)
+      .set(auth(creator.token))
+      .send({ body: 'should be blocked' });
+    expect(blocked.status).toBe(403);
+  });
+
+  it('unknown sound_id is rejected; reels feed carries sound identity', async () => {
+    const bad = await request(app)
+      .post('/api/posts')
+      .set(auth(reuser.token))
+      .field('caption', 'bad sound')
+      .field('sound_id', '999999')
+      .attach('media', FAKE_MP4, { filename: 'bad.mp4', contentType: 'video/mp4' });
+    expect(bad.status).toBe(400);
+
+    const feed = await request(app).get('/api/videos/foryou?limit=50').set(auth(reuser.token));
+    expect(feed.status).toBe(200);
+    const mine = feed.body.items.find((p) => p.id === reel.id);
+    expect(mine.sound.id).toBe(soundId);
+  });
+});

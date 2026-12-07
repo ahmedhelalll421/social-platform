@@ -116,6 +116,7 @@ model User {
   call_participations      CallParticipant[]
   verification_requests    VerificationRequest[] @relation("VerificationRequester")
   verification_reviews     VerificationRequest[] @relation("VerificationReviewer")
+  sounds_created           Sound[] @relation("SoundCreator")
 
   @@map("users")
 }
@@ -301,6 +302,16 @@ model Post {
   reposted_by Post[] @relation("Reposts")
   group_id Int?
   group    Group?   @relation(fields: [group_id], references: [id], onDelete: Cascade)
+  // TikTok-style sound identity: every published reel points at a Sound
+  // (its own original sound, or a reused one). edit_meta is the studio
+  // edit (trim/speed/filter/overlays/volumes/cover) as JSON, rendered
+  // at playback — no heavy re-encode on the free tier.
+  sound_id Int?
+  sound    Sound?   @relation("PostSound", fields: [sound_id], references: [id], onDelete: SetNull)
+  sound_source Sound? @relation("SoundSource")
+  allow_comments Boolean @default(true)
+  allow_duet     Boolean @default(true)
+  edit_meta      String?
   is_pinned      Boolean @default(false)
   is_announcement Boolean @default(false)
   view_count Int      @default(0)
@@ -322,7 +333,31 @@ model Post {
   @@index([user_id, created_at])
   @@index([repost_of_id])
   @@index([group_id, created_at])
+  @@index([sound_id, created_at])
   @@map("posts")
+}
+
+model Sound {
+  id             Int      @id @default(autoincrement())
+  creator_id     Int
+  creator        User     @relation("SoundCreator", fields: [creator_id], references: [id], onDelete: Cascade)
+  title          String
+  // Playable audio URL. For Cloudinary videos this is the f_mp3 derived
+  // URL (audio extracted by Cloudinary transformation, no ffmpeg here);
+  // for local uploads it is the source video URL (browsers play its
+  // audio track via <audio>).
+  audio_url      String
+  cover_url      String?
+  duration       Float?
+  // The reel this sound was originally published with (null-safe unique).
+  source_post_id Int?     @unique
+  source_post    Post?    @relation("SoundSource", fields: [source_post_id], references: [id], onDelete: SetNull)
+  posts          Post[]   @relation("PostSound")
+  created_at     DateTime @default(now())
+  updated_at     DateTime @updatedAt
+
+  @@index([creator_id, created_at])
+  @@map("sounds")
 }
 
 model Media {
