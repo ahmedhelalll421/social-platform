@@ -12,7 +12,7 @@ import { usePhotoViewer } from '../components/PhotoViewer'
 import { useReelViewer, hasVideo } from '../components/ReelViewer'
 import { coverPoster } from '../lib/reelEdit'
 import { Avatar, EmptyState, ErrorState, Modal, NameWithBadge, Spinner, VerifiedBadge, fmtCount, normalizePage } from '../components/ui'
-import { IconBriefcase, IconCheck, IconFlag, IconGraduation, IconHeart, IconHome, IconImage, IconLink, IconPhone, IconPin, IconSettings, IconShield, IconVideo } from '../components/icons'
+import { IconBan, IconBookmark, IconBriefcase, IconChat, IconCheck, IconEdit, IconFlag, IconGift, IconGraduation, IconGrid, IconHeart, IconHome, IconImage, IconLink, IconLogout, IconMoreHorizontal, IconPauseCircle, IconPhone, IconPin, IconPlay, IconPlayCircle, IconSettings, IconShare, IconShield, IconTarget, IconUser, IconUserPlus, IconUsers, IconVideo, IconX } from '../components/icons'
 import ReportDialog from '../components/ReportDialog'
 
 type Tab = 'posts' | 'videos' | 'saved' | 'liked'
@@ -64,6 +64,7 @@ export default function Profile() {
   const [followersOpen, setFollowersOpen] = useState<'followers' | 'following' | null>(null)
   const [storyView, setStoryView] = useState<{ stories: Story[]; index: number } | null>(null)
   const [showReport, setShowReport] = useState(false)
+  const [moreOpen, setMoreOpen] = useState(false)
   const [adminOpen, setAdminOpen] = useState(false)
   const [adminConfirm, setAdminConfirm] = useState<{ label: string; run: () => Promise<User> } | null>(null)
   const [adminBusy, setAdminBusy] = useState(false)
@@ -154,13 +155,22 @@ export default function Profile() {
     } catch (e) { toast(e instanceof Error ? e.message : 'Could not start conversation', 'error') }
   }
 
+  const shareProfile = async () => {
+    setMoreOpen(false)
+    const url = `${window.location.origin}/profile/${profile?.username ?? username}`
+    try {
+      if (navigator.share) await navigator.share({ title: displayName(profile), url })
+      else { await navigator.clipboard.writeText(url); toast('Profile link copied', 'success') }
+    } catch { /* user cancelled share sheet */ }
+  }
+
   const runAdminAction = async () => {
     if (!adminConfirm) return
     setAdminBusy(true)
     try {
       const updated = await adminConfirm.run()
       setProfile((prev) => (prev ? { ...prev, ...updated } : prev))
-      toast('Done ✓', 'success')
+      toast('Done', 'success')
       setAdminConfirm(null)
       setAdminOpen(false)
     } catch (e) {
@@ -200,57 +210,94 @@ export default function Profile() {
             ) : (
               <Avatar user={profile} size={96} className="border-4 border-surface shadow-lift dark:border-zinc-900" />
             )}
-            <div className="flex flex-wrap justify-end gap-2 pb-1.5">
+            <div className="relative flex items-center justify-end gap-1.5 pb-1 sm:gap-2">
               {isOwn ? (
                 <>
-                  <button onClick={() => setEditing(true)} className="btn-secondary">Edit profile</button>
-                  <Link to="/settings" className="btn-secondary" aria-label="Settings" title="Settings">
-                    <IconSettings size={17} /> Settings
+                  <button onClick={() => setEditing(true)} className="inline-flex h-9 items-center gap-1.5 rounded-full border border-zinc-300 px-3.5 text-sm font-bold text-ink transition-colors hover:bg-zinc-900/[0.04] active:scale-[0.97] dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-white/[0.06] sm:px-4">
+                    <IconEdit size={16} strokeWidth={2} /> Edit profile
+                  </button>
+                  <Link to="/settings" aria-label="Settings" title="Settings"
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-zinc-300 text-ink transition-colors hover:bg-zinc-900/[0.04] active:scale-95 dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-white/[0.06]">
+                    <IconSettings size={18} strokeWidth={1.9} />
                   </Link>
-                  <button onClick={async () => { await logout(); navigate('/login') }} className="btn-danger-soft">Log out</button>
                 </>
               ) : (
                 <>
-                  <button onClick={toggleFollow}
-                    className={`${profile.is_following ? 'btn-secondary' : 'btn-primary'} !px-5`}>
-                    {profile.is_following ? 'Following' : profile.follow_requested ? 'Requested' : 'Follow'}
+                  <button onClick={() => startCall({ userId: profile.id, kind: 'voice', peerName: profile.display_name || profile.username, peerAvatar: profile.avatar_url })}
+                    aria-label="Voice call" title="Voice call"
+                    className="hidden h-9 w-9 items-center justify-center rounded-full border border-zinc-300 text-ink transition-colors hover:bg-zinc-900/[0.04] active:scale-95 dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-white/[0.06] min-[430px]:inline-flex">
+                    <IconPhone size={17} strokeWidth={1.9} />
                   </button>
-                  <button onClick={message} className="btn-secondary">Message</button>
-                  <button onClick={() => startCall({ userId: profile.id, kind: 'voice', peerName: profile.display_name || profile.username, peerAvatar: profile.avatar_url })} className="btn-secondary"><IconPhone size={17} /> Call</button>
-                  <button onClick={() => startCall({ userId: profile.id, kind: 'video', peerName: profile.display_name || profile.username, peerAvatar: profile.avatar_url })} className="btn-secondary"><IconVideo size={17} /> Video</button>
-                  <button onClick={() => setShowReport(true)} className="btn-secondary !px-3" aria-label="Report account"><IconFlag size={17} /></button>
-                  {viewerIsAdmin && (
-                    <button onClick={() => setAdminOpen(true)} className="btn-primary !px-3" aria-label="Admin actions" title="Admin">
-                      <IconShield size={17} /> Admin
-                    </button>
-                  )}
+                  <button onClick={() => startCall({ userId: profile.id, kind: 'video', peerName: profile.display_name || profile.username, peerAvatar: profile.avatar_url })}
+                    aria-label="Video call" title="Video call"
+                    className="hidden h-9 w-9 items-center justify-center rounded-full border border-zinc-300 text-ink transition-colors hover:bg-zinc-900/[0.04] active:scale-95 dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-white/[0.06] min-[430px]:inline-flex">
+                    <IconVideo size={18} strokeWidth={1.9} />
+                  </button>
+                  <button onClick={message}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-full border border-zinc-300 px-3 text-sm font-bold text-ink transition-colors hover:bg-zinc-900/[0.04] active:scale-[0.97] dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-white/[0.06] sm:px-4">
+                    <IconChat size={16} strokeWidth={2} /><span className="hidden min-[430px]:inline">Message</span>
+                  </button>
+                  <button onClick={toggleFollow} aria-pressed={!!profile.is_following}
+                    className={`inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-sm font-bold transition-all active:scale-[0.97] ${profile.is_following || profile.follow_requested
+                      ? 'border border-zinc-300 text-ink hover:border-rose-300 hover:bg-rose-50 hover:text-rose-600 dark:border-zinc-700 dark:text-zinc-100 dark:hover:border-rose-800 dark:hover:bg-rose-950/40 dark:hover:text-rose-400'
+                      : 'bg-ink text-white hover:opacity-85 dark:bg-zinc-100 dark:text-zinc-900'}`}>
+                    {profile.is_following ? <><IconCheck size={15} strokeWidth={2.4} /> Following</> : profile.follow_requested ? 'Requested' : <><IconUserPlus size={16} strokeWidth={2} /> Follow</>}
+                  </button>
+                </>
+              )}
+              <button onClick={() => setMoreOpen((v) => !v)} aria-label="More options" aria-haspopup="menu" aria-expanded={moreOpen} title="More"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-zinc-300 text-ink transition-colors hover:bg-zinc-900/[0.04] active:scale-95 dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-white/[0.06]">
+                <IconMoreHorizontal size={19} />
+              </button>
+              {moreOpen && (
+                <>
+                  <button type="button" aria-label="Close menu" onClick={() => setMoreOpen(false)} className="fixed inset-0 z-40 cursor-default" />
+                  <div role="menu" className="menu absolute right-0 top-11 z-50 w-56">
+                    <button role="menuitem" onClick={shareProfile} className="menu-item"><IconShare size={17} /> Share profile</button>
+                    {isOwn ? (
+                      <>
+                        <Link role="menuitem" to="/settings" onClick={() => setMoreOpen(false)} className="menu-item"><IconSettings size={17} /> Settings</Link>
+                        <button role="menuitem" onClick={async () => { setMoreOpen(false); await logout(); navigate('/login') }} className="menu-item !text-rose-600 hover:!bg-rose-50 dark:!text-rose-400 dark:hover:!bg-rose-950/40"><IconLogout size={17} /> Log out</button>
+                      </>
+                    ) : (
+                      <>
+                        <button role="menuitem" onClick={() => { setMoreOpen(false); startCall({ userId: profile.id, kind: 'voice', peerName: profile.display_name || profile.username, peerAvatar: profile.avatar_url }) }} className="menu-item min-[430px]:hidden"><IconPhone size={17} /> Voice call</button>
+                        <button role="menuitem" onClick={() => { setMoreOpen(false); startCall({ userId: profile.id, kind: 'video', peerName: profile.display_name || profile.username, peerAvatar: profile.avatar_url }) }} className="menu-item min-[430px]:hidden"><IconVideo size={17} /> Video call</button>
+                        {viewerIsAdmin && (
+                          <button role="menuitem" onClick={() => { setMoreOpen(false); setAdminOpen(true) }} className="menu-item"><IconShield size={17} /> Admin actions</button>
+                        )}
+                        <button role="menuitem" onClick={() => { setMoreOpen(false); setShowReport(true) }} className="menu-item !text-rose-600 hover:!bg-rose-50 dark:!text-rose-400 dark:hover:!bg-rose-950/40"><IconFlag size={17} /> Report account</button>
+                      </>
+                    )}
+                  </div>
                 </>
               )}
             </div>
           </div>
-          <h1 className="mt-3 flex items-center gap-1.5 text-2xl font-bold tracking-tight">
-            {displayName(profile)} {profile.is_verified && <VerifiedBadge size={20} />}
+          <h1 className="mt-3 flex min-w-0 items-center gap-1.5 text-[22px] font-extrabold leading-tight tracking-tight sm:text-2xl">
+            <span className="truncate">{displayName(profile)}</span>
+            {profile.is_verified && <span className="inline-flex shrink-0 translate-y-[1px]"><VerifiedBadge size={20} /></span>}
           </h1>
           <p className="text-sm font-medium faint">@{profile.username}</p>
           {viewerIsAdmin && (!profile.is_active || profile.is_banned) && (
             <p className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-3 py-1 text-xs font-bold text-rose-700 ring-1 ring-inset ring-rose-100 dark:bg-rose-950/50 dark:text-rose-300 dark:ring-rose-900/60">
-              🛡️ {profile.is_banned ? 'Banned' : 'Suspended'} — visible to admins only
+              <IconShield size={13} /> {profile.is_banned ? 'Banned' : 'Suspended'} — visible to admins only
             </p>
           )}
           {viewerIsAdmin && profile.role && profile.role !== 'user' && (
             <p className="ml-2 mt-2 inline-flex items-center gap-1.5 rounded-full bg-brand-50 px-3 py-1 text-xs font-bold capitalize text-brand-700 ring-1 ring-inset ring-brand-100 dark:bg-brand-500/10 dark:text-brand-300 dark:ring-brand-500/20">
-              🛡️ {profile.role.replace('_', ' ')}
+              <IconShield size={13} /> {profile.role.replace('_', ' ')}
             </p>
           )}
           {profile.bio && <p className="mt-2.5 whitespace-pre-wrap text-[15px] leading-relaxed">{profile.bio}</p>}
           <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 text-sm muted">
-            {profile.location && <span className="inline-flex items-center gap-1.5"><IconPin size={15} className="shrink-0 text-ink-3 dark:text-zinc-500" /> {profile.location}</span>}
-            {safeWebsiteUrl(profile.website) && <a href={safeWebsiteUrl(profile.website)} target="_blank" rel="noreferrer" className="link inline-flex min-w-0 items-center gap-1.5"><IconLink size={15} className="shrink-0" /><span className="truncate">{profile.website}</span></a>}
+            {profile.location && <span className="inline-flex items-center gap-1.5"><IconPin size={16} strokeWidth={1.9} className="shrink-0 text-ink-3 dark:text-zinc-500" /> {profile.location}</span>}
+            {safeWebsiteUrl(profile.website) && <a href={safeWebsiteUrl(profile.website)} target="_blank" rel="noreferrer" className="link inline-flex min-w-0 items-center gap-1.5"><IconLink size={16} strokeWidth={1.9} className="shrink-0" /><span className="truncate">{profile.website}</span></a>}
           </div>
-          <div className="mt-4 flex flex-wrap gap-x-6 gap-y-1 text-sm">
-            <span><strong className="font-bold tabular-nums">{fmtCount(getCounts(profile).posts)}</strong> <span className="muted">posts</span></span>
-            <button onClick={() => setFollowersOpen('followers')} className="transition-all hover:underline hover:underline-offset-4 active:scale-[0.97]"><strong className="font-bold tabular-nums">{fmtCount(getCounts(profile).followers)}</strong> <span className="muted">followers</span></button>
-            <button onClick={() => setFollowersOpen('following')} className="transition-all hover:underline hover:underline-offset-4 active:scale-[0.97]"><strong className="font-bold tabular-nums">{fmtCount(getCounts(profile).following)}</strong> <span className="muted">following</span></button>
+          <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm sm:gap-x-6">
+            <span className="inline-flex items-center gap-1.5"><IconGrid size={15} strokeWidth={2} className="text-ink-3 dark:text-zinc-500" /><strong className="font-bold tabular-nums">{fmtCount(getCounts(profile).posts)}</strong> <span className="muted">posts</span></span>
+            <button onClick={() => setFollowersOpen('followers')} className="inline-flex items-center gap-1.5 transition-all hover:underline hover:underline-offset-4 active:scale-[0.97]"><IconUsers size={16} strokeWidth={1.9} className="text-ink-3 dark:text-zinc-500" /><strong className="font-bold tabular-nums">{fmtCount(getCounts(profile).followers)}</strong> <span className="muted">followers</span></button>
+            <button onClick={() => setFollowersOpen('following')} className="inline-flex items-center gap-1.5 transition-all hover:underline hover:underline-offset-4 active:scale-[0.97]"><IconUserPlus size={16} strokeWidth={1.9} className="text-ink-3 dark:text-zinc-500" /><strong className="font-bold tabular-nums">{fmtCount(getCounts(profile).following)}</strong> <span className="muted">following</span></button>
           </div>
         </div>
       </div>
@@ -259,21 +306,21 @@ export default function Profile() {
       {(profile.bio || profile.work || profile.education || profile.hometown || profile.location || profile.relationship || profile.website) && (
         <section className="card mt-4 p-5 sm:p-6">
           <div className="flex items-center justify-between">
-            <h2 className="text-lg font-bold tracking-tight">Intro</h2>
+            <h2 className="inline-flex items-center gap-2 text-lg font-bold tracking-tight"><IconUser size={19} strokeWidth={1.9} className="text-ink-3 dark:text-zinc-500" /> Intro</h2>
             {isOwn && (
-              <button onClick={() => setEditing(true)} className="chip !px-3 !py-1.5 !text-xs">
-                Edit details
+              <button onClick={() => setEditing(true)} className="inline-flex items-center gap-1.5 rounded-full border border-zinc-300 px-3 py-1.5 text-xs font-bold text-ink transition-colors hover:bg-zinc-900/[0.04] active:scale-[0.97] dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-white/[0.06]">
+                <IconEdit size={13} strokeWidth={2} /> Edit details
               </button>
             )}
           </div>
           <ul className="mt-4 space-y-3 text-[15px]">
             {profile.bio && <li className="whitespace-pre-wrap leading-relaxed">{profile.bio}</li>}
-            {profile.work && <li className="flex items-center gap-3"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface-2 text-ink-2 dark:bg-zinc-800 dark:text-zinc-300"><IconBriefcase size={16} /></span><span>Works at <strong className="font-semibold">{profile.work}</strong></span></li>}
-            {profile.education && <li className="flex items-center gap-3"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface-2 text-ink-2 dark:bg-zinc-800 dark:text-zinc-300"><IconGraduation size={16} /></span><span>Studied at <strong className="font-semibold">{profile.education}</strong></span></li>}
-            {profile.location && <li className="flex items-center gap-3"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface-2 text-ink-2 dark:bg-zinc-800 dark:text-zinc-300"><IconPin size={16} /></span><span>Lives in <strong className="font-semibold">{profile.location}</strong></span></li>}
-            {profile.hometown && <li className="flex items-center gap-3"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface-2 text-ink-2 dark:bg-zinc-800 dark:text-zinc-300"><IconHome size={16} /></span><span>From <strong className="font-semibold">{profile.hometown}</strong></span></li>}
-            {profile.relationship && <li className="flex items-center gap-3"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface-2 text-ink-2 dark:bg-zinc-800 dark:text-zinc-300"><IconHeart size={16} /></span><span>{RELATIONSHIP_LABELS[profile.relationship] ?? profile.relationship}</span></li>}
-            {safeWebsiteUrl(profile.website) && <li className="flex items-center gap-3"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface-2 text-ink-2 dark:bg-zinc-800 dark:text-zinc-300"><IconLink size={16} /></span><a href={safeWebsiteUrl(profile.website)} target="_blank" rel="noreferrer" className="link min-w-0 truncate">{profile.website}</a></li>}
+            {profile.work && <li className="flex items-center gap-3"><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-900/[0.04] text-ink-2 ring-1 ring-inset ring-zinc-900/[0.04] dark:bg-white/[0.06] dark:text-zinc-300 dark:ring-white/[0.06]"><IconBriefcase size={17} strokeWidth={1.9} /></span><span>Works at <strong className="font-semibold">{profile.work}</strong></span></li>}
+            {profile.education && <li className="flex items-center gap-3"><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-900/[0.04] text-ink-2 ring-1 ring-inset ring-zinc-900/[0.04] dark:bg-white/[0.06] dark:text-zinc-300 dark:ring-white/[0.06]"><IconGraduation size={17} strokeWidth={1.9} /></span><span>Studied at <strong className="font-semibold">{profile.education}</strong></span></li>}
+            {profile.location && <li className="flex items-center gap-3"><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-900/[0.04] text-ink-2 ring-1 ring-inset ring-zinc-900/[0.04] dark:bg-white/[0.06] dark:text-zinc-300 dark:ring-white/[0.06]"><IconPin size={17} strokeWidth={1.9} /></span><span>Lives in <strong className="font-semibold">{profile.location}</strong></span></li>}
+            {profile.hometown && <li className="flex items-center gap-3"><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-900/[0.04] text-ink-2 ring-1 ring-inset ring-zinc-900/[0.04] dark:bg-white/[0.06] dark:text-zinc-300 dark:ring-white/[0.06]"><IconHome size={17} strokeWidth={1.9} /></span><span>From <strong className="font-semibold">{profile.hometown}</strong></span></li>}
+            {profile.relationship && <li className="flex items-center gap-3"><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-900/[0.04] text-ink-2 ring-1 ring-inset ring-zinc-900/[0.04] dark:bg-white/[0.06] dark:text-zinc-300 dark:ring-white/[0.06]"><IconHeart size={17} strokeWidth={1.9} /></span><span>{RELATIONSHIP_LABELS[profile.relationship] ?? profile.relationship}</span></li>}
+            {safeWebsiteUrl(profile.website) && <li className="flex items-center gap-3"><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-900/[0.04] text-ink-2 ring-1 ring-inset ring-zinc-900/[0.04] dark:bg-white/[0.06] dark:text-zinc-300 dark:ring-white/[0.06]"><IconLink size={17} strokeWidth={1.9} /></span><a href={safeWebsiteUrl(profile.website)} target="_blank" rel="noreferrer" className="link min-w-0 truncate">{profile.website}</a></li>}
           </ul>
         </section>
       )}
@@ -292,11 +339,18 @@ export default function Profile() {
         </div>
       )}
 
-      <div className="card mt-4 flex gap-1 p-1.5">
-        {(['posts', 'videos', 'saved', 'liked'] as Tab[]).map((t) => (
-          <button key={t} onClick={() => changeTab(t)}
-            className={`tab-btn flex-1 capitalize ${tab === t ? 'tab-btn-active' : ''}`}>
-            {t === 'posts' ? 'Posts' : t === 'videos' ? 'Videos' : t === 'saved' ? 'Saved' : 'Liked'}
+      <div role="tablist" aria-label="Profile content" className="card mt-4 flex overflow-hidden !p-0">
+        {([
+          ['posts', 'Posts', IconGrid],
+          ['videos', 'Videos', IconPlayCircle],
+          ['saved', 'Saved', IconBookmark],
+          ['liked', 'Liked', IconHeart],
+        ] as [Tab, string, typeof IconGrid][]).map(([t, label, Icon]) => (
+          <button key={t} role="tab" aria-selected={tab === t} onClick={() => changeTab(t)}
+            className={`relative flex min-h-12 flex-1 items-center justify-center gap-1.5 px-1 text-[13px] transition-colors hover:bg-zinc-900/[0.03] active:scale-[0.98] dark:hover:bg-white/[0.04] sm:gap-2 sm:text-sm ${tab === t ? 'font-extrabold text-ink dark:text-zinc-50' : 'font-semibold text-ink-3 dark:text-zinc-500'}`}>
+            <Icon size={18} strokeWidth={tab === t ? 2.2 : 1.9} className={tab === t ? 'text-brand-600 dark:text-brand-400' : ''} />
+            <span className="hidden min-[380px]:inline">{label}</span>
+            {tab === t && <span className="absolute inset-x-4 bottom-0 h-[3px] rounded-full bg-brand-500 sm:inset-x-6" />}
           </button>
         ))}
       </div>
@@ -321,7 +375,7 @@ export default function Profile() {
                         <img src={mediaUrl(coverPoster(v.url, p.edit_meta?.cover_time, v.thumbnail_url))} alt={p.caption ?? ''} loading="lazy"
                           className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105" />
                         <span className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-1 text-xs font-semibold tabular-nums text-white [text-shadow:0_1px_6px_rgb(0_0_0/0.7)]">
-                          ▶ {fmtCount(p.view_count || 0)}
+                          <IconPlay size={12} /> {fmtCount(p.view_count || 0)}
                         </span>
                       </button>
                     )
@@ -337,46 +391,46 @@ export default function Profile() {
           ownerName={displayName(profile)} onClose={() => setShowReport(false)} />
       )}
       {adminOpen && viewerIsAdmin && !adminConfirm && (
-        <Modal title={`🛡️ Admin — @${profile.username}`} onClose={() => setAdminOpen(false)}>
+        <Modal title={`Admin — @${profile.username}`} onClose={() => setAdminOpen(false)}>
           <div className="grid gap-2">
             <button className="menu-item !rounded-2xl ring-1 ring-inset ring-line/70 dark:ring-zinc-800"
               onClick={() => navigate(`/admin?tab=audience&user=${profile.id}`)}>
-              🎯 Audience insights
+              <IconTarget size={17} /> Audience insights
             </button>
             {!profile.is_verified && (
               <button className="menu-item !rounded-2xl ring-1 ring-inset ring-line/70 dark:ring-zinc-800"
                 onClick={() => setAdminConfirm({ label: `Grant verified badge to @${profile.username}?`, run: () => api.grantVerification(profile.id) })}>
-                ✓ Grant verified badge
+                <IconShield size={17} /> Grant verified badge
               </button>
             )}
             {!!profile.is_verified && (
               <button className="menu-item !rounded-2xl ring-1 ring-inset ring-line/70 dark:ring-zinc-800"
                 onClick={() => setAdminConfirm({ label: `Revoke verified badge from @${profile.username}?`, run: () => api.revokeVerification(profile.id) })}>
-                ✕ Revoke badge
+                <IconX size={17} /> Revoke badge
               </button>
             )}
             {!profile.verified_permanent && (
               <button className="menu-item !rounded-2xl ring-1 ring-inset ring-line/70 dark:ring-zinc-800"
                 onClick={() => setAdminConfirm({ label: `Activate free verification week for @${profile.username}?`, run: () => api.activateTrialForUser(profile.id) })}>
-                🎉 Activate free week
+                <IconGift size={17} /> Activate free week
               </button>
             )}
             {profile.is_active && !profile.is_banned && (
               <button className="menu-item !rounded-2xl !text-amber-700 ring-1 ring-inset ring-line/70 dark:!text-amber-300 dark:ring-zinc-800"
                 onClick={() => setAdminConfirm({ label: `Suspend @${profile.username}? They will be logged out.`, run: () => api.suspendUser(profile.id) as Promise<User> })}>
-                ⏸ Suspend account
+                <IconPauseCircle size={17} /> Suspend account
               </button>
             )}
             {(!profile.is_active || profile.is_banned) && (
               <button className="menu-item !rounded-2xl !text-emerald-700 ring-1 ring-inset ring-line/70 dark:!text-emerald-300 dark:ring-zinc-800"
                 onClick={() => setAdminConfirm({ label: `Reactivate @${profile.username}?`, run: () => api.restoreUser(profile.id) as Promise<User> })}>
-                ▶ Reactivate account
+                <IconPlayCircle size={17} /> Reactivate account
               </button>
             )}
             {!profile.is_banned && (
               <button className="menu-item !rounded-2xl !text-rose-600 ring-1 ring-inset ring-line/70 dark:!text-rose-400 dark:ring-zinc-800"
                 onClick={() => setAdminConfirm({ label: `Ban @${profile.username}?`, run: () => api.banUser(profile.id) as Promise<User> })}>
-                ⛔ Ban account
+                <IconBan size={17} /> Ban account
               </button>
             )}
             {viewerIsSuper && (

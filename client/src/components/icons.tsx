@@ -195,6 +195,35 @@ export const IconVolumeOff = (p: P) => (
   <svg {...base(p)}><path d="M4 9.5v5h3.5L12 19V5L7.5 9.5z" /><path d="m16.5 9.5 5 5M21.5 9.5l-5 5" /></svg>
 )
 
+export const IconEdit = (p: P) => (
+  <svg {...base(p)}><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
+)
+export const IconMoreHorizontal = (p: P) => (
+  <svg {...base(p)}><circle cx="5" cy="12" r="1.15" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="1.15" fill="currentColor" stroke="none" /><circle cx="19" cy="12" r="1.15" fill="currentColor" stroke="none" /></svg>
+)
+export const IconGrid = (p: P) => (
+  <svg {...base(p)}><rect x="3.5" y="3.5" width="7" height="7" rx="1.5" /><rect x="13.5" y="3.5" width="7" height="7" rx="1.5" /><rect x="3.5" y="13.5" width="7" height="7" rx="1.5" /><rect x="13.5" y="13.5" width="7" height="7" rx="1.5" /></svg>
+)
+export const IconPlayCircle = (p: P) => (
+  <svg {...base(p)}><circle cx="12" cy="12" r="9" /><path d="m10 8.5 5 3.5-5 3.5z" fill="currentColor" stroke="none" /></svg>
+)
+export const IconUser = (p: P) => (
+  <svg {...base(p)}><circle cx="12" cy="8" r="4" /><path d="M4.5 20.5c1-3.8 4-5.7 7.5-5.7s6.5 1.9 7.5 5.7" /></svg>
+)
+export const IconBan = (p: P) => (
+  <svg {...base(p)}><circle cx="12" cy="12" r="9" /><path d="m5.8 5.8 12.4 12.4" /></svg>
+)
+export const IconPauseCircle = (p: P) => (
+  <svg {...base(p)}><circle cx="12" cy="12" r="9" /><path d="M9.5 8.5v7M14.5 8.5v7" /></svg>
+)
+export const IconGift = (p: P) => (
+  <svg {...base(p)}><rect x="3.5" y="8" width="17" height="4" rx="1" /><path d="M5.5 12v8h13v-8M12 8v12" /><path d="M12 8c-4.5 0-5.5-4.5-3-4.5C11 3.5 12 8 12 8Zm0 0c4.5 0 5.5-4.5 3-4.5C13 3.5 12 8 12 8Z" /></svg>
+)
+export const IconTarget = (p: P) => (
+  <svg {...base(p)}><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="5" /><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none" /></svg>
+)
+
+
 export function Logo({ size = 40 }: { size?: number }) {
   return (
     <span
