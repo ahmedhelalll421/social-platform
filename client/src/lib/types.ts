@@ -607,3 +607,21 @@ export interface AudienceReport {
   users: UserInsights[]
   taxonomy: { key: string; label: string }[]
 }
+
+/** Facebook-style "People you may know" suggestion (follow model). */
+export interface PersonSuggestion extends User {
+  mutual_count: number
+  mutual_friends: User[]
+  shared_groups: number
+  follows_you: boolean
+  reason: string
+}
+
+/** Suggested post from a public group the viewer has not joined. */
+export interface SuggestedGroupPost {
+  post: Post
+  group: { id: number; name: string; description?: string | null; cover_url?: string | null; privacy: string; member_count: number }
+  friends_in_group: number
+  friend_members: User[]
+  reason: string
+}

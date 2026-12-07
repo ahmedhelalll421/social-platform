@@ -1,7 +1,7 @@
 import type {
   AdminStats, AuditLog, CallHistoryItem, Comment, Conversation, GifPage, Group, GroupEvent, GroupMember,
   GroupRule, LoginAttempt, MediaStatus, Message, AppNotification, Page, Post,
-  LoginApproval, Report, SessionInfo, Story, TrustedDevice, User, UserSettings, VerificationInfo, VerificationRequest,
+  LoginApproval, PersonSuggestion, Report, SessionInfo, Story, SuggestedGroupPost, TrustedDevice, User, UserSettings, VerificationInfo, VerificationRequest,
 } from './types'
 
 import { startUpload } from './uploadProgress'
@@ -419,6 +419,14 @@ export const api = {
     uploadWithProgress<Post>('/api/posts', fd, onProgress, { label: 'Publishing post…', retry: false }).then(normalizePost),
   createGroupPost: (groupId: number, fd: FormData, onProgress?: (pct: number) => void) =>
     uploadWithProgress<Post>(`/api/groups/${groupId}/posts`, fd, onProgress, { label: 'Posting in group…', retry: false }).then(normalizePost),
+  // ---- Feed suggestions (People you may know / suggested group posts) ----
+  peopleSuggestions: (limit = 12) =>
+    request<{ items: PersonSuggestion[]; section_dismissed: boolean }>(`/api/suggestions/people${q({ limit })}`),
+  suggestedGroupPosts: (limit = 6) =>
+    request<{ items: SuggestedGroupPost[] }>(`/api/suggestions/group-posts${q({ limit })}`)
+      .then((d) => ({ items: (d.items || []).map((x) => ({ ...x, post: normalizePost(x.post) })) })),
+  dismissSuggestion: (kind: 'person' | 'group_post' | 'group' | 'people_section', targetId = 0) =>
+    request('/api/suggestions/dismiss', { method: 'POST', body: { kind, target_id: targetId } }),
   feed: (page = 1, limit = 20) => request<Page<Post>>(`/api/posts/feed${q({ page, limit })}`).then((d) => normalizePagePosts(d) as Page<Post>),
   getPost: (id: number) => request<Post>(`/api/posts/${id}`).then(normalizePost),
   updatePost: (id: number, body: Partial<Post>) => request<Post>(`/api/posts/${id}`, { method: 'PATCH', body }).then(normalizePost),

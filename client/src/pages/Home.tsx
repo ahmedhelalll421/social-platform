@@ -1,13 +1,15 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, displayName } from '../lib/api'
-import type { Post, Story } from '../lib/types'
+import type { PersonSuggestion, Post, Story, SuggestedGroupPost } from '../lib/types'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import PostCard from '../components/PostCard'
 const ComposerModal = lazy(() => import('../components/ComposerModal'))
 const VerifiedPromo = lazy(() => import('../components/VerifiedPromo'))
 const StoryViewer = lazy(() => import('../components/StoryViewer'))
+const PeopleYouMayKnow = lazy(() => import('../components/Suggestions').then((m) => ({ default: m.PeopleYouMayKnow })))
+const SuggestedGroupPostCard = lazy(() => import('../components/Suggestions').then((m) => ({ default: m.SuggestedGroupPostCard })))
 import { Avatar, EmptyState, ErrorState, Spinner, VerifiedBadge, normalizePage } from '../components/ui'
 import { onSocket } from '../lib/socket'
 import { IconHash, IconImage, IconPlus, IconSearch, IconSparkles, IconTrending } from '../components/icons'
@@ -243,6 +245,34 @@ export default function Home() {
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState('')
   const [composerOpen, setComposerOpen] = useState(false)
+  // Facebook-style suggestions interleaved in the feed: People you may
+  // know carousel + suggested public-group posts (dismissals persist
+  // server-side).
+  const [people, setPeople] = useState<PersonSuggestion[]>([])
+  const [peopleHidden, setPeopleHidden] = useState(false)
+  const [groupPosts, setGroupPosts] = useState<SuggestedGroupPost[]>([])
+  useEffect(() => {
+    api.peopleSuggestions(12)
+      .then((d) => { setPeople(d.items || []); setPeopleHidden(!!d.section_dismissed) })
+      .catch(() => {})
+    api.suggestedGroupPosts(6)
+      .then((d) => setGroupPosts(d.items || []))
+      .catch(() => {})
+  }, [])
+  const peopleBlock = !peopleHidden && people.length > 0 ? (
+    <Suspense fallback={null}>
+      <PeopleYouMayKnow people={people} onDismissSection={() => {
+        setPeopleHidden(true)
+        api.dismissSuggestion('people_section').catch(() => {})
+      }} />
+    </Suspense>
+  ) : null
+  const groupPostBlock = (idx: number) => groupPosts[idx] ? (
+    <Suspense fallback={null} key={`gp-${groupPosts[idx].post.id}`}>
+      <SuggestedGroupPostCard item={groupPosts[idx]}
+        onDismiss={(postId) => setGroupPosts((prev) => prev.filter((x) => x.post.id !== postId))} />
+    </Suspense>
+  ) : null
   const { toast } = useToast()
   const sentinel = useRef<HTMLDivElement>(null)
 
@@ -307,16 +337,26 @@ export default function Home() {
         )
           : error ? <div className="px-4 py-8"><ErrorState message={error} onRetry={() => load(1, false)} /></div>
           : posts.length === 0 ? (
-            <div className="px-4 py-8">
-              <EmptyState title="Your feed is empty" body="Follow people or create the first post to get things started."
-                action={<Link to="/explore" className="btn-primary">Explore posts</Link>} />
-            </div>
+            <>
+              <div className="px-4 py-8">
+                <EmptyState title="Your feed is empty" body="Follow people or create the first post to get things started."
+                  action={<Link to="/explore" className="btn-primary">Explore posts</Link>} />
+              </div>
+              {peopleBlock}
+              {groupPostBlock(0)}
+            </>
           ) : (
             <>
               {posts.map((p, i) => (
                 <div key={p.id}>
                   <PostCard post={p} queue={posts} onDeleted={(id) => setPosts((prev) => prev.filter((x) => x.id !== id))} onReposted={(p) => setPosts((prev) => [p, ...prev])} />
                   {i === 1 && <Suspense fallback={null}><VerifiedPromo /></Suspense>}
+                  {/* People you may know after the 3rd post (or at the
+                      end of a shorter feed), suggested group post every
+                      ~6 posts — labeled, dismissible, not overwhelming. */}
+                  {i === Math.min(2, posts.length - 1) && peopleBlock}
+                  {i >= 5 && (i - 5) % 6 === 0 && groupPostBlock((i - 5) / 6)}
+                  {posts.length < 6 && i === posts.length - 1 && groupPostBlock(0)}
                 </div>
               ))}
               {/* Promo renders exactly once: after the 2nd post, or after

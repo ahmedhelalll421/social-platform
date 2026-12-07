@@ -123,6 +123,7 @@ model User {
   developer_apps           DeveloperApp[] @relation("DeveloperAppOwner")
   trusted_devices          TrustedDevice[]
   login_approvals          LoginApproval[]
+  suggestion_dismissals    SuggestionDismissal[]
 
   @@map("users")
 }
@@ -1081,4 +1082,22 @@ model WebhookDelivery {
 
   @@index([webhook_id, created_at])
   @@map("webhook_deliveries")
+}
+
+// Facebook-style feed suggestions: persisted "Remove" / not-interested /
+// section dismissals so a dismissed person, group post or the whole
+// "People you may know" section does not keep coming back.
+model SuggestionDismissal {
+  id         Int      @id @default(autoincrement())
+  user_id    Int
+  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  // person | group_post | group | people_section (target_id 0)
+  kind       String
+  target_id  Int      @default(0)
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@unique([user_id, kind, target_id])
+  @@index([user_id, kind])
+  @@map("suggestion_dismissals")
 }

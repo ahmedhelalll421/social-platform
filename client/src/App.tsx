@@ -42,6 +42,7 @@ const StoryPage = lazy(() => import('./pages/StoryPage'))
 const ReelStudio = lazy(() => import('./pages/ReelStudio'))
 const SoundPage = lazy(() => import('./pages/SoundPage'))
 const ReelPage = lazy(() => import('./pages/ReelPage'))
+const PeopleSuggestions = lazy(() => import('./pages/PeopleSuggestions'))
 
 function Protected({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth()
@@ -75,6 +76,7 @@ function Shell() {
           <Route path="/reels" element={<Protected><Reels /></Protected>} />
           <Route path="/reel/:id" element={<Protected><ReelPage /></Protected>} />
           <Route path="/explore" element={<Protected><Explore /></Protected>} />
+          <Route path="/people-you-may-know" element={<Protected><PeopleSuggestions /></Protected>} />
           <Route path="/search" element={<Protected><Search /></Protected>} />
           <Route path="/post/:id" element={<Protected><PostDetail /></Protected>} />
           <Route path="/profile/:username" element={<Protected><Profile /></Protected>} />

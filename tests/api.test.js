@@ -3512,3 +3512,123 @@ describe('login approvals (trusted devices)', () => {
     await request(app).post(`/api/auth/login-approvals/${id}/deny`).set(auth(owner.token));
   });
 });
+
+// ---------------------------------------------------------- feed suggestions
+describe('feed suggestions — people you may know + suggested group posts', () => {
+  let viewer; let m1; let m2; let cand; let cand2; let followed; let blockedUser;
+  const follow = async (from, to) => {
+    const r = await request(app).post(`/api/users/${to.id}/follow`).set(auth(from.token));
+    expect(r.status).toBe(200);
+  };
+
+  beforeAll(async () => {
+    viewer = await register('sugviewer', 'sugviewer@test.local', 'SugView123!');
+    m1 = await register('sugmutual1', 'sugm1@test.local', 'SugMutual123!');
+    m2 = await register('sugmutual2', 'sugm2@test.local', 'SugMutual123!');
+    cand = await register('sugcand', 'sugcand@test.local', 'SugCand123!');
+    cand2 = await register('sugcand2', 'sugcand2@test.local', 'SugCand123!');
+    followed = await register('sugfollowed', 'sugfollowed@test.local', 'SugFoll123!');
+    blockedUser = await register('sugblocked', 'sugblocked@test.local', 'SugBlock123!');
+    await follow(viewer, m1);
+    await follow(viewer, m2);
+    await follow(viewer, followed);
+    await follow(m1, cand);
+    await follow(m2, cand); // cand: 2 mutual connections
+    await follow(m1, cand2); // cand2: 1 mutual connection
+    await follow(m1, followed);
+    await follow(m1, blockedUser);
+    const blk = await request(app).post(`/api/users/${blockedUser.id}/block`).set(auth(viewer.token));
+    expect([200, 201]).toContain(blk.status);
+  });
+
+  it('ranks people by mutual connections and excludes followed/blocked/self', async () => {
+    const res = await request(app).get('/api/suggestions/people?limit=50').set(auth(viewer.token));
+    expect(res.status).toBe(200);
+    expect(res.body.section_dismissed).toBe(false);
+    const ids = res.body.items.map((u) => u.id);
+    expect(ids).toContain(cand.id);
+    expect(ids).toContain(cand2.id);
+    expect(ids).not.toContain(followed.id);
+    expect(ids).not.toContain(blockedUser.id);
+    expect(ids).not.toContain(viewer.id);
+    expect(ids).not.toContain(m1.id);
+    const top = res.body.items.find((u) => u.id === cand.id);
+    expect(top.mutual_count).toBe(2);
+    expect(top.mutual_friends).toHaveLength(2);
+    expect(top.reason).toContain('2 mutual connections');
+    expect(ids.indexOf(cand.id)).toBeLessThan(ids.indexOf(cand2.id));
+  });
+
+  it('Remove dismisses a person persistently; section dismiss hides the carousel', async () => {
+    const rm = await request(app).post('/api/suggestions/dismiss').set(auth(viewer.token))
+      .send({ kind: 'person', target_id: cand2.id });
+    expect(rm.status).toBe(200);
+    let res = await request(app).get('/api/suggestions/people?limit=50').set(auth(viewer.token));
+    expect(res.body.items.map((u) => u.id)).not.toContain(cand2.id);
+    expect(res.body.items.map((u) => u.id)).toContain(cand.id);
+
+    const bad = await request(app).post('/api/suggestions/dismiss').set(auth(viewer.token))
+      .send({ kind: 'nope', target_id: 1 });
+    expect(bad.status).toBe(400);
+
+    await request(app).post('/api/suggestions/dismiss').set(auth(viewer.token))
+      .send({ kind: 'people_section', target_id: 0 });
+    res = await request(app).get('/api/suggestions/people').set(auth(viewer.token));
+    expect(res.body.section_dismissed).toBe(true);
+    expect(res.body.items).toHaveLength(0);
+    // Clean up so later tests/users are unaffected (viewer is local to here).
+    await db.suggestionDismissal.deleteMany({ where: { user_id: viewer.id } });
+  });
+
+  it('suggests public-group posts by friends in group, never private/joined groups', async () => {
+    const owner = await register('suggroupowner', 'suggo@test.local', 'SugGroup123!');
+    const mk = async (name, privacy) => {
+      const r = await request(app).post('/api/groups').set(auth(owner.token))
+        .send({ name, description: 'fitness gym workout', privacy });
+      expect(r.status).toBe(201);
+      return r.body;
+    };
+    const pub = await mk('Sug Fitness Club', 'public');
+    const priv = await mk('Sug Private Club', 'private');
+    const joined = await mk('Sug Joined Club', 'public');
+    // A person the viewer follows is in the public group.
+    const joinM1 = await request(app).post(`/api/groups/${pub.id}/join`).set(auth(m1.token));
+    expect([200, 201]).toContain(joinM1.status);
+    const joinViewer = await request(app).post(`/api/groups/${joined.id}/join`).set(auth(viewer.token));
+    expect([200, 201]).toContain(joinViewer.status);
+
+    const postIn = async (gid, caption) => {
+      const r = await request(app).post(`/api/groups/${gid}/posts`).set(auth(owner.token))
+        .field('caption', caption);
+      expect(r.status).toBe(201);
+      return r.body;
+    };
+    const pubPost = await postIn(pub.id, 'gym workout fitness tips');
+    await postIn(priv.id, 'secret gym workout');
+    await postIn(joined.id, 'already joined gym post');
+
+    const res = await request(app).get('/api/suggestions/group-posts?limit=10').set(auth(viewer.token));
+    expect(res.status).toBe(200);
+    const groupIds = res.body.items.map((x) => x.group.id);
+    expect(groupIds).toContain(pub.id);
+    expect(groupIds).not.toContain(priv.id);
+    expect(groupIds).not.toContain(joined.id);
+    const hit = res.body.items.find((x) => x.group.id === pub.id);
+    expect(hit.post.id).toBe(pubPost.id);
+    expect(hit.friends_in_group).toBe(1);
+    expect(hit.friend_members[0].id).toBe(m1.id);
+    expect(hit.reason).toContain('you follow');
+    expect(hit.group.member_count).toBeGreaterThanOrEqual(2);
+
+    // Dismiss (X) removes it persistently.
+    await request(app).post('/api/suggestions/dismiss').set(auth(viewer.token))
+      .send({ kind: 'group_post', target_id: pubPost.id });
+    const after = await request(app).get('/api/suggestions/group-posts?limit=10').set(auth(viewer.token));
+    expect(after.body.items.map((x) => x.post.id)).not.toContain(pubPost.id);
+  });
+
+  it('suggestions require auth', async () => {
+    const res = await request(app).get('/api/suggestions/people');
+    expect(res.status).toBe(401);
+  });
+});
