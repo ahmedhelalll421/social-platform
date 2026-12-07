@@ -7,6 +7,8 @@ const prisma = require('../db/prisma');
 const { z, validateBody } = require('../middleware/validate');
 const { requireAuth, signAccessToken } = require('../middleware/auth');
 const { authLimiter, loginLimiter, usernameCheckLimiter } = require('../middleware/rateLimit');
+const { requireCookieCsrfProtection } = require('../middleware/security');
+const { disconnectSessionSockets } = require('../socket');
 const { writeAudit } = require('../middleware/audit');
 const { hashToken, randomToken, expiresIn, isExpired } = require('../utils/tokens');
 const { publicUser } = require('../utils/users');
@@ -16,48 +18,122 @@ const { parsePagination, pageResponse } = require('../utils/pagination');
 
 const router = express.Router();
 
-const REFRESH_COOKIE = 'refresh_token';
+const LEGACY_REFRESH_COOKIE = 'refresh_token';
 const REFRESH_DAYS = 7;
 const LOCKOUT_THRESHOLD = 5; // failed attempts
 const LOCKOUT_WINDOW_MIN = 15;
+// Valid-format dummy hash so unknown-email logins do the same bcrypt work
+// as wrong-password logins (no timing-based account enumeration).
+const DUMMY_PASSWORD_HASH = '$2b$12$abcdefghijklmnopqrstuuABCDEFGHIJKLMNOPQRSTUVWXYZ01234';
 
 const passwordSchema = z.string().min(8, 'Password must be at least 8 characters');
 
-function setRefreshCookie(res, token) {
-  res.cookie(REFRESH_COOKIE, token, {
+function refreshCookieName() {
+  // __Host- prefix (production/HTTPS): Secure + Path=/ + no Domain, so a
+  // subdomain cannot plant or overwrite the session cookie.
+  return process.env.NODE_ENV === 'production' ? '__Host-refresh_token' : LEGACY_REFRESH_COOKIE;
+}
+
+function requestIsSecure(req) {
+  return (
+    process.env.NODE_ENV === 'production' ||
+    req.secure ||
+    req.headers['x-forwarded-proto'] === 'https'
+  );
+}
+
+function setRefreshCookie(req, res, token) {
+  res.cookie(refreshCookieName(), token, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
+    secure: requestIsSecure(req),
     sameSite: 'lax',
-    path: '/api/auth',
+    path: '/',
     maxAge: REFRESH_DAYS * 24 * 60 * 60 * 1000,
   });
+  // Migration cleanup: remove the pre-hardening cookie name/path.
+  if (refreshCookieName() !== LEGACY_REFRESH_COOKIE) {
+    res.clearCookie(LEGACY_REFRESH_COOKIE, { path: '/api/auth' });
+    res.clearCookie(LEGACY_REFRESH_COOKIE, { path: '/' });
+  }
 }
 
-function clearRefreshCookie(res) {
-  res.clearCookie(REFRESH_COOKIE, { path: '/api/auth' });
+function clearRefreshCookie(req, res) {
+  const secure = requestIsSecure(req);
+  res.clearCookie(refreshCookieName(), {
+    httpOnly: true,
+    secure,
+    sameSite: 'lax',
+    path: '/',
+  });
+  res.clearCookie(LEGACY_REFRESH_COOKIE, { path: '/api/auth' });
+  res.clearCookie(LEGACY_REFRESH_COOKIE, { path: '/' });
 }
 
-/** Creates a session row + returns the raw refresh token. */
-async function createSession(userId, req, tx) {
+function readRefreshCookie(req) {
+  const cookies = req.cookies || {};
+  return cookies[refreshCookieName()] || cookies[LEGACY_REFRESH_COOKIE] || null;
+}
+
+function sessionFamilyId(session) {
+  return session.family_id || `legacy-${session.id}`;
+}
+
+/** Creates a session row in a login family + returns raw token and row. */
+async function createSession(userId, req, tx, familyId = crypto.randomUUID()) {
   const raw = randomToken();
   const client = tx || prisma;
-  await client.session.create({
+  const session = await client.session.create({
     data: {
       user_id: userId,
       refresh_token_hash: hashToken(raw),
+      family_id: familyId,
       device_info: req.headers['user-agent'] || null,
       ip: req.ip || null,
       expires_at: new Date(expiresIn(REFRESH_DAYS * 24 * 60)),
+      last_used_at: new Date(),
     },
   });
-  return raw;
+  return { raw, session };
 }
 
 async function issueTokens(user, req, res) {
-  const accessToken = signAccessToken(user);
-  const refreshToken = await createSession(user.id, req);
-  setRefreshCookie(res, refreshToken);
-  return { accessToken };
+  const { raw, session } = await createSession(user.id, req);
+  setRefreshCookie(req, res, raw);
+  return { accessToken: signAccessToken(user, session.id), session };
+}
+
+/** Revoke every row in one login family and drop its live sockets. */
+async function revokeSessionFamily(userId, familyId, reason, tx) {
+  const client = tx || prisma;
+  const where = familyId.startsWith('legacy-')
+    ? { user_id: userId, id: Number(familyId.slice('legacy-'.length)) }
+    : { user_id: userId, family_id: familyId };
+  const result = await client.session.updateMany({
+    where: { ...where, revoked: false },
+    data: { revoked: true, revoked_reason: reason },
+  });
+  if (!tx) disconnectSessionSockets({ userId, familyIds: [familyId] });
+  return result.count;
+}
+
+/** Revoke all of a user's sessions (password reset/change, logout-all). */
+async function revokeAllSessions(userId, reason, tx, exceptFamilyId = null) {
+  const client = tx || prisma;
+  const active = await client.session.findMany({
+    where: { user_id: userId, revoked: false },
+    select: { id: true, family_id: true },
+  });
+  const ids = active
+    .filter((s) => sessionFamilyId(s) !== exceptFamilyId)
+    .map((s) => s.id);
+  if (ids.length) {
+    await client.session.updateMany({
+      where: { id: { in: ids } },
+      data: { revoked: true, revoked_reason: reason },
+    });
+  }
+  if (!tx) disconnectSessionSockets({ userId, exceptFamilyId });
+  return ids.length;
 }
 
 async function recordLoginAttempt(email, ip, success) {
@@ -208,7 +284,7 @@ router.post(
         );
       }
 
-      const passwordOk = user ? await bcrypt.compare(password, user.password_hash) : false;
+      const passwordOk = await bcrypt.compare(password, user ? user.password_hash : DUMMY_PASSWORD_HASH);
       if (!user || !passwordOk) {
         await recordLoginAttempt(email, req.ip, false);
         writeAudit(user ? user.id : null, 'auth.login_failed', { email }, req.ip);
@@ -267,43 +343,100 @@ router.post(
 );
 
 // ---------------------------------------------------------------- refresh
-router.post('/refresh', async (req, res, next) => {
+router.post('/refresh', requireCookieCsrfProtection, async (req, res, next) => {
   try {
-    const raw = req.cookies && req.cookies[REFRESH_COOKIE];
+    const raw = readRefreshCookie(req);
     if (!raw) throw unauthorized('Missing refresh token');
     const session = await prisma.session.findUnique({
       where: { refresh_token_hash: hashToken(raw) },
     });
-    if (!session || session.revoked || isExpired(session.expires_at)) {
+    if (!session) {
+      clearRefreshCookie(req, res);
       throw unauthorized('Invalid or expired refresh token');
     }
+    const familyId = sessionFamilyId(session);
+
+    if (session.revoked) {
+      // Reuse detection: a token that was already rotated away must never
+      // be presented again. If it is, assume theft/replay and kill the
+      // entire login family, including the current successor.
+      if (session.revoked_reason === 'rotated' || session.replaced_by_id) {
+        await revokeSessionFamily(session.user_id, familyId, 'refresh_reuse_detected');
+        writeAudit(session.user_id, 'auth.refresh_reuse_detected', { familyId }, req.ip);
+      }
+      clearRefreshCookie(req, res);
+      throw unauthorized('Invalid or expired refresh token', 'SESSION_REVOKED');
+    }
+    if (isExpired(session.expires_at)) {
+      await revokeSessionFamily(session.user_id, familyId, 'expired');
+      clearRefreshCookie(req, res);
+      throw unauthorized('Invalid or expired refresh token', 'SESSION_REVOKED');
+    }
+
     const user = await prisma.user.findUnique({ where: { id: session.user_id } });
     if (!user || !user.is_active || user.deleted_at || user.is_banned || !user.email_verified) {
+      await revokeSessionFamily(session.user_id, familyId, 'account_unavailable');
+      clearRefreshCookie(req, res);
       throw unauthorized('Account unavailable');
     }
-    // Rotation: revoke the old session, issue a new one.
-    const nextRaw = await prisma.$transaction(async (tx) => {
-      await tx.session.update({ where: { id: session.id }, data: { revoked: true } });
-      return createSession(user.id, req, tx);
+
+    // Atomic rotation claim: exactly one concurrent refresh can win.
+    // A loser is indistinguishable from replay, so it triggers the same
+    // family revocation; the client serializes refresh across tabs with
+    // the Web Locks API to avoid legitimate races.
+    let successor;
+    try {
+      successor = await prisma.$transaction(async (tx) => {
+        const claimed = await tx.session.updateMany({
+          where: { id: session.id, revoked: false },
+          data: { revoked: true, revoked_reason: 'rotated', last_used_at: new Date() },
+        });
+        if (claimed.count !== 1) {
+          const err = new Error('refresh token reuse');
+          err.code = 'REFRESH_REUSE';
+          throw err;
+        }
+        const created = await createSession(user.id, req, tx, familyId);
+        await tx.session.update({
+          where: { id: session.id },
+          data: { replaced_by_id: created.session.id },
+        });
+        return created;
+      });
+    } catch (err) {
+      if (err && err.code === 'REFRESH_REUSE') {
+        await revokeSessionFamily(session.user_id, familyId, 'refresh_reuse_detected');
+        writeAudit(session.user_id, 'auth.refresh_reuse_detected', { familyId }, req.ip);
+        clearRefreshCookie(req, res);
+        throw unauthorized('Invalid or expired refresh token', 'SESSION_REVOKED');
+      }
+      throw err;
+    }
+    setRefreshCookie(req, res, successor.raw);
+    res.json({
+      accessToken: signAccessToken(user, successor.session.id),
+      user: publicUser(user),
     });
-    setRefreshCookie(res, nextRaw);
-    res.json({ accessToken: signAccessToken(user), user: publicUser(user) });
   } catch (err) {
     next(err);
   }
 });
 
 // ---------------------------------------------------------------- logout
-router.post('/logout', async (req, res, next) => {
+router.post('/logout', requireCookieCsrfProtection, async (req, res, next) => {
   try {
-    const raw = req.cookies && req.cookies[REFRESH_COOKIE];
+    const raw = readRefreshCookie(req);
     if (raw) {
-      await prisma.session.updateMany({
+      const session = await prisma.session.findUnique({
         where: { refresh_token_hash: hashToken(raw) },
-        data: { revoked: true },
+        select: { id: true, user_id: true, family_id: true },
       });
+      if (session) {
+        await revokeSessionFamily(session.user_id, sessionFamilyId(session), 'logout');
+        writeAudit(session.user_id, 'auth.logout', {}, req.ip);
+      }
     }
-    clearRefreshCookie(res);
+    clearRefreshCookie(req, res);
     res.json({ ok: true });
   } catch (err) {
     next(err);
@@ -312,17 +445,65 @@ router.post('/logout', async (req, res, next) => {
 
 router.post('/logout-all', requireAuth, async (req, res, next) => {
   try {
-    await prisma.session.updateMany({
-      where: { user_id: req.userId },
-      data: { revoked: true },
-    });
-    clearRefreshCookie(res);
+    await revokeAllSessions(req.userId, 'logout_all');
+    clearRefreshCookie(req, res);
     writeAudit(req.userId, 'auth.logout_all', {}, req.ip);
     res.json({ ok: true });
   } catch (err) {
     next(err);
   }
 });
+
+router.post('/logout-others', requireAuth, async (req, res, next) => {
+  try {
+    const revoked = await revokeAllSessions(
+      req.userId,
+      'logout_others',
+      null,
+      req.sessionFamilyId
+    );
+    writeAudit(req.userId, 'auth.logout_others', { revoked }, req.ip);
+    res.json({ ok: true, revoked });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Change password while logged in: verify the current password, revoke
+// every existing session family, then issue one fresh family for this
+// browser so the user stays signed in here and is signed out elsewhere.
+router.post(
+  '/change-password',
+  requireAuth,
+  authLimiter,
+  validateBody(
+    z.object({
+      currentPassword: z.string().min(1),
+      newPassword: passwordSchema,
+    })
+  ),
+  async (req, res, next) => {
+    try {
+      const user = await prisma.user.findUnique({ where: { id: req.userId } });
+      const ok = await bcrypt.compare(req.body.currentPassword, user.password_hash);
+      if (!ok) throw unauthorized('Current password is incorrect', 'INVALID_CURRENT_PASSWORD');
+      if (await bcrypt.compare(req.body.newPassword, user.password_hash)) {
+        throw badRequest('New password must be different from the current password');
+      }
+      const password_hash = await bcrypt.hash(req.body.newPassword, 12);
+      await prisma.$transaction(async (tx) => {
+        await tx.user.update({ where: { id: user.id }, data: { password_hash } });
+        await revokeAllSessions(user.id, 'password_changed', tx);
+      });
+      disconnectSessionSockets({ userId: user.id });
+      const { accessToken } = await issueTokens(user, req, res);
+      writeAudit(user.id, 'auth.password_changed', {}, req.ip);
+      res.json({ ok: true, accessToken, user: publicUser(user), message: 'Password changed. Other sessions were signed out.' });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 // ---------------------------------------------------------------- email verification
 router.post(
@@ -547,8 +728,10 @@ router.post(
       await prisma.$transaction([
         prisma.passwordReset.update({ where: { id: row.id }, data: { used: true } }),
         prisma.user.update({ where: { id: row.user_id }, data: { password_hash } }),
-        prisma.session.updateMany({ where: { user_id: row.user_id }, data: { revoked: true } }),
+        prisma.session.updateMany({ where: { user_id: row.user_id, revoked: false }, data: { revoked: true, revoked_reason: 'password_reset' } }),
       ]);
+      disconnectSessionSockets({ userId: row.user_id });
+      clearRefreshCookie(req, res);
       writeAudit(row.user_id, 'auth.password_reset', {}, req.ip);
       res.json({ ok: true, message: 'Password reset. Please log in again.' });
     } catch (err) {
@@ -614,7 +797,8 @@ router.post(
       const user = await prisma.user.findUnique({ where: { id: req.userId } });
       const ok = await bcrypt.compare(req.body.password, user.password_hash);
       if (!ok) throw unauthorized('Invalid password');
-      if (user.totp_enabled && req.body.token) {
+      if (user.totp_enabled) {
+        if (!req.body.token) throw unauthorized('Two-factor code required', 'TOTP_REQUIRED');
         const valid = speakeasy.totp.verify({
           secret: user.totp_secret,
           encoding: 'base32',
@@ -638,22 +822,40 @@ router.post(
 // ---------------------------------------------------------------- sessions
 router.get('/sessions', requireAuth, async (req, res, next) => {
   try {
-    const currentHash = req.cookies && req.cookies[REFRESH_COOKIE] ? hashToken(req.cookies[REFRESH_COOKIE]) : null;
     const rows = await prisma.session.findMany({
-      where: { user_id: req.userId },
-      select: { id: true, device_info: true, ip: true, created_at: true, expires_at: true, revoked: true, refresh_token_hash: true },
-      orderBy: { created_at: 'desc' },
-      take: 50,
+      where: {
+        user_id: req.userId,
+        revoked: false,
+        expires_at: { gt: new Date() },
+      },
+      select: {
+        id: true,
+        family_id: true,
+        device_info: true,
+        ip: true,
+        created_at: true,
+        last_used_at: true,
+        expires_at: true,
+      },
+      orderBy: [{ last_used_at: 'desc' }, { created_at: 'desc' }, { id: 'desc' }],
+      take: 100,
     });
-    // Don't leak the hash; flag the current session instead.
-    const sessions = rows.map((s) => ({
-      id: s.id,
-      device_info: s.device_info,
-      ip: s.ip,
-      created_at: s.created_at,
-      expires_at: s.expires_at,
-      revoked: !!s.revoked,
-      current: currentHash ? s.refresh_token_hash === currentHash : false,
+    // One row per login family (the newest active successor). Never expose
+    // token hashes or family ids to the client.
+    const byFamily = new Map();
+    for (const row of rows) {
+      const familyId = sessionFamilyId(row);
+      if (!byFamily.has(familyId)) byFamily.set(familyId, { row, familyId });
+    }
+    const sessions = [...byFamily.values()].map(({ row, familyId }) => ({
+      id: row.id,
+      device_info: row.device_info,
+      ip: row.ip,
+      created_at: row.created_at,
+      last_used_at: row.last_used_at,
+      expires_at: row.expires_at,
+      revoked: false,
+      current: familyId === req.sessionFamilyId,
     }));
     res.json({ items: sessions });
   } catch (err) {
@@ -667,10 +869,13 @@ router.delete('/sessions/:id', requireAuth, async (req, res, next) => {
     if (!Number.isInteger(id)) throw badRequest('Invalid session id');
     const session = await prisma.session.findFirst({
       where: { id, user_id: req.userId },
-      select: { id: true },
+      select: { id: true, family_id: true },
     });
     if (!session) throw notFound('Session not found');
-    await prisma.session.update({ where: { id }, data: { revoked: true } });
+    const familyId = sessionFamilyId(session);
+    await revokeSessionFamily(req.userId, familyId, 'session_revoked');
+    if (familyId === req.sessionFamilyId) clearRefreshCookie(req, res);
+    writeAudit(req.userId, 'auth.session_revoked', { sessionId: id }, req.ip);
     res.json({ ok: true });
   } catch (err) {
     next(err);
@@ -722,10 +927,11 @@ router.post(
       if (!ok) throw unauthorized('Invalid password');
       await prisma.$transaction([
         prisma.user.update({ where: { id: req.userId }, data: { is_active: false } }),
-        prisma.session.updateMany({ where: { user_id: req.userId }, data: { revoked: true } }),
+        prisma.session.updateMany({ where: { user_id: req.userId, revoked: false }, data: { revoked: true, revoked_reason: 'account_disabled' } }),
       ]);
       writeAudit(req.userId, 'auth.deactivated', {}, req.ip);
-      clearRefreshCookie(res);
+      disconnectSessionSockets({ userId: req.userId });
+      clearRefreshCookie(req, res);
       res.json({ ok: true, message: 'Account deactivated' });
     } catch (err) {
       next(err);
@@ -765,12 +971,13 @@ router.post(
             deleted_at: new Date(),
           },
         }),
-        prisma.session.updateMany({ where: { user_id: req.userId }, data: { revoked: true } }),
+        prisma.session.updateMany({ where: { user_id: req.userId, revoked: false }, data: { revoked: true, revoked_reason: 'account_disabled' } }),
         prisma.emailVerification.deleteMany({ where: { user_id: req.userId } }),
         prisma.passwordReset.deleteMany({ where: { user_id: req.userId } }),
       ]);
       writeAudit(null, 'auth.account_deleted', { userId: req.userId }, req.ip);
-      clearRefreshCookie(res);
+      disconnectSessionSockets({ userId: req.userId });
+      clearRefreshCookie(req, res);
       res.json({ ok: true, message: 'Account deleted and anonymized' });
     } catch (err) {
       next(err);

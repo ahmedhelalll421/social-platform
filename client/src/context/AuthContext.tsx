@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
-import { api, getToken, setToken, ApiError } from '../lib/api'
+import { api, setToken, ApiError } from '../lib/api'
 import type { User } from '../lib/types'
 import { connectSocket, disconnectSocket } from '../lib/socket'
 
@@ -10,12 +10,13 @@ interface AuthCtx {
   register: (username: string, email: string, password: string, displayName?: string) => Promise<{ verificationRequired?: boolean; email?: string }>
   verifyEmailCode: (email: string, code: string) => Promise<void>
   logout: () => Promise<void>
+  changePassword: (currentPassword: string, newPassword: string) => Promise<void>
   refreshUser: () => Promise<void>
 }
 
 const Ctx = createContext<AuthCtx>({
   user: null, loading: true,
-  login: async () => {}, register: async () => ({}), verifyEmailCode: async () => {}, logout: async () => {}, refreshUser: async () => {},
+  login: async () => {}, register: async () => ({}), verifyEmailCode: async () => {}, logout: async () => {}, changePassword: async () => {}, refreshUser: async () => {},
 })
 export const useAuth = () => useContext(Ctx)
 
@@ -39,14 +40,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   useEffect(() => {
-    if (getToken()) {
-      refreshUser().finally(() => setLoading(false))
-    } else {
-      // Try silent refresh (httpOnly cookie) so a returning user stays signed in
-      api.refresh().then((ok) => {
-        if (ok) return refreshUser()
-      }).finally(() => setLoading(false))
-    }
+    // Access tokens are memory-only, so every fresh page load exchanges
+    // the httpOnly refresh cookie for a new one. A copied profile/post
+    // link carries no credential: without that cookie this stays logged out.
+    api.refresh().then((ok) => {
+      if (ok) return refreshUser()
+      setUser(null)
+    }).finally(() => setLoading(false))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -71,6 +71,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     connectSocket()
   }
 
+  const changePassword = async (currentPassword: string, newPassword: string) => {
+    const data = await api.changePassword(currentPassword, newPassword)
+    storeAuth(data)
+    setUser(data.user)
+    disconnectSocket()
+    connectSocket()
+  }
+
   const logout = async () => {
     try { await api.logout() } catch { /* ignore */ }
     setToken(null)
@@ -78,7 +86,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     disconnectSocket()
   }
 
-  return <Ctx.Provider value={{ user, loading, login, register, verifyEmailCode, logout, refreshUser }}>{children}</Ctx.Provider>
+  return <Ctx.Provider value={{ user, loading, login, register, verifyEmailCode, logout, changePassword, refreshUser }}>{children}</Ctx.Provider>
 }
 
 export function useApiErrorMessage(e: unknown): string {

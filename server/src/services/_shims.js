@@ -7,8 +7,7 @@
 // and must be awaited. The pure helpers (fail, asyncHandler, pagination,
 // paginated, parseId, nowIso, publicUser) and the upload helpers are
 // unchanged. Auth comes from the core middleware (../middleware/auth);
-// the old inline shim auth is kept only as a fallback if that file is
-// ever missing.
+// if that file is ever missing, auth fails closed (no fallback verifier).
 //
 // NOTE on the `db` first argument: the DB helpers below still accept it
 // (callers pass the value from getDb()) but they use the Prisma client
@@ -93,55 +92,17 @@ function coreAuth() {
   return tryRequire('../middleware/auth');
 }
 
-async function shimRequireAuth(req, res, next) {
-  const header = req.headers.authorization || '';
-  const token = header.startsWith('Bearer ') ? header.slice(7) : null;
-  if (!token) return fail(res, 401, 'unauthorized', 'Missing access token');
-  let jwt;
-  try {
-    jwt = require('jsonwebtoken');
-  } catch (e) {
-    return fail(res, 500, 'server_error', 'Auth unavailable: jsonwebtoken not installed');
-  }
-  let payload;
-  try {
-    payload = jwt.verify(token, process.env.JWT_ACCESS_SECRET || 'dev-only-secret-change-me');
-  } catch (e) {
-    return fail(res, 401, 'unauthorized', 'Invalid or expired access token');
-  }
-  const userId = payload.id || payload.userId || payload.sub;
-  if (!userId) return fail(res, 401, 'unauthorized', 'Invalid token payload');
-  let prisma;
-  try {
-    prisma = getDb();
-  } catch (e) {
-    return fail(res, 500, 'server_error', e.message);
-  }
-  const user = await prisma.user.findUnique({ where: { id: userId } });
-  if (!user || user.deleted_at || !user.is_active || user.is_banned) {
-    return fail(res, 401, 'unauthorized', 'Account unavailable');
-  }
-  req.user = { id: user.id, username: user.username, role: user.role, is_verified: user.is_verified };
-  req.userRow = user;
-  return next();
+// Fail closed if the core session-bound auth middleware is unavailable.
+// There is deliberately no fallback JWT verifier here: a second, weaker
+// auth path is exactly how revoked sessions stay alive.
+function missingCoreAuth(_req, res, _next) {
+  return fail(res, 500, 'server_error', 'Auth unavailable');
 }
 
-function shimRequireRole(...roles) {
-  return (req, res, next) => {
-    if (!req.user) return fail(res, 401, 'unauthorized', 'Authentication required');
-    if (!roles.includes(req.user.role)) {
-      return fail(res, 403, 'forbidden', 'Insufficient role');
-    }
-    return next();
-  };
-}
-
-// Exported requireAuth/requireRole: core's when present, shim otherwise.
 const _coreAuth = coreAuth();
-const requireAuth = (_coreAuth && (_coreAuth.requireAuth || _coreAuth.authenticate || _coreAuth.auth)) || shimRequireAuth;
+const requireAuth = (_coreAuth && _coreAuth.requireAuth) || missingCoreAuth;
 const requireRole =
-  (_coreAuth && _coreAuth.requireRole) ||
-  ((...roles) => shimRequireRole(...roles));
+  (_coreAuth && _coreAuth.requireRole) || (() => missingCoreAuth);
 
 /* ---------------- blocks / visibility ---------------- */
 
@@ -358,8 +319,6 @@ module.exports = {
   publicUser,
   requireAuth,
   requireRole,
-  shimRequireAuth,
-  shimRequireRole,
   isBlocked,
   follows,
   canViewPost,

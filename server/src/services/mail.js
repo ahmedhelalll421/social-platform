@@ -76,15 +76,6 @@ function appBaseUrl() {
   return process.env.CLIENT_ORIGIN || process.env.RENDER_EXTERNAL_URL || 'http://localhost:5173';
 }
 
-async function sendVerificationEmail(user, token) {
-  const url = `${appBaseUrl()}/verify-email?token=${token}`;
-  return sendMail({
-    to: user.email,
-    subject: 'Verify your email',
-    text: `Hi ${user.display_name || user.username},\n\nVerify your email by opening this link (valid 24h):\n${url}\n\nIf you did not create this account, ignore this email.`,
-  });
-}
-
 async function sendVerificationCodeEmail(user, code) {
   return sendMail({
     to: user.email,
@@ -101,4 +92,4 @@ async function sendPasswordResetEmail(user, code) {
   });
 }
 
-module.exports = { sendMail, sendVerificationEmail, sendVerificationCodeEmail, sendPasswordResetEmail, isMailConfigured, verifySmtpConnection };
+module.exports = { sendMail, sendVerificationCodeEmail, sendPasswordResetEmail, isMailConfigured, verifySmtpConnection };

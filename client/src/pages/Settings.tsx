@@ -25,7 +25,11 @@ export default function Settings() {
   const [pushBusy, setPushBusy] = useState(false)
   const [twoFa, setTwoFa] = useState<{ secret?: string; qrUrl?: string } | null>(null)
   const [twoFaCode, setTwoFaCode] = useState('')
-  const { user, logout } = useAuth()
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [passwordBusy, setPasswordBusy] = useState(false)
+  const { user, logout, changePassword } = useAuth()
   const { toast } = useToast()
   const navigate = useNavigate()
 
@@ -43,6 +47,13 @@ export default function Settings() {
   }
   useEffect(() => { load() }, [])
   useEffect(() => { getPushStatus().then(setPushStatus).catch(() => {}) }, [])
+  useEffect(() => {
+    if (window.location.hash === '#get-verified') {
+      const t = setTimeout(() => document.getElementById('get-verified')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 150)
+      return () => clearTimeout(t)
+    }
+  }, [])
+
 
   const togglePush = async () => {
     if (!pushStatus?.supported) return
@@ -91,13 +102,6 @@ export default function Settings() {
   }
 
   if (loading) return <div className="mx-auto max-w-2xl px-4 py-6"><Spinner label="Loading settings…" /></div>
-
-  useEffect(() => {
-    if (window.location.hash === '#get-verified') {
-      const t = setTimeout(() => document.getElementById('get-verified')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 150)
-      return () => clearTimeout(t)
-    }
-  }, [])
 
   const notifyRow = (key: keyof UserSettings, label: string) => (
     <label className="flex cursor-pointer items-center justify-between gap-3 py-3 text-sm">
@@ -211,25 +215,66 @@ export default function Settings() {
       </section>
 
       <section className="card p-5 sm:p-6">
-        <h2 className="section-title">Active sessions</h2>
-        {sessions.length === 0 ? <div className="mt-2"><EmptyState title="No other sessions" /></div> : (
+        <h2 className="section-title">Change password · تغيير كلمة المرور</h2>
+        <p className="mt-1 text-sm muted">Changing your password signs out every other browser/device. This browser stays signed in with a fresh session.</p>
+        <form className="mt-4 space-y-3" onSubmit={async (e) => {
+          e.preventDefault()
+          if (newPassword.length < 8) { toast('New password must be at least 8 characters', 'error'); return }
+          if (newPassword !== confirmPassword) { toast('New passwords do not match', 'error'); return }
+          setPasswordBusy(true)
+          try {
+            await changePassword(currentPassword, newPassword)
+            setCurrentPassword(''); setNewPassword(''); setConfirmPassword('')
+            toast('Password changed. Other sessions were signed out.', 'success')
+            await load()
+          } catch (err) {
+            toast(err instanceof Error ? err.message : 'Could not change password', 'error')
+          } finally { setPasswordBusy(false) }
+        }}>
+          <input type="password" autoComplete="current-password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} placeholder="Current password" className="w-full input" required />
+          <input type="password" autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="New password (at least 8 characters)" className="w-full input" required />
+          <input type="password" autoComplete="new-password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="Confirm new password" className="w-full input" required />
+          <button disabled={passwordBusy} className="btn-primary">{passwordBusy ? 'Changing…' : 'Change password'}</button>
+        </form>
+      </section>
+
+      <section className="card p-5 sm:p-6">
+        <h2 className="section-title">Active sessions · الجلسات النشطة</h2>
+        <p className="mt-1 text-sm muted">A profile or post link never signs anyone in. Only a browser that already completed login has a session below.</p>
+        {sessions.length === 0 ? <div className="mt-2"><EmptyState title="No active sessions" /></div> : (
           <ul className="mt-2 divide-y divide-line/70 dark:divide-zinc-800">
             {sessions.map((s) => (
               <li key={s.id} className="flex items-center justify-between gap-3 py-3 text-sm">
-                <span>
-                  <span className="block truncate font-medium">{s.device_info || 'Unknown device'}</span>
-                  <span className="text-xs tabular-nums faint">{s.ip || ''} · expires {timeAgo(s.expires_at)}</span>
+                <span className="min-w-0">
+                  <span className="block truncate font-medium">
+                    {s.device_info || 'Unknown device'}
+                    {s.current && <span className="ml-2 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-900/60">This browser · هذا المتصفح</span>}
+                  </span>
+                  <span className="text-xs tabular-nums faint">
+                    {s.ip || ''} · signed in {timeAgo(s.created_at)} · last used {timeAgo(s.last_used_at || s.created_at)}
+                  </span>
                 </span>
-                <button onClick={() => revokeSession(s.id)} className="btn-secondary shrink-0 !px-3 !py-1.5 !text-xs">Sign out</button>
+                {!s.current && (
+                  <button onClick={() => revokeSession(s.id)} className="btn-secondary shrink-0 !px-3 !py-1.5 !text-xs">Sign out</button>
+                )}
               </li>
             ))}
           </ul>
         )}
-        <button onClick={async () => { await logout(); navigate('/login') }} className="btn-danger mt-3">Log out</button>
-        <button onClick={async () => {
-          try { await api.logoutAll(); toast('Signed out everywhere', 'success'); await logout(); navigate('/login') }
-          catch (e) { toast(e instanceof Error ? e.message : 'Could not sign out everywhere', 'error') }
-        }} className="btn-secondary ml-2 mt-3">Sign out of all sessions</button>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button onClick={async () => {
+            try {
+              const r = await api.logoutOthers()
+              toast(r.revoked ? 'Other sessions signed out' : 'No other sessions', 'success')
+              await load()
+            } catch (e) { toast(e instanceof Error ? e.message : 'Could not sign out other sessions', 'error') }
+          }} className="btn-secondary">Sign out other sessions</button>
+          <button onClick={async () => { await logout(); navigate('/login') }} className="btn-danger">Log out</button>
+          <button onClick={async () => {
+            try { await api.logoutAll(); toast('Signed out everywhere', 'success'); await logout(); navigate('/login') }
+            catch (e) { toast(e instanceof Error ? e.message : 'Could not sign out everywhere', 'error') }
+          }} className="btn-secondary">Sign out of all sessions</button>
+        </div>
       </section>
 
       <section className="card p-5 sm:p-6">

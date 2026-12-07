@@ -40,6 +40,15 @@ afterAll(async () => {
 
 // ---------------------------------------------------------------- helpers
 const auth = (token) => ({ Authorization: `Bearer ${token}` });
+const csrf = { 'X-Requested-With': 'XMLHttpRequest' };
+const refreshWith = (cookie, extra = {}) =>
+  request(app).post('/api/auth/refresh').set('Cookie', cookie).set(csrf).set(extra);
+function refreshCookieFrom(res) {
+  const cookie = (res.headers['set-cookie'] || []).find((c) =>
+    c.startsWith('refresh_token=') || c.startsWith('__Host-refresh_token=')
+  );
+  return cookie ? cookie.split(';')[0] : null;
+}
 
 /** Runs fn while capturing console.log (the mail stub logs tokens there). */
 async function withMailCapture(fn) {
@@ -92,11 +101,11 @@ async function register(username, email, password, extra = {}) {
     .send({ email, code });
   expect(verified.status).toBe(200);
   expect(verified.body.accessToken).toBeTruthy();
-  const cookie = (verified.headers['set-cookie'] || []).find((c) => c.startsWith('refresh_token='));
+  const cookie = refreshCookieFrom(verified);
   return {
     token: verified.body.accessToken,
     id: out.body.user.id,
-    cookie: cookie ? cookie.split(';')[0] : null,
+    cookie,
     code,
     res: out,
   };
@@ -324,29 +333,27 @@ describe('auth — validation, duplicates, lockout, refresh, verify, reset, 2FA'
   it('refresh rotates the token and the old one stops working', async () => {
     const u = await register('refresher', 'refresh@test.local', 'Refresh1!');
     expect(u.cookie).toBeTruthy();
-    const first = await request(app).post('/api/auth/refresh').set('Cookie', u.cookie);
+    const first = await refreshWith(u.cookie);
     expect(first.status).toBe(200);
     expect(first.body.accessToken).toBeTruthy();
-    const newCookie = (first.headers['set-cookie'] || []).find((c) =>
-      c.startsWith('refresh_token=')
-    );
+    const newCookie = refreshCookieFrom(first);
     expect(newCookie).toBeTruthy();
-    expect(newCookie.split(';')[0]).not.toBe(u.cookie);
-    // Old refresh token is revoked by rotation.
-    const replay = await request(app).post('/api/auth/refresh').set('Cookie', u.cookie);
+    expect(newCookie).not.toBe(u.cookie);
+    // Replaying the rotated token is treated as theft: the whole family,
+    // including the successor, is revoked.
+    const replay = await refreshWith(u.cookie);
     expect(replay.status).toBe(401);
-    // The new token works.
-    const second = await request(app)
-      .post('/api/auth/refresh')
-      .set('Cookie', newCookie.split(';')[0]);
-    expect(second.status).toBe(200);
+    const second = await refreshWith(newCookie);
+    expect(second.status).toBe(401);
+    const meAfterReuse = await request(app).get('/api/users/me').set(auth(first.body.accessToken));
+    expect(meAfterReuse.status).toBe(401);
   });
 
   it('logout revokes the refresh token', async () => {
     const u = await register('logoutter', 'logout@test.local', 'Logout12!');
-    const out = await request(app).post('/api/auth/logout').set('Cookie', u.cookie);
+    const out = await request(app).post('/api/auth/logout').set('Cookie', u.cookie).set(csrf);
     expect(out.status).toBe(200);
-    const after = await request(app).post('/api/auth/refresh').set('Cookie', u.cookie);
+    const after = await refreshWith(u.cookie);
     expect(after.status).toBe(401);
   });
 
@@ -456,7 +463,7 @@ describe('auth — validation, duplicates, lockout, refresh, verify, reset, 2FA'
     expect((await login('reset@test.local', 'Reset123!')).status).toBe(401);
     const loggedIn = await login('reset@test.local', 'NewPass123!');
     expect(loggedIn.status).toBe(200);
-    const stale = await request(app).post('/api/auth/refresh').set('Cookie', u.cookie);
+    const stale = await refreshWith(u.cookie);
     expect(stale.status).toBe(401);
     // Code is single-use.
     const reuse = await request(app)
@@ -510,7 +517,7 @@ describe('auth — validation, duplicates, lockout, refresh, verify, reset, 2FA'
       .delete(`/api/auth/sessions/${current.id}`)
       .set(auth(u.token));
     expect(del.status).toBe(200);
-    const after = await request(app).post('/api/auth/refresh').set('Cookie', u.cookie);
+    const after = await refreshWith(u.cookie);
     expect(after.status).toBe(401);
   });
 });
@@ -2277,5 +2284,152 @@ describe('gifs — GIPHY proxy search/trending', () => {
       .set(auth(aliceToken))
       .send({ kind: 'gif', media_url: 'https://media3.giphy.com.evil.example/x.gif' });
     expect(evil.status).toBe(400);
+  });
+});
+
+// ================================================================ session security
+describe('session security — profile links, CSRF, reuse, revoke, password change', () => {
+  it('a copied profile link carries no session: clean client stays logged out', async () => {
+    const profile = await request(app).get('/api/users/alice');
+    expect(profile.status).toBe(200);
+    expect(profile.body.username).toBe('alice');
+    expect(profile.headers['set-cookie']).toBeFalsy();
+
+    const me = await request(app).get('/api/users/me');
+    expect(me.status).toBe(401);
+    const refresh = await request(app).post('/api/auth/refresh').set(csrf);
+    expect(refresh.status).toBe(401);
+
+    // Even a real access token is refused when presented in a URL.
+    const inUrl = await request(app).get(`/api/users/me?access_token=${aliceToken}`);
+    expect(inUrl.status).toBe(400);
+    expect(inUrl.body.error.code).toBe('TOKEN_IN_URL_FORBIDDEN');
+    const inUrlWithHeader = await request(app)
+      .get(`/api/users/me?refresh_token=whatever`)
+      .set(auth(aliceToken));
+    expect(inUrlWithHeader.status).toBe(400);
+  });
+
+  it('cookie refresh requires CSRF header and same-site Origin', async () => {
+    const u = await register('csrfuser', 'csrf@test.local', 'Csrf1234!');
+    const noHeader = await request(app).post('/api/auth/refresh').set('Cookie', u.cookie);
+    expect(noHeader.status).toBe(403);
+    expect(noHeader.body.error.code).toBe('CSRF_BLOCKED');
+
+    const evilOrigin = await refreshWith(u.cookie, { Origin: 'https://evil.example' });
+    expect(evilOrigin.status).toBe(403);
+    expect(evilOrigin.body.error.code).toBe('CSRF_BLOCKED');
+
+    // Neither blocked attempt consumed/rotated the token.
+    const ok = await refreshWith(u.cookie, { Origin: 'http://localhost:5173' });
+    expect(ok.status).toBe(200);
+    expect(ok.body.accessToken).toBeTruthy();
+  });
+
+  it('revoking another session kills its access and refresh tokens immediately', async () => {
+    const first = await register('revokeuser', 'revoke@test.local', 'Revoke123!');
+    const secondLogin = await login('revoke@test.local', 'Revoke123!');
+    expect(secondLogin.status).toBe(200);
+    const secondCookie = refreshCookieFrom(secondLogin);
+
+    const list = await request(app).get('/api/auth/sessions').set(auth(first.token));
+    expect(list.status).toBe(200);
+    expect(list.body.items).toHaveLength(2);
+    expect(list.body.items.filter((s) => s.current)).toHaveLength(1);
+    const other = list.body.items.find((s) => !s.current);
+    expect(other).toBeTruthy();
+
+    const del = await request(app)
+      .delete(`/api/auth/sessions/${other.id}`)
+      .set(auth(first.token));
+    expect(del.status).toBe(200);
+    expect((await request(app).get('/api/users/me').set(auth(secondLogin.body.accessToken))).status).toBe(401);
+    expect((await refreshWith(secondCookie)).status).toBe(401);
+    expect((await request(app).get('/api/users/me').set(auth(first.token))).status).toBe(200);
+
+    // Logout-others keeps the current family and kills a fresh login.
+    const thirdLogin = await login('revoke@test.local', 'Revoke123!');
+    const thirdCookie = refreshCookieFrom(thirdLogin);
+    const outOthers = await request(app).post('/api/auth/logout-others').set(auth(first.token));
+    expect(outOthers.status).toBe(200);
+    expect(outOthers.body.revoked).toBeGreaterThanOrEqual(1);
+    expect((await request(app).get('/api/users/me').set(auth(thirdLogin.body.accessToken))).status).toBe(401);
+    expect((await refreshWith(thirdCookie)).status).toBe(401);
+    expect((await request(app).get('/api/users/me').set(auth(first.token))).status).toBe(200);
+  });
+
+  it('change password revokes other sessions and issues a fresh current session', async () => {
+    const first = await register('changepw', 'changepw@test.local', 'Change123!');
+    const otherLogin = await login('changepw@test.local', 'Change123!');
+    const otherCookie = refreshCookieFrom(otherLogin);
+
+    const wrong = await request(app)
+      .post('/api/auth/change-password')
+      .set(auth(first.token))
+      .send({ currentPassword: 'wrong-password', newPassword: 'Changed123!' });
+    expect(wrong.status).toBe(401);
+
+    const changed = await request(app)
+      .post('/api/auth/change-password')
+      .set(auth(first.token))
+      .send({ currentPassword: 'Change123!', newPassword: 'Changed123!' });
+    expect(changed.status).toBe(200);
+    expect(changed.body.accessToken).toBeTruthy();
+    const freshCookie = refreshCookieFrom(changed);
+    expect(freshCookie).toBeTruthy();
+
+    // Old current token, other browser token, and both old cookies are dead.
+    expect((await request(app).get('/api/users/me').set(auth(first.token))).status).toBe(401);
+    expect((await request(app).get('/api/users/me').set(auth(otherLogin.body.accessToken))).status).toBe(401);
+    expect((await refreshWith(first.cookie)).status).toBe(401);
+    expect((await refreshWith(otherCookie)).status).toBe(401);
+
+    // Fresh current session works; old password fails, new password works.
+    expect((await request(app).get('/api/users/me').set(auth(changed.body.accessToken))).status).toBe(200);
+    expect((await login('changepw@test.local', 'Change123!')).status).toBe(401);
+    expect((await login('changepw@test.local', 'Changed123!')).status).toBe(200);
+  });
+
+  it('profile website only accepts http(s) URLs', async () => {
+    const u = await register('websiteuser', 'website@test.local', 'Website123!');
+    const bad = await request(app)
+      .patch('/api/users/me')
+      .set(auth(u.token))
+      .send({ website: 'javascript:alert(1)' });
+    expect(bad.status).toBe(400);
+    const good = await request(app)
+      .patch('/api/users/me')
+      .set(auth(u.token))
+      .send({ website: 'https://example.com/profile' });
+    expect(good.status).toBe(200);
+    expect(good.body.website).toBe('https://example.com/profile');
+  });
+
+  it('security headers are present and API responses are no-store', async () => {
+    const res = await request(app).get('/api/health');
+    expect(res.status).toBe(200);
+    expect(res.headers['x-powered-by']).toBeFalsy();
+    expect(res.headers['cache-control']).toContain('no-store');
+    expect(res.headers['referrer-policy']).toBe('no-referrer');
+    expect(res.headers['content-security-policy']).toContain("frame-ancestors 'none'");
+    expect(res.headers['content-security-policy']).toContain("object-src 'none'");
+  });
+
+  it('production refresh cookie uses __Host- prefix with Secure/HttpOnly/SameSite/Path=/', async () => {
+    const previous = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      const res = await login('alice@test.local', 'Alice123!');
+      expect(res.status).toBe(200);
+      const cookie = (res.headers['set-cookie'] || []).find((c) => c.startsWith('__Host-refresh_token='));
+      expect(cookie).toBeTruthy();
+      expect(cookie).toContain('HttpOnly');
+      expect(cookie).toContain('Secure');
+      expect(cookie).toContain('SameSite=Lax');
+      expect(cookie).toContain('Path=/');
+      expect(cookie).not.toContain('Domain=');
+    } finally {
+      process.env.NODE_ENV = previous;
+    }
   });
 });

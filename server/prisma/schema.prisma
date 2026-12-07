@@ -141,17 +141,25 @@ model PasswordReset {
 }
 
 model Session {
-  id                 Int      @id @default(autoincrement())
+  id                 Int       @id @default(autoincrement())
   user_id            Int
-  user               User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
-  refresh_token_hash String   @unique
+  user               User      @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  refresh_token_hash String    @unique
+  // One family per login/device. Refresh rotation creates a successor row
+  // in the same family; replaying a rotated token revokes the whole family.
+  family_id          String?
+  replaced_by_id     Int?      @unique
+  revoked_reason     String?
   device_info        String?
   ip                 String?
   expires_at         DateTime
-  revoked            Boolean  @default(false)
-  created_at         DateTime @default(now())
-  updated_at         DateTime @updatedAt
+  revoked            Boolean   @default(false)
+  last_used_at       DateTime?
+  created_at         DateTime  @default(now())
+  updated_at         DateTime  @updatedAt
 
+  @@index([family_id])
+  @@index([user_id, revoked, expires_at])
   @@map("sessions")
 }
 

@@ -24,6 +24,17 @@ const RELATIONSHIP_LABELS: Record<string, string> = {
   prefer_not_to_say: 'Prefers not to say',
 }
 
+/** Only http(s) profile websites may render as links (stored-XSS guard). */
+function safeWebsiteUrl(value?: string | null): string | undefined {
+  if (!value) return undefined
+  try {
+    const url = new URL(value)
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.toString() : undefined
+  } catch {
+    return undefined
+  }
+}
+
 function getCounts(u: User) {
   return {
     posts: u.counts?.posts ?? u.posts_count ?? 0,
@@ -188,7 +199,7 @@ export default function Profile() {
           {profile.bio && <p className="mt-2.5 whitespace-pre-wrap text-[15px] leading-relaxed">{profile.bio}</p>}
           <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 text-sm muted">
             {profile.location && <span className="inline-flex items-center gap-1.5"><IconPin size={15} className="shrink-0 text-ink-3 dark:text-zinc-500" /> {profile.location}</span>}
-            {profile.website && <a href={profile.website} target="_blank" rel="noreferrer" className="link inline-flex min-w-0 items-center gap-1.5"><IconLink size={15} className="shrink-0" /><span className="truncate">{profile.website}</span></a>}
+            {safeWebsiteUrl(profile.website) && <a href={safeWebsiteUrl(profile.website)} target="_blank" rel="noreferrer" className="link inline-flex min-w-0 items-center gap-1.5"><IconLink size={15} className="shrink-0" /><span className="truncate">{profile.website}</span></a>}
           </div>
           <div className="mt-4 flex flex-wrap gap-x-6 gap-y-1 text-sm">
             <span><strong className="font-bold tabular-nums">{fmtCount(getCounts(profile).posts)}</strong> <span className="muted">posts</span></span>
@@ -216,7 +227,7 @@ export default function Profile() {
             {profile.location && <li className="flex items-center gap-3"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface-2 text-ink-2 dark:bg-zinc-800 dark:text-zinc-300"><IconPin size={16} /></span><span>Lives in <strong className="font-semibold">{profile.location}</strong></span></li>}
             {profile.hometown && <li className="flex items-center gap-3"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface-2 text-ink-2 dark:bg-zinc-800 dark:text-zinc-300"><IconHome size={16} /></span><span>From <strong className="font-semibold">{profile.hometown}</strong></span></li>}
             {profile.relationship && <li className="flex items-center gap-3"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface-2 text-ink-2 dark:bg-zinc-800 dark:text-zinc-300"><IconHeart size={16} /></span><span>{RELATIONSHIP_LABELS[profile.relationship] ?? profile.relationship}</span></li>}
-            {profile.website && <li className="flex items-center gap-3"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface-2 text-ink-2 dark:bg-zinc-800 dark:text-zinc-300"><IconLink size={16} /></span><a href={profile.website} target="_blank" rel="noreferrer" className="link min-w-0 truncate">{profile.website}</a></li>}
+            {safeWebsiteUrl(profile.website) && <li className="flex items-center gap-3"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface-2 text-ink-2 dark:bg-zinc-800 dark:text-zinc-300"><IconLink size={16} /></span><a href={safeWebsiteUrl(profile.website)} target="_blank" rel="noreferrer" className="link min-w-0 truncate">{profile.website}</a></li>}
           </ul>
         </section>
       )}

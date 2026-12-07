@@ -7,7 +7,28 @@ import type {
 import { startUpload } from './uploadProgress'
 
 const API_BASE = import.meta.env.VITE_API_URL || ''
-const TOKEN_KEY = 'social_access_token'
+const LEGACY_TOKEN_KEY = 'social_access_token'
+
+// Access tokens live in memory only. Persisting them in localStorage made
+// any XSS / shared-browser profile a session-theft vector; the httpOnly
+// refresh cookie is the only durable credential. Remove the legacy copy.
+let accessTokenMemory: string | null = null
+try { localStorage.removeItem(LEGACY_TOKEN_KEY) } catch { /* private mode */ }
+
+/** Strip session-token query params if a copied link ever contains one. */
+export function stripSensitiveUrlParams() {
+  try {
+    const url = new URL(window.location.href)
+    let changed = false
+    for (const key of [...url.searchParams.keys()]) {
+      if (['access_token', 'accesstoken', 'refresh_token', 'refreshtoken', 'auth_token', 'authtoken', 'session_token', 'sessiontoken', 'jwt'].includes(key.toLowerCase())) {
+        url.searchParams.delete(key)
+        changed = true
+      }
+    }
+    if (changed) window.history.replaceState(window.history.state, '', url.toString())
+  } catch { /* non-browser/test environment */ }
+}
 
 export class ApiError extends Error {
   code: string
@@ -32,28 +53,39 @@ export class UploadTimeoutError extends Error {
   }
 }
 
-export function getToken() { return localStorage.getItem(TOKEN_KEY) }
+export function getToken() { return accessTokenMemory }
 export function setToken(t: string | null) {
-  if (t) localStorage.setItem(TOKEN_KEY, t)
-  else localStorage.removeItem(TOKEN_KEY)
+  accessTokenMemory = t
+  try { localStorage.removeItem(LEGACY_TOKEN_KEY) } catch { /* ignore */ }
 }
 
 let refreshPromise: Promise<boolean> | null = null
 
 async function refreshToken(): Promise<boolean> {
   if (!refreshPromise) {
-    refreshPromise = (async () => {
+    const run = async (): Promise<boolean> => {
       try {
         const res = await fetch(`${API_BASE}/api/auth/refresh`, {
-          method: 'POST', credentials: 'include',
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'X-Requested-With': 'XMLHttpRequest' },
         })
-        if (!res.ok) return false
+        if (!res.ok) { setToken(null); return false }
         const data = await res.json()
         const token = data.accessToken || data.token || data.access_token
         if (token) { setToken(token); return true }
         return false
       } catch { return false }
-      finally { refreshPromise = null }
+    }
+    refreshPromise = (async () => {
+      try {
+        // Serialize refresh across tabs: rotation + reuse detection means
+        // two tabs refreshing with the same cookie must not race.
+        const locks = (navigator as Navigator & { locks?: { request: (name: string, cb: () => Promise<boolean>) => Promise<boolean> } }).locks
+        return locks ? await locks.request('social-refresh-token', run) : await run()
+      } finally {
+        refreshPromise = null
+      }
     })()
   }
   return refreshPromise
@@ -120,6 +152,7 @@ export async function uploadWithProgress<T>(
       xhr.open('POST', `${API_BASE}${path}`)
       const token = getToken()
       if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`)
+      xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest')
       xhr.withCredentials = true
       // No total timeout (a big video on a slow tunnel is legitimately
       // slow) — the stall/response timers below catch a dead connection.
@@ -206,7 +239,7 @@ export interface RequestOptions {
 
 export async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   const doFetch = async (): Promise<Response> => {
-    const headers: Record<string, string> = {}
+    const headers: Record<string, string> = { 'X-Requested-With': 'XMLHttpRequest' }
     const token = getToken()
     if (token) headers['Authorization'] = `Bearer ${token}`
     if (!opts.formData) headers['Content-Type'] = 'application/json'
@@ -308,6 +341,9 @@ export const api = {
     request<{ user: User; accessToken?: string; token?: string }>('/api/auth/login', { method: 'POST', body }),
   logout: () => request('/api/auth/logout', { method: 'POST' }),
   logoutAll: () => request('/api/auth/logout-all', { method: 'POST' }),
+  logoutOthers: () => request<{ ok: boolean; revoked: number }>('/api/auth/logout-others', { method: 'POST' }),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<{ ok: boolean; accessToken: string; user: User }>('/api/auth/change-password', { method: 'POST', body: { currentPassword, newPassword } }),
   refresh: () => refreshToken(),
   verifyEmail: (token: string) => request('/api/auth/verify-email', { method: 'POST', body: { token } }),
   resendVerification: () => request('/api/auth/resend-verification', { method: 'POST' }),

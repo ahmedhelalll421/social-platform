@@ -10,6 +10,7 @@ const {
   getDb, fail, asyncHandler, pagination, paginated, parseId, nowIso,
   requireAuth, requireRole, publicUser, authorSummary,
 } = require('../services/_shims');
+const { disconnectSessionSockets } = require('../socket');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -128,13 +129,15 @@ function adminUserAction(action, allowedRoles, mutate) {
 // POST /admin/users/:id/suspend — moderator+ (is_active = 0).
 router.post('/users/:id/suspend', ...adminUserAction('suspend', moderator, async (db, id) => {
   await db.user.update({ where: { id }, data: { is_active: false } });
-  await db.session.updateMany({ where: { user_id: id }, data: { revoked: true } });
+  await db.session.updateMany({ where: { user_id: id, revoked: false }, data: { revoked: true, revoked_reason: 'admin_suspend' } });
+  disconnectSessionSockets({ userId: id });
 }));
 
 // POST /admin/users/:id/ban — admin+ (is_banned = 1, is_active = 0).
 router.post('/users/:id/ban', ...adminUserAction('ban', adminOnly, async (db, id) => {
   await db.user.update({ where: { id }, data: { is_banned: true, is_active: false } });
-  await db.session.updateMany({ where: { user_id: id }, data: { revoked: true } });
+  await db.session.updateMany({ where: { user_id: id, revoked: false }, data: { revoked: true, revoked_reason: 'admin_ban' } });
+  disconnectSessionSockets({ userId: id });
 }));
 
 // POST /admin/users/:id/restore — admin+ (clears ban + suspension).

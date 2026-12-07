@@ -11,17 +11,21 @@ export default function VerifyEmail() {
   const [message, setMessage] = useState('')
   const ran = useRef(false)
   const navigate = useNavigate()
-  const hasToken = !!params.get('token')
+  const [legacyToken] = useState(() => params.get('token'))
+  const hasToken = !!legacyToken
 
   useEffect(() => {
     if (ran.current) return
     ran.current = true
-    const token = params.get('token')
+    const token = legacyToken
     if (!token) return // code-entry mode below
+    // One-time legacy token: remove it from the address bar/history as
+    // soon as it has been captured, before exchanging it in a POST body.
+    window.history.replaceState(window.history.state, '', '/verify-email')
     api.verifyEmail(token)
       .then(() => setState('ok'))
       .catch((err) => { setState('error'); setMessage(err instanceof Error ? err.message : 'Verification failed') })
-  }, [params])
+  }, [legacyToken])
 
   return (
     <AuthLayout>

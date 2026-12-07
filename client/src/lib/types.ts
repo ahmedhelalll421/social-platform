@@ -283,6 +283,9 @@ export interface SessionInfo {
   ip?: string | null
   expires_at: string
   created_at: string
+  last_used_at?: string | null
+  current?: boolean
+  revoked?: boolean
 }
 
 export interface LoginAttempt {

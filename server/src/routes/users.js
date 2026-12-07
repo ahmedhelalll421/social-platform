@@ -11,6 +11,23 @@ const { badRequest, notFound, forbidden, conflict } = require('../middleware/err
 
 const router = express.Router();
 
+// Profile websites are rendered as links. Only http(s) may ever be stored;
+// javascript:/data:/vbscript: URLs are stored-XSS vectors.
+const websiteSchema = z
+  .string()
+  .max(200)
+  .nullable()
+  .optional()
+  .refine((value) => {
+    if (value === null || value === undefined || value === '') return true;
+    try {
+      const url = new URL(value);
+      return url.protocol === 'http:' || url.protocol === 'https:';
+    } catch (_) {
+      return false;
+    }
+  }, 'Website must be a valid http:// or https:// URL');
+
 async function getUserById(id) {
   return prisma.user.findUnique({ where: { id } });
 }
@@ -96,7 +113,7 @@ router.patch(
         .optional(),
       display_name: z.string().max(80).optional(),
       bio: z.string().max(500).nullable().optional(),
-      website: z.string().max(200).nullable().optional(),
+      website: websiteSchema,
       location: z.string().max(120).nullable().optional(),
       work: z.string().max(120).nullable().optional(),
       education: z.string().max(120).nullable().optional(),

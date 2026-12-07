@@ -6,6 +6,7 @@ const cors = require('cors');
 const cookieParser = require('cookie-parser');
 
 const { apiLimiter } = require('./middleware/rateLimit');
+const { rejectSessionTokensInUrl } = require('./middleware/security');
 const { compressApi } = require('./middleware/compress');
 const { errorHandler, notFoundHandler } = require('./middleware/errorHandler');
 const { isAllowedOrigin } = require('./utils/origins');
@@ -13,6 +14,7 @@ const { serveClient, findClientDist } = require('./middleware/serveClient');
 
 function createApp() {
   const app = express();
+  app.disable('x-powered-by');
   app.set('trust proxy', 1);
   // Helmet's default CSP is img-src 'self' data: — that blocks every
   // Cloudinary-hosted photo/video (avatars, covers, posts, stories) and
@@ -22,11 +24,21 @@ function createApp() {
     helmet({
       contentSecurityPolicy: {
         directives: {
+          defaultSrc: ["'self'"],
+          baseUri: ["'self'"],
+          formAction: ["'self'"],
+          frameAncestors: ["'none'"],
+          objectSrc: ["'none'"],
+          scriptSrc: ["'self'"],
+          styleSrc: ["'self'", "'unsafe-inline'"],
           imgSrc: ["'self'", 'data:', 'blob:', 'https://res.cloudinary.com', 'https://media.tenor.com', 'https://*.giphy.com'],
           mediaSrc: ["'self'", 'blob:', 'https://res.cloudinary.com'],
           connectSrc: ["'self'", 'wss:', 'https://res.cloudinary.com'],
+          workerSrc: ["'self'", 'blob:'],
         },
       },
+      referrerPolicy: { policy: 'no-referrer' },
+      crossOriginResourcePolicy: { policy: 'same-site' },
     })
   );
   app.use(
@@ -35,6 +47,9 @@ function createApp() {
       // *.app.lhr.life origin is accepted (dev/demo only).
       origin: (origin, cb) => cb(null, isAllowedOrigin(origin)),
       credentials: true,
+      methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+      allowedHeaders: ['Authorization', 'Content-Type', 'X-Requested-With', 'X-CSRF-Protection'],
+      maxAge: 600,
     })
   );
   app.use(express.json({ limit: '10mb' }));
@@ -47,6 +62,14 @@ function createApp() {
     : path.join(__dirname, '..', '..', 'uploads');
   fs.mkdirSync(uploadDir, { recursive: true });
   app.use('/uploads', express.static(uploadDir, { maxAge: '30d', immutable: true }));
+
+  app.use('/api', rejectSessionTokensInUrl);
+  app.use('/api', (_req, res, next) => {
+    // Authenticated API responses must never be stored by shared/browser
+    // caches. Public media under /uploads keeps its immutable caching.
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, status: 'healthy', time: new Date().toISOString() });

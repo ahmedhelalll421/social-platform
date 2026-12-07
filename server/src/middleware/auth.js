@@ -6,62 +6,98 @@ function accessSecret() {
   return process.env.JWT_ACCESS_SECRET || 'dev-access-secret-change-me';
 }
 
-function signAccessToken(user) {
+/**
+ * Access tokens are short-lived AND bound to one server-side session row.
+ * The `sid` claim is what makes logout / session revoke / password change
+ * take effect immediately instead of waiting for the JWT to expire.
+ */
+function signAccessToken(user, sessionId) {
+  if (!Number.isInteger(sessionId)) {
+    throw new Error('signAccessToken requires a session id');
+  }
   return jwt.sign(
-    { sub: user.id, username: user.username, role: user.role },
+    { sub: user.id, username: user.username, role: user.role, sid: sessionId },
     accessSecret(),
-    { expiresIn: '15m' }
+    { expiresIn: '15m', algorithm: 'HS256' }
   );
 }
 
 function verifyAccessToken(token) {
-  return jwt.verify(token, accessSecret());
+  return jwt.verify(token, accessSecret(), { algorithms: ['HS256'] });
 }
 
-/** Loads req.user from a Bearer access JWT. */
-async function requireAuth(req, _res, next) {
+function bearerToken(req) {
   const header = req.headers.authorization || '';
-  const token = header.startsWith('Bearer ') ? header.slice(7) : null;
-  if (!token) return next(unauthorized('Missing access token'));
-  let payload;
-  try {
-    payload = verifyAccessToken(token);
-  } catch (err) {
-    return next(unauthorized('Invalid or expired access token'));
+  return header.startsWith('Bearer ') ? header.slice(7) : null;
+}
+
+/**
+ * Resolve a Bearer token to { user, session } only when the JWT is valid
+ * and its session row is still active for that exact user. Session tokens
+ * in URLs/query strings are never accepted here.
+ */
+async function authenticateBearer(token) {
+  const payload = verifyAccessToken(token);
+  const userId = Number(payload.sub);
+  const sessionId = Number(payload.sid);
+  if (!Number.isInteger(userId) || !Number.isInteger(sessionId)) {
+    throw unauthorized('Invalid access token');
   }
+  const [user, session] = await Promise.all([
+    prisma.user.findUnique({ where: { id: userId } }),
+    prisma.session.findUnique({ where: { id: sessionId } }),
+  ]);
+  if (!user) throw unauthorized('User not found');
+  if (
+    !session ||
+    session.user_id !== user.id ||
+    session.revoked ||
+    new Date(session.expires_at).getTime() <= Date.now()
+  ) {
+    throw unauthorized('Session revoked or expired', 'SESSION_REVOKED');
+  }
+  if (!user.is_active || user.deleted_at) {
+    throw unauthorized('Account is deactivated', 'ACCOUNT_DEACTIVATED');
+  }
+  if (user.is_banned) throw forbidden('Account is banned', 'ACCOUNT_BANNED');
+  if (!user.email_verified) throw forbidden('Email is not verified', 'EMAIL_NOT_VERIFIED');
+  return { user, session, payload };
+}
+
+/** Loads req.user from a Bearer access JWT bound to an active session. */
+async function requireAuth(req, _res, next) {
+  const token = bearerToken(req);
+  if (!token) return next(unauthorized('Missing access token'));
   try {
-    const user = await prisma.user.findUnique({ where: { id: payload.sub } });
-    if (!user) return next(unauthorized('User not found'));
-    if (!user.is_active || user.deleted_at) {
-      return next(unauthorized('Account is deactivated', 'ACCOUNT_DEACTIVATED'));
-    }
-    if (user.is_banned) return next(forbidden('Account is banned', 'ACCOUNT_BANNED'));
+    const { user, session } = await authenticateBearer(token);
     req.user = user;
     req.userId = user.id;
+    req.sessionId = session.id;
+    req.sessionFamilyId = session.family_id || `legacy-${session.id}`;
     // Best-effort presence stamp; never blocks the request.
     prisma.user
       .update({ where: { id: user.id }, data: { last_seen_at: new Date() } })
       .catch(() => {});
     return next();
   } catch (err) {
-    return next(err);
+    if (err && err.status) return next(err);
+    return next(unauthorized('Invalid or expired access token'));
   }
 }
 
 /** Like requireAuth, but a missing/invalid token just leaves req.user unset. */
 async function optionalAuth(req, _res, next) {
-  const header = req.headers.authorization || '';
-  const token = header.startsWith('Bearer ') ? header.slice(7) : null;
+  const token = bearerToken(req);
   if (!token) return next();
   try {
-    const payload = verifyAccessToken(token);
-    const user = await prisma.user.findUnique({ where: { id: payload.sub } });
-    if (user && user.is_active && !user.is_banned && !user.deleted_at) {
-      req.user = user;
-      req.userId = user.id;
-    }
+    const { user, session } = await authenticateBearer(token);
+    req.user = user;
+    req.userId = user.id;
+    req.sessionId = session.id;
+    req.sessionFamilyId = session.family_id || `legacy-${session.id}`;
   } catch (_) {
-    // ignore invalid token for optional auth
+    // Ignore invalid/revoked tokens for optional auth; never fall back to
+    // any token supplied in the URL.
   }
   return next();
 }
@@ -77,4 +113,11 @@ function requireRole(...roles) {
   };
 }
 
-module.exports = { requireAuth, optionalAuth, requireRole, signAccessToken, verifyAccessToken };
+module.exports = {
+  requireAuth,
+  optionalAuth,
+  requireRole,
+  signAccessToken,
+  verifyAccessToken,
+  authenticateBearer,
+};
