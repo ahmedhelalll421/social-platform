@@ -250,6 +250,7 @@ export default function GroupDetail() {
                 )}
                 <PostCard
                   post={p}
+                  queue={posts}
                   onDeleted={(id) => setPosts((ps) => ps.filter((x) => x.id !== id))}
                   disableRepost={group.privacy !== 'public'}
                   groupAdmin={isAdmin ? {

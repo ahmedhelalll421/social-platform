@@ -9,11 +9,13 @@ import { useCall } from '../context/CallContext'
 import PostCard from '../components/PostCard'
 import StoryViewer from '../components/StoryViewer'
 import { usePhotoViewer } from '../components/PhotoViewer'
+import { useReelViewer, hasVideo } from '../components/ReelViewer'
+import { coverPoster } from '../lib/reelEdit'
 import { Avatar, EmptyState, ErrorState, Modal, NameWithBadge, Spinner, VerifiedBadge, fmtCount, normalizePage } from '../components/ui'
 import { IconBriefcase, IconCheck, IconFlag, IconGraduation, IconHeart, IconHome, IconImage, IconLink, IconPhone, IconPin, IconShield, IconVideo } from '../components/icons'
 import ReportDialog from '../components/ReportDialog'
 
-type Tab = 'posts' | 'saved' | 'liked'
+type Tab = 'posts' | 'videos' | 'saved' | 'liked'
 
 /** The profile endpoint nests counts under `counts`; older shapes were flat. */
 const RELATIONSHIP_LABELS: Record<string, string> = {
@@ -51,7 +53,7 @@ export default function Profile() {
   const [profile, setProfile] = useState<User | null>(null)
   const [tab, setTab] = useState<Tab>(() => {
     const t = searchParams.get('tab')
-    return t === 'saved' || t === 'liked' ? t : 'posts'
+    return t === 'videos' || t === 'saved' || t === 'liked' ? t : 'posts'
   })
   const [posts, setPosts] = useState<Post[]>([])
   const [highlights, setHighlights] = useState<Story[]>([])
@@ -69,6 +71,7 @@ export default function Profile() {
   const navigate = useNavigate()
   const { startCall } = useCall()
   const openPhotoViewer = usePhotoViewer()
+  const openReelViewer = useReelViewer()
   const isOwn = me?.username === username
   const viewerIsAdmin = !!me && ['admin', 'super_admin'].includes(me.role ?? '')
   const viewerIsSuper = me?.role === 'super_admin'
@@ -90,7 +93,7 @@ export default function Profile() {
     if (!profile) return
     setTabLoading(true)
     try {
-      if (t === 'posts') {
+      if (t === 'posts' || t === 'videos') {
         // Real endpoint — the old `from:` search never matched anything.
         const data = await api.userPosts(profile.id)
         setPosts(normalizePage<Post>(data as Page<Post>).items)
@@ -280,10 +283,10 @@ export default function Profile() {
       )}
 
       <div className="card mt-4 flex gap-1 p-1.5">
-        {(['posts', 'saved', 'liked'] as Tab[]).map((t) => (
+        {(['posts', 'videos', 'saved', 'liked'] as Tab[]).map((t) => (
           <button key={t} onClick={() => changeTab(t)}
             className={`tab-btn capitalize ${tab === t ? 'tab-btn-active' : ''}`}>
-            {t === 'posts' ? 'Posts' : t === 'saved' ? 'Saved' : 'Liked'}
+            {t === 'posts' ? 'Posts' : t === 'videos' ? 'Videos · فيديوهات' : t === 'saved' ? 'Saved' : 'Liked'}
           </button>
         ))}
       </div>
@@ -293,7 +296,30 @@ export default function Profile() {
           : posts.length === 0 ? (
             <EmptyState title={tab === 'posts' ? 'No posts yet' : tab === 'saved' ? 'Nothing saved yet' : 'No liked posts yet'}
               body={tab === 'posts' ? 'Posts will appear here.' : undefined} />
-          ) : posts.map((p) => <PostCard key={p.id} post={p} onDeleted={(id) => setPosts((prev) => prev.filter((x) => x.id !== id))} onReposted={(np) => setPosts((prev) => [np, ...prev])} />)}
+          ) : tab === 'videos' ? (
+            (() => {
+              const vids = posts.filter(hasVideo)
+              if (vids.length === 0) return <EmptyState title="No videos yet · مفيش فيديوهات لسه" />
+              return (
+                <div className="grid grid-cols-3 gap-1">
+                  {vids.map((p) => {
+                    const v = p.media!.find((m) => m.kind === 'video')!
+                    return (
+                      <button key={p.id} type="button" aria-label="Watch as reel · شوفه كريل"
+                        onClick={() => openReelViewer({ posts: vids, index: vids.findIndex((x) => x.id === p.id) })}
+                        className="group relative aspect-[3/4] overflow-hidden rounded-lg bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+                        <img src={mediaUrl(coverPoster(v.url, p.edit_meta?.cover_time, v.thumbnail_url))} alt={p.caption ?? ''} loading="lazy"
+                          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105" />
+                        <span className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-1 text-xs font-semibold tabular-nums text-white [text-shadow:0_1px_6px_rgb(0_0_0/0.7)]">
+                          ▶ {fmtCount(p.view_count || 0)}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              )
+            })()
+          ) : posts.map((p) => <PostCard key={p.id} post={p} queue={posts} onDeleted={(id) => setPosts((prev) => prev.filter((x) => x.id !== id))} onReposted={(np) => setPosts((prev) => [np, ...prev])} />)}
       </div>
 
       {showReport && (

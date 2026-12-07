@@ -13,6 +13,7 @@ import IncomingCallBanner from './components/IncomingCallBanner'
 import OutgoingCallBanner from './components/OutgoingCallBanner'
 import Navbar from './components/Navbar'
 import { PhotoViewerProvider } from './components/PhotoViewer'
+import { ReelViewerProvider } from './components/ReelViewer'
 import TopProgressBar from './components/TopProgressBar'
 import { Spinner } from './components/ui'
 import Home from './pages/Home'
@@ -38,6 +39,7 @@ const Admin = lazy(() => import('./pages/Admin'))
 const StoryPage = lazy(() => import('./pages/StoryPage'))
 const ReelStudio = lazy(() => import('./pages/ReelStudio'))
 const SoundPage = lazy(() => import('./pages/SoundPage'))
+const ReelPage = lazy(() => import('./pages/ReelPage'))
 
 function Protected({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth()
@@ -69,6 +71,7 @@ function Shell() {
           <Route path="/verify-email" element={<VerifyEmail />} />
           <Route path="/" element={<Protected><Home /></Protected>} />
           <Route path="/reels" element={<Protected><Reels /></Protected>} />
+          <Route path="/reel/:id" element={<Protected><ReelPage /></Protected>} />
           <Route path="/explore" element={<Protected><Explore /></Protected>} />
           <Route path="/search" element={<Protected><Search /></Protected>} />
           <Route path="/post/:id" element={<Protected><PostDetail /></Protected>} />
@@ -110,7 +113,9 @@ export default function App() {
             <TopProgressBar />
             <BrowserRouter>
               <PhotoViewerProvider>
-                <Shell />
+                <ReelViewerProvider>
+                  <Shell />
+                </ReelViewerProvider>
               </PhotoViewerProvider>
             </BrowserRouter>
             <IncomingCallBanner />

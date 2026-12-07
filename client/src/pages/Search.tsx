@@ -120,7 +120,7 @@ export default function Search() {
         : hashtagPosts ? (
           hashtagPosts.length === 0
             ? <div className="mt-6"><EmptyState title={`No posts for #${q.replace(/^#/, '')}`} /></div>
-            : <div className="mt-6 animate-fade-in space-y-4">{hashtagPosts.map((p) => <PostCard key={p.id} post={p} />)}</div>
+            : <div className="mt-6 animate-fade-in space-y-4">{hashtagPosts.map((p) => <PostCard key={p.id} post={p} queue={hashtagPosts} />)}</div>
         ) : results.length === 0 ? (
           <div className="mt-6"><EmptyState title="No results" body="Try a different keyword or browse Explore." /></div>
         ) : (
@@ -132,7 +132,7 @@ export default function Search() {
                 </div>
               )
               if (isGroup(r)) return <GroupCard key={`g-${i}`} group={r} />
-              if (isPost(r)) return <PostCard key={`p-${i}`} post={r} />
+              if (isPost(r)) return <PostCard key={`p-${i}`} post={r} queue={results.filter(isPost)} />
               return (
                 <Link key={i} to={`/search?q=${encodeURIComponent(String((r as { tag?: string }).tag ?? ''))}&type=hashtags`}
                   className="card-hover block p-4 font-semibold text-brand-700 active:scale-[0.99] dark:text-brand-300">

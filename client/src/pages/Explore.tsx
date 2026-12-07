@@ -4,6 +4,7 @@ import { api, mediaUrl } from '../lib/api'
 import type { Post } from '../lib/types'
 import { EmptyState, ErrorState, Spinner, normalizePage } from '../components/ui'
 import { usePhotoViewer } from '../components/PhotoViewer'
+import { useReelViewer } from '../components/ReelViewer'
 import { IconComment, IconFilm, IconHeart, IconTrending } from '../components/icons'
 import { useToast } from '../context/ToastContext'
 
@@ -16,6 +17,7 @@ export default function Explore() {
   const { toast } = useToast()
   const navigate = useNavigate()
   const openPhotoViewer = usePhotoViewer()
+  const openReelViewer = useReelViewer()
 
   const load = async () => {
     setLoading(true)
@@ -67,7 +69,12 @@ export default function Explore() {
               const postImages = (p.media ?? []).filter((m) => m.kind === 'image')
               return (
                 <Link key={p.id} to={`/post/${p.id}`}
-                  onClick={img ? (e) => {
+                  onClick={vid ? (e) => {
+                    // Video tile: open the full-screen reel player with the
+                    // explore videos as the swipe queue.
+                    e.preventDefault()
+                    openReelViewer({ posts, index: posts.findIndex((x) => x.id === p.id) })
+                  } : img ? (e) => {
                     // Photo tile: open the full-screen viewer (Facebook-style);
                     // comment/like actions inside lead to the post.
                     e.preventDefault()

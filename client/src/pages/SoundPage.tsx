@@ -6,12 +6,14 @@ import { useToast } from '../context/ToastContext'
 import { Avatar, EmptyState, ErrorState, Spinner, VerifiedBadge, fmtCount } from '../components/ui'
 import { IconChevronLeft, IconHeartFilled, IconPlay } from '../components/icons'
 import { coverPoster } from '../lib/reelEdit'
+import { useReelViewer } from '../components/ReelViewer'
 
 /** TikTok-style sound page: identity, creator, usage, reels grid. */
 export default function SoundPage() {
   const { id } = useParams()
   const navigate = useNavigate()
   const { toast } = useToast()
+  const openReelViewer = useReelViewer()
   const [sound, setSound] = useState<Sound | null>(null)
   const [reels, setReels] = useState<Post[]>([])
   const [page, setPage] = useState(1)
@@ -100,8 +102,9 @@ export default function SoundPage() {
             const video = r.media?.find((m) => m.kind === 'video')
             const poster = coverPoster(video?.url, r.edit_meta?.cover_time, video?.thumbnail_url)
             return (
-              <Link key={r.id} to={`/post/${r.id}`}
-                className="group relative aspect-[3/4] overflow-hidden rounded-2xl bg-zinc-900">
+              <button key={r.id} type="button" aria-label="Watch as reel · شوفه كريل"
+                onClick={() => openReelViewer({ posts: reels, index: reels.findIndex((x) => x.id === r.id) })}
+                className="group relative aspect-[3/4] overflow-hidden rounded-2xl bg-zinc-900 text-left">
                 {poster
                   ? <img src={mediaUrl(poster)} alt="" loading="lazy" className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105" />
                   : <span className="flex h-full w-full items-center justify-center text-3xl text-white/60">♪</span>}
@@ -109,7 +112,7 @@ export default function SoundPage() {
                   <IconHeartFilled size={13} className="text-rose-500" /> {fmtCount(r.like_count || 0)}
                   <span className="ml-auto truncate">@{r.author?.username}</span>
                 </span>
-              </Link>
+              </button>
             )
           })}
         </div>

@@ -1,14 +1,16 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, mediaUrl, displayName } from '../lib/api'
-import type { Post } from '../lib/types'
+import type { MediaItem, Post } from '../lib/types'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { Avatar, VerifiedBadge, fmtCount, timeAgo } from './ui'
 import { usePhotoViewer } from './PhotoViewer'
+import { useReelViewer } from './ReelViewer'
+import { FILTER_CSS, coverPoster } from '../lib/reelEdit'
 import {
   IconBookmark, IconBookmarkFilled, IconComment, IconDots, IconEye, IconEyeOff,
-  IconFlag, IconHeart, IconHeartFilled, IconRepeat, IconTrash,
+  IconFlag, IconHeart, IconHeartFilled, IconPlay, IconRepeat, IconTrash,
 } from './icons'
 const CommentThread = lazy(() => import('./CommentThread'))
 const ReportDialog = lazy(() => import('./ReportDialog'))
@@ -39,8 +41,10 @@ const REACTION_COLOR: Record<string, string> = {
 
 export { REACTIONS, REACTION_EMOJI, REACTION_LABEL }
 
-export default function PostCard({ post: initial, onDeleted, onReposted, trackView = true, groupAdmin, disableRepost = false }: {
+export default function PostCard({ post: initial, onDeleted, onReposted, trackView = true, groupAdmin, disableRepost = false, queue }: {
   post: Post
+  /** Sibling posts of the current list — the reel viewer's swipe queue. */
+  queue?: Post[]
   onDeleted?: (id: number) => void
   onReposted?: (p: Post) => void
   trackView?: boolean
@@ -63,6 +67,7 @@ export default function PostCard({ post: initial, onDeleted, onReposted, trackVi
   const { toast } = useToast()
   const navigate = useNavigate()
   const openPhotoViewer = usePhotoViewer()
+  const openReelViewer = useReelViewer()
   const longPressTimer = useRef<number | null>(null)
   const reactBarRef = useRef<HTMLDivElement | null>(null)
   const [reactShift, setReactShift] = useState(0)
@@ -267,16 +272,16 @@ export default function PostCard({ post: initial, onDeleted, onReposted, trackVi
 
           {post.reposted && (
             <div className="mt-3 overflow-hidden rounded-2xl border border-line/90 bg-zinc-900/[0.015] transition-colors duration-150 hover:bg-zinc-900/[0.03] dark:border-zinc-800 dark:bg-white/[0.02] dark:hover:bg-white/[0.04] [&>article]:border-b-0" onClick={(e) => e.stopPropagation()}>
-              <PostCard post={post.reposted} onReposted={onReposted} trackView={false} />
+              <PostCard post={post.reposted} onReposted={onReposted} trackView={false} queue={queue} />
             </div>
           )}
 
           {video && (
-            <div className="mt-3 overflow-hidden rounded-2xl border border-line/80 shadow-sm ring-1 ring-black/5 dark:border-zinc-800 dark:ring-white/10" onClick={(e) => e.stopPropagation()}>
-              <video src={mediaUrl(video.url)} poster={mediaUrl(video.thumbnail_url)} controls preload="metadata"
-                className="max-h-[540px] w-full bg-black object-contain"
-                onPlay={() => api.viewPost(post.id, 0, false, false).catch(() => {})} />
-            </div>
+            <VideoPreview post={post} video={video}
+              onOpen={() => openReelViewer({
+                posts: queue && queue.length > 0 ? queue : [post],
+                index: Math.max(0, (queue ?? [post]).findIndex((p) => p.id === post.id)),
+              })} />
           )}
           {images.length > 0 && (
             <div className={`mt-3 grid gap-[3px] overflow-hidden rounded-2xl border border-line/80 bg-surface-2 shadow-sm ring-1 ring-black/5 dark:border-zinc-800 dark:bg-zinc-800 dark:ring-white/10 ${images.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
@@ -431,5 +436,52 @@ export default function PostCard({ post: initial, onDeleted, onReposted, trackVi
         </Suspense>
       )}
     </article>
+  )
+}
+
+/**
+ * Inline video = muted autoplay preview only. Tapping anywhere on it
+ * opens the full-screen reel player (TikTok-style) — never plays with
+ * controls in place.
+ */
+function VideoPreview({ post, video, onOpen }: {
+  post: Post
+  video: MediaItem
+  onOpen: () => void
+}) {
+  const ref = useRef<HTMLVideoElement>(null)
+  const meta = post.edit_meta
+
+  useEffect(() => {
+    const v = ref.current
+    if (!v || typeof IntersectionObserver === 'undefined') return
+    const io = new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        if (e.isIntersecting && e.intersectionRatio >= 0.6) v.play().catch(() => {})
+        else v.pause()
+      }
+    }, { threshold: [0, 0.6] })
+    io.observe(v)
+    return () => io.disconnect()
+  }, [])
+
+  return (
+    <button type="button" aria-label="Watch as reel · شوفه كريل"
+      onClick={(e) => { e.stopPropagation(); onOpen() }}
+      className="group relative mt-3 block w-full overflow-hidden rounded-2xl border border-line/80 bg-black shadow-sm ring-1 ring-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 dark:border-zinc-800 dark:ring-white/10">
+      <video ref={ref} src={mediaUrl(video.url)}
+        poster={mediaUrl(coverPoster(video.url, meta?.cover_time, video.thumbnail_url))}
+        muted loop playsInline preload="metadata"
+        className="max-h-[540px] w-full bg-black object-contain"
+        style={{ filter: FILTER_CSS[meta?.filter || 'none'] || 'none' }} />
+      <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
+        <span className="flex h-[68px] w-[68px] items-center justify-center rounded-full border border-white/20 bg-black/45 shadow-pop backdrop-blur-md transition-all duration-200 group-hover:scale-105 group-hover:bg-brand-600/80 group-active:scale-95">
+          <IconPlay size={30} className="ml-1 text-white" />
+        </span>
+      </span>
+      <span className="pointer-events-none absolute bottom-3 left-3 rounded-full bg-black/55 px-2.5 py-1 text-[11px] font-semibold text-white ring-1 ring-inset ring-white/20 backdrop-blur-md">
+        Reel · ريل
+      </span>
+    </button>
   )
 }

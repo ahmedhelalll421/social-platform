@@ -315,7 +315,7 @@ export default function Home() {
             <>
               {posts.map((p, i) => (
                 <div key={p.id}>
-                  <PostCard post={p} onDeleted={(id) => setPosts((prev) => prev.filter((x) => x.id !== id))} onReposted={(p) => setPosts((prev) => [p, ...prev])} />
+                  <PostCard post={p} queue={posts} onDeleted={(id) => setPosts((prev) => prev.filter((x) => x.id !== id))} onReposted={(p) => setPosts((prev) => [p, ...prev])} />
                   {i === 1 && <Suspense fallback={null}><VerifiedPromo /></Suspense>}
                 </div>
               ))}
