@@ -1795,6 +1795,21 @@ describe('comments — edit own comment, edited flag, live typing indicator', ()
     socketA.emit('comment:typing', { postId, typing: false });
     expect((await stopPromise).typing).toBe(false);
 
+    // Race: a fresh socket that types immediately after post:join (panel
+    // just opened, first keystroke before the server join check lands)
+    // must still relay — the typing handler waits out the join.
+    const socketA2 = ioClient(url, { auth: { token: aliceToken }, transports: ['websocket'] });
+    await waitFor(socketA2, 'connect');
+    const racePromise = waitFor(socketB, 'comment:typing');
+    socketA2.emit('post:join', { postId });
+    socketA2.emit('comment:typing', { postId, typing: true });
+    const race = await racePromise;
+    expect(race.typing).toBe(true);
+    expect(race.user.id).toBe(aliceId);
+    const raceClear = waitFor(socketB, 'comment:typing');
+    socketA2.disconnect();
+    expect((await raceClear).typing).toBe(false);
+
     // Typing again then disconnecting must also clear the indicator.
     const againPromise = waitFor(socketB, 'comment:typing');
     socketA.emit('comment:typing', { postId, typing: true });

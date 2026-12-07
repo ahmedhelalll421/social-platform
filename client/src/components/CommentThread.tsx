@@ -241,12 +241,9 @@ export default function CommentThread({ postId, onCountChange, layout = 'inline'
       typingSentRef.current = true
       sendCommentTyping(postId, true)
     }
-    // Keep-alive while typing, stop after ~2.5s idle.
+    // Stop after ~2.5s idle; the 2s interval below refreshes while active.
     if (typingIdleRef.current) window.clearTimeout(typingIdleRef.current)
-    typingIdleRef.current = window.setTimeout(() => {
-      if (typingSentRef.current) sendCommentTyping(postId, true) // refresh
-      stopMyTyping()
-    }, 2500)
+    typingIdleRef.current = window.setTimeout(stopMyTyping, 2500)
   }, [postId, stopMyTyping])
 
   // Refresh the signal every 2s during a long typing burst so the other

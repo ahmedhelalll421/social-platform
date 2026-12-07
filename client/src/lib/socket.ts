@@ -37,7 +37,12 @@ let socket: Socket | null = null
 let loading: Promise<Socket> | null = null
 let socketToken: string | null = null
 type PendingHandler = { event: string; handler: (...args: never[]) => void; active: boolean }
-const pendingHandlers: PendingHandler[] = []
+// Every live subscription, kept across socket recreations. The socket is
+// rebuilt when the access token rotates (15-min expiry / account switch);
+// handlers registered once by long-lived components (comment typing,
+// notifications, calls) must be re-attached to the new socket or realtime
+// silently dies until page reload.
+const activeHandlers = new Set<PendingHandler>()
 const pendingEmits: Array<[string, unknown]> = []
 
 function attach(s: Socket, p: PendingHandler) {
@@ -98,8 +103,7 @@ export function connectSocket(): Socket | null {
       s.on('connect', () => {
         for (const postId of postCommentRooms.keys()) s.emit('post:join', { postId })
       })
-      for (const p of pendingHandlers) if (p.active) attach(s, p)
-      pendingHandlers.length = 0
+      for (const p of activeHandlers) if (p.active) attach(s, p)
       for (const [event, payload] of pendingEmits) s.emit(event, payload)
       pendingEmits.length = 0
       return s
@@ -119,7 +123,8 @@ export function disconnectSocket() {
     loading = null
     p.then((s) => { s.disconnect(); if (socket === s) socket = null }).catch(() => {})
   }
-  pendingHandlers.length = 0
+  // activeHandlers survive on purpose: long-lived subscribers re-attach
+  // to the next socket (logout -> login, token rotation).
   pendingEmits.length = 0
 }
 
@@ -171,11 +176,13 @@ export function onSocket<K extends keyof SocketEventMap>(event: K, handler: Sock
     handler: handler as unknown as (...args: never[]) => void,
     active: true,
   }
+  activeHandlers.add(p)
   const s = connectSocket()
   if (s) attach(s, p)
-  else pendingHandlers.push(p)
+  // else: attached when the lazy socket lands (see connectSocket).
   return () => {
     p.active = false
+    activeHandlers.delete(p)
     if (socket) detach(socket, p)
   }
 }

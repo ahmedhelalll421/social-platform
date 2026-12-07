@@ -7,6 +7,7 @@ import { useToast } from '../context/ToastContext'
 import { Avatar, EmptyState, ErrorState, NameWithBadge, Spinner, VerifiedBadge, fmtCount, normalizePage, timeAgo } from '../components/ui'
 import { IconBookmark, IconComment, IconFlag, IconHeart, IconHeartFilled, IconShare, IconVolume, IconVolumeOff, IconX } from '../components/icons'
 import ReportDialog from '../components/ReportDialog'
+import CommentThread from '../components/CommentThread'
 
 type Tab = 'foryou' | 'following' | 'trending'
 
@@ -217,7 +218,11 @@ export default function Reels() {
               <button onClick={() => setCommentsFor(null)} aria-label="Close comments" className="icon-btn !p-1.5"><IconX size={20} /></button>
             </div>
             <div className="mt-3">
-              <CommentPanel postId={commentsFor.id} />
+              {/* Same thread as posts: typing indicator, replies, likes,
+                  edit/delete, reports — reels used to have a bare panel
+                  with none of the real-time behavior. */}
+              <CommentThread postId={commentsFor.id} autoFocus
+                onCountChange={(n) => setPosts((prev) => prev.map((p) => p.id === commentsFor.id ? { ...p, comment_count: n } : p))} />
             </div>
           </div>
         </div>
@@ -226,35 +231,3 @@ export default function Reels() {
   )
 }
 
-function CommentPanel({ postId }: { postId: number }) {
-  const [body, setBody] = useState('')
-  const [comments, setComments] = useState<{ id: number; body: string; author?: { username?: string; display_name?: string } }[]>([])
-  const { toast } = useToast()
-  useEffect(() => {
-    api.comments(postId).then((d) => setComments(normalizePage(d).items as never)).catch(() => {})
-  }, [postId])
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!body.trim()) return
-    try {
-      const c = await api.addComment(postId, body.trim())
-      setComments((cs) => [c as never, ...cs])
-      setBody('')
-    } catch (err) { toast(err instanceof Error ? err.message : 'Could not post comment', 'error') }
-  }
-  return (
-    <div>
-      <form onSubmit={submit} className="flex gap-2">
-        <input value={body} onChange={(e) => setBody(e.target.value)} placeholder="Add a comment…"
-          className="min-w-0 flex-1 rounded-full border border-transparent bg-surface-2 px-4 py-2.5 text-sm text-ink placeholder:text-ink-3 outline-none transition-all duration-150 focus:border-brand-500 focus:bg-surface focus:ring-4 focus:ring-brand-500/15 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:bg-zinc-900" />
-        <button className="btn-primary">Post</button>
-      </form>
-      <ul className="mt-3 space-y-2">
-        {comments.map((c) => (
-          <li key={c.id} className="rounded-2xl bg-surface-2/70 px-3.5 py-2.5 text-sm leading-relaxed dark:bg-zinc-800/60"><span className="font-semibold"><NameWithBadge user={c.author} /></span> {c.body}</li>
-        ))}
-        {comments.length === 0 && <li className="text-sm muted">No comments yet.</li>}
-      </ul>
-    </div>
-  )
-}
