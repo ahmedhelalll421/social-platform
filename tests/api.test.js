@@ -2942,3 +2942,204 @@ describe('sounds — original registration, reuse, sound page, studio edit_meta'
     expect(mine.sound.id).toBe(soundId);
   });
 });
+
+// ================================================================ studio v2 + algorithm + audience
+describe('studio v2, recommendation algorithm, trending sounds, audience insights', () => {
+  let admin; let creator; let viewer; let optedOut;
+  let fitnessReel; let comedyReel; let generatedSound;
+
+  beforeAll(async () => {
+    admin = await register('algoadmin', 'algoadmin@test.local', 'Algo1234!');
+    creator = await register('algocreator', 'algocreator@test.local', 'Algo1234!');
+    viewer = await register('algoviewer', 'algoviewer@test.local', 'Algo1234!');
+    optedOut = await register('algooptout', 'algooptout@test.local', 'Algo1234!');
+    await db.user.update({ where: { id: admin.id }, data: { role: 'super_admin' } });
+    fitnessReel = await createVideoPost(creator.token, 'gym workout fitness تمرين جيم #fitness');
+    comedyReel = await createVideoPost(creator.token, 'funny comedy meme ضحك كوميديا #comedy');
+  });
+
+  it('watch events are ingested in batches and personalize For You order + reasons', async () => {
+    const watch = await request(app)
+      .post('/api/videos/watch-events')
+      .set(auth(viewer.token))
+      .send({
+        session_id: 'test-session-1',
+        events: [
+          { post_id: fitnessReel.id, watch_seconds: 28, duration_seconds: 20, replay_count: 2, completed: true },
+          { post_id: comedyReel.id, watch_seconds: 0.7, duration_seconds: 20, skipped: true },
+        ],
+      });
+    expect(watch.status).toBe(200);
+    expect(watch.body.recorded).toBe(2);
+    expect(await db.reelWatchEvent.count({ where: { user_id: viewer.id } })).toBe(2);
+
+    await request(app).post(`/api/posts/${fitnessReel.id}/like`).set(auth(viewer.token));
+    await request(app).post(`/api/posts/${fitnessReel.id}/save`).set(auth(viewer.token));
+    await request(app).get('/api/search?q=gym%20workout').set(auth(viewer.token));
+
+    const feed = await request(app)
+      .get('/api/videos/foryou?limit=50&session_id=test-session-2')
+      .set(auth(viewer.token));
+    expect(feed.status).toBe(200);
+    const ids = feed.body.items.map((p) => p.id);
+    expect(ids.indexOf(fitnessReel.id)).toBeGreaterThanOrEqual(0);
+    expect(ids.indexOf(fitnessReel.id)).toBeLessThan(ids.indexOf(comedyReel.id));
+    const fitness = feed.body.items.find((p) => p.id === fitnessReel.id);
+    expect(fitness.recommendation_reasons.length).toBeGreaterThan(0);
+    expect(fitness.score).toBeGreaterThan(
+      feed.body.items.find((p) => p.id === comedyReel.id).score,
+    );
+  });
+
+  it('trending sounds include generated royalty-free loops, velocity, rising and favorites', async () => {
+    const trending = await request(app)
+      .get('/api/sounds/trending?source_type=generated')
+      .set(auth(viewer.token));
+    expect(trending.status).toBe(200);
+    expect(trending.body.items.length).toBeGreaterThanOrEqual(8);
+    generatedSound = trending.body.items[0];
+    expect(generatedSound.is_generated).toBe(true);
+    expect(generatedSound.audio_url).toMatch(/^generated:\/\//);
+    expect(generatedSound.license).toContain('royalty-free');
+    expect(generatedSound.rank).toBe(1);
+
+    for (let i = 0; i < 3; i += 1) {
+      const res = await request(app)
+        .post('/api/posts')
+        .set(auth(creator.token))
+        .field('caption', `generated loop use ${i}`)
+        .field('sound_id', String(generatedSound.id))
+        .attach('media', FAKE_MP4, { filename: `loop-${i}.mp4`, contentType: 'video/mp4' });
+      expect(res.status).toBe(201);
+    }
+    const fav = await request(app)
+      .post(`/api/sounds/${generatedSound.id}/favorite`)
+      .set(auth(viewer.token));
+    expect(fav.status).toBe(200);
+    expect(fav.body.favorited).toBe(true);
+
+    const favorites = await request(app).get('/api/sounds/favorites').set(auth(viewer.token));
+    expect(favorites.body.items.some((s) => s.id === generatedSound.id && s.is_favorited)).toBe(true);
+
+    const page = await request(app).get(`/api/sounds/${generatedSound.id}`).set(auth(viewer.token));
+    expect(page.body.sound.usage_count).toBe(3);
+    expect(page.body.sound.recent_uses_7d).toBe(3);
+    expect(page.body.sound.rising).toBe(true);
+    expect(page.body.sound.next_milestone).toBe(10);
+  });
+
+  it('studio publishes multi-clip timeline + voiceover + rich edit_meta as a reel', async () => {
+    const editMeta = JSON.stringify({
+      version: 2,
+      clips: [
+        { media_index: 0, trim_start: 0, trim_end: 4, speed: 1, transition: 'none', filter: 'vivid' },
+        { media_index: 1, trim_start: 1, trim_end: 6, speed: 1.5, transition: 'zoom', filter: 'golden' },
+      ],
+      overlays: [{
+        type: 'text', text: 'Timeline!', x: 50, y: 25, size: 40, color: '#ffffff',
+        background: '#000000', font: 'rounded', animation: 'typewriter', start: 0, end: 5,
+      }],
+      drawing: [{ color: '#ff2d55', width: 6, points: [{ x: 10, y: 10 }, { x: 40, y: 30 }] }],
+      effect: 'sparkle', beauty: 0.6, zoom: 1.2,
+      speed_ramp: { from: 0.5, to: 1.5 },
+      voice_effect: 'deep', cover_text: 'Watch this',
+      sound_volume: 0.7, original_volume: 0.1, voiceover_volume: 1,
+    });
+    const res = await request(app)
+      .post('/api/posts')
+      .set(auth(creator.token))
+      .field('caption', 'multi clip studio reel #fitness')
+      .field('sound_id', String(generatedSound.id))
+      .field('edit_meta', editMeta)
+      .attach('media', FAKE_MP4, { filename: 'clip-a.mp4', contentType: 'video/mp4' })
+      .attach('media', FAKE_MP4, { filename: 'clip-b.mp4', contentType: 'video/mp4' })
+      .attach('voiceover', Buffer.from('fake-audio'), { filename: 'voice.webm', contentType: 'audio/webm' });
+    expect(res.status).toBe(201);
+    expect(res.body.media_type).toBe('video');
+    expect(res.body.media).toHaveLength(3);
+    expect(res.body.edit_meta.clips).toHaveLength(2);
+    expect(res.body.edit_meta.clips[1].transition).toBe('zoom');
+    expect(res.body.edit_meta.overlays[0].animation).toBe('typewriter');
+    expect(res.body.edit_meta.drawing[0].points).toHaveLength(2);
+    expect(res.body.edit_meta.effect).toBe('sparkle');
+    expect(res.body.edit_meta.voiceover_url).toBeTruthy();
+    expect(res.body.sound.id).toBe(generatedSound.id);
+  });
+
+  it('admin audience insights score interests, build segments, export minimal CSV and audit', async () => {
+    const forbidden = await request(app).get('/api/admin/audience').set(auth(viewer.token));
+    expect(forbidden.status).toBe(403);
+    const forbiddenInsights = await request(app)
+      .get(`/api/admin/users/${viewer.id}/insights`)
+      .set(auth(viewer.token));
+    expect(forbiddenInsights.status).toBe(403);
+
+    const insights = await request(app)
+      .get(`/api/admin/users/${viewer.id}/insights`)
+      .set(auth(admin.token));
+    expect(insights.status).toBe(200);
+    expect(insights.body.opted_out).toBe(false);
+    expect(insights.body.interests[0].key).toBe('fitness');
+    expect(insights.body.interests[0].score).toBeGreaterThan(0);
+    expect(insights.body.engagement.watch_events).toBeGreaterThanOrEqual(2);
+    expect(insights.body.content_types.reels).toBeGreaterThan(0);
+
+    const audience = await request(app)
+      .get('/api/admin/audience?interest=fitness&min_score=1')
+      .set(auth(admin.token));
+    expect(audience.status).toBe(200);
+    expect(audience.body.users.some((u) => u.user.id === viewer.id)).toBe(true);
+    expect(audience.body.segments.some((s) => s.key === 'fitness' && s.size >= 1)).toBe(true);
+
+    const exported = await request(app)
+      .get('/api/admin/audience/export?interest=fitness&min_score=1')
+      .set(auth(admin.token));
+    expect(exported.status).toBe(200);
+    expect(exported.headers['content-type']).toContain('text/csv');
+    expect(exported.text).toContain('algoviewer');
+    expect(exported.text).not.toContain('algoviewer@test.local');
+    expect(exported.text.toLowerCase()).not.toContain('password');
+
+    const audits = await db.auditLog.findMany({
+      where: { user_id: admin.id, action: { in: ['admin.audience.view', 'admin.user_insights.view', 'admin.audience.export'] } },
+    });
+    expect(audits.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('opted-out users are excluded from segments/export; reset clears interest signals', async () => {
+    await request(app)
+      .post('/api/videos/watch-events')
+      .set(auth(optedOut.token))
+      .send({
+        session_id: 'optout-session',
+        events: [{ post_id: fitnessReel.id, watch_seconds: 30, duration_seconds: 20, completed: true }],
+      });
+    const settings = await request(app)
+      .patch('/api/users/me/settings')
+      .set(auth(optedOut.token))
+      .send({ personalized_ads: false });
+    expect(settings.status).toBe(200);
+    expect(settings.body.personalized_ads).toBe(false);
+
+    const insights = await request(app)
+      .get(`/api/admin/users/${optedOut.id}/insights`)
+      .set(auth(admin.token));
+    expect(insights.body.opted_out).toBe(true);
+    expect(insights.body.interests).toEqual([]);
+
+    const audience = await request(app)
+      .get('/api/admin/audience?interest=fitness&min_score=1')
+      .set(auth(admin.token));
+    expect(audience.body.users.some((u) => u.user.id === optedOut.id)).toBe(false);
+
+    const reset = await request(app)
+      .post('/api/videos/interests/reset')
+      .set(auth(viewer.token))
+      .send({});
+    expect(reset.status).toBe(200);
+    const afterReset = await request(app)
+      .get(`/api/admin/users/${viewer.id}/insights`)
+      .set(auth(admin.token));
+    expect(afterReset.body.interests).toEqual([]);
+  });
+});

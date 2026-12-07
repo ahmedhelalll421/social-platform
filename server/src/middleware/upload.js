@@ -16,7 +16,7 @@ const LIMITS = {
 const ALLOWED = {
   image: ['image/jpeg', 'image/png', 'image/webp', 'image/gif'],
   video: ['video/mp4', 'video/webm', 'video/quicktime'],
-  audio: ['audio/mpeg', 'audio/wav', 'audio/ogg', 'audio/webm'],
+  audio: ['audio/mpeg', 'audio/wav', 'audio/ogg', 'audio/webm', 'audio/mp4', 'audio/x-m4a'],
   file: ['application/pdf', 'text/plain', 'application/zip'],
 };
 
@@ -32,6 +32,8 @@ const EXT_BY_MIME = {
   'audio/wav': 'wav',
   'audio/ogg': 'ogg',
   'audio/webm': 'webm',
+  'audio/mp4': 'm4a',
+  'audio/x-m4a': 'm4a',
   'application/pdf': 'pdf',
   'text/plain': 'txt',
   'application/zip': 'zip',

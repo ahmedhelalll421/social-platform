@@ -329,6 +329,10 @@ export default function Profile() {
       {adminOpen && viewerIsAdmin && !adminConfirm && (
         <Modal title={`🛡️ Admin · إدارة حساب @${profile.username}`} onClose={() => setAdminOpen(false)}>
           <div className="grid gap-2">
+            <button className="menu-item !rounded-2xl ring-1 ring-inset ring-line/70 dark:ring-zinc-800"
+              onClick={() => navigate(`/admin?tab=audience&user=${profile.id}`)}>
+              🎯 Audience insights · اهتمامات المستخدم
+            </button>
             {!profile.is_verified && (
               <button className="menu-item !rounded-2xl ring-1 ring-inset ring-line/70 dark:ring-zinc-800"
                 onClick={() => setAdminConfirm({ label: `Grant verified badge to @${profile.username}? · تفعيل علامة التوثيق للحساب؟`, run: () => api.grantVerification(profile.id) })}>

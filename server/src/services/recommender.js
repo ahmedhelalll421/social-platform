@@ -1,105 +1,175 @@
-// Recommendation scoring — contract formula (API_CONTRACT.md).
-// Pure and unit-testable: scoreVideo() takes only numbers, no DB access.
-// The DB aggregation helper below is a thin wrapper used by videos.js.
+// For You recommendation scoring: quality + personal affinity + freshness
+// + exploration - negative signals, then a diversity re-ranking pass.
 'use strict';
 
-const WEIGHTS = {
-  completion: 0.4,
-  like: 0.25,
-  comment: 0.15,
-  share: 0.1,
-  followBoost: 0.1,
-};
+const { classifyPost } = require('./interests');
 
-/**
- * Score per video post (contract):
- *   0.4*completionRate + 0.25*likeRate + 0.15*commentRate
- *   + 0.1*shareRate + 0.1*authorFollowBoost
- * where completionRate = completed/views, likeRate = likes/views (cap 1),
- * etc. authorFollowBoost = 1 if the viewer follows the author else 0.
- * All rates are 0 when there are no views (no fake numbers: only stored
- * interactions count). Result is in [0, 1].
- */
+const WEIGHTS = { completion: 0.4, like: 0.25, comment: 0.15, share: 0.1, followBoost: 0.1 };
+function clamp01(v) { return Math.max(0, Math.min(1, Number(v) || 0)); }
+
+// Backwards-compatible pure score used by older tests/callers.
 function scoreVideo(stats) {
   const s = stats || {};
   const views = Math.max(0, s.views || 0);
-  const completed = Math.max(0, s.completed || 0);
-  const likes = Math.max(0, s.likes || 0);
-  const comments = Math.max(0, s.comments || 0);
-  const shares = Math.max(0, s.shares || 0);
-  if (views === 0) {
-    // No views yet: only the follow boost can apply.
-    return WEIGHTS.followBoost * (s.followsAuthor ? 1 : 0);
-  }
-  const completionRate = Math.min(1, completed / views);
-  const likeRate = Math.min(1, likes / views);
-  const commentRate = Math.min(1, comments / views);
-  const shareRate = Math.min(1, shares / views);
-  return (
-    WEIGHTS.completion * completionRate +
-    WEIGHTS.like * likeRate +
-    WEIGHTS.comment * commentRate +
-    WEIGHTS.share * shareRate +
-    WEIGHTS.followBoost * (s.followsAuthor ? 1 : 0)
-  );
+  if (views === 0) return WEIGHTS.followBoost * (s.followsAuthor ? 1 : 0);
+  const rate = (n) => Math.min(1, Math.max(0, n || 0) / views);
+  return WEIGHTS.completion * rate(s.completed ?? s.completedViews)
+    + WEIGHTS.like * rate(s.likes)
+    + WEIGHTS.comment * rate(s.comments)
+    + WEIGHTS.share * rate(s.shares)
+    + WEIGHTS.followBoost * (s.followsAuthor ? 1 : 0);
 }
-
 function scoreBreakdown(stats) {
-  const s = stats || {};
-  const views = Math.max(0, s.views || 0);
+  const s = stats || {}; const views = Math.max(0, s.views || 0);
   const rate = (n) => (views === 0 ? 0 : Math.min(1, Math.max(0, n || 0) / views));
-  return {
-    views,
-    completionRate: rate(s.completed),
-    likeRate: rate(s.likes),
-    commentRate: rate(s.comments),
-    shareRate: rate(s.shares),
-    authorFollowBoost: s.followsAuthor ? 1 : 0,
-    score: scoreVideo(s),
-  };
+  return { views, completionRate: rate(s.completed ?? s.completedViews), likeRate: rate(s.likes),
+    commentRate: rate(s.comments), shareRate: rate(s.shares),
+    authorFollowBoost: s.followsAuthor ? 1 : 0, score: scoreVideo(s) };
 }
-
-/** Sort an array of {stats} items by score desc, newest first on ties. */
 function rankVideos(items) {
-  return [...items]
-    .map((it) => ({ ...it, score: scoreVideo(it.stats || it) }))
+  return [...items].map((it) => ({ ...it, score: scoreVideo(it.stats || it) }))
     .sort((a, b) => b.score - a.score || new Date(b.created_at || 0) - new Date(a.created_at || 0));
 }
+function hash01(value) {
+  let h = 2166136261; const s = String(value);
+  for (let i = 0; i < s.length; i += 1) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return ((h >>> 0) % 10000) / 10000;
+}
+function normalizedMapValue(map, key) {
+  if (!map || key == null) return 0;
+  const value = map.get(key) ?? map.get(String(key)) ?? 0;
+  return clamp01(1 - Math.exp(-Math.max(0, value) / 6));
+}
 
-/**
- * Aggregate stored interactions for a set of post ids.
- * @param {object} prisma PrismaClient (or a compatible client)
- * @param {number[]} postIds
- * @param {object} opts { since?: ISO string — restrict interactions to >= since }
- * @returns Promise<Map<postId, {views, completed, likes, comments, shares}>>
- */
-async function aggregateVideoStats(prisma, postIds, opts = {}) {
-  const out = new Map();
-  for (const id of postIds) out.set(id, { views: 0, completed: 0, likes: 0, comments: 0, shares: 0 });
-  if (!postIds.length) return out;
-  const since = opts.since ? new Date(opts.since) : null;
-  const sinceFilter = since ? { created_at: { gte: since } } : {};
+function scoreCandidate({ post, stats = {}, affinity, followsAuthor = false, seen = false, sessionSeed = '', now = Date.now() }) {
+  const views = Math.max(0, stats.views || 0);
+  const denom = views + 12;
+  const completion = stats.watchEvents > 0
+    ? clamp01(stats.completionSum / stats.watchEvents)
+    : (views ? clamp01((stats.completed ?? stats.completedViews ?? 0) / views) : 0);
+  const watchRatio = stats.watchEvents > 0
+    ? clamp01((stats.watchSeconds || 0) / Math.max(1, stats.durationSeconds || 0)) : completion;
+  const replayRate = stats.watchEvents > 0 ? clamp01((stats.replays || 0) / stats.watchEvents) : 0;
+  const likeRate = clamp01(((stats.likes || 0) + 0.4) / denom * 4);
+  const commentRate = clamp01(((stats.comments || 0) + 0.15) / denom * 5);
+  const shareRate = clamp01(((stats.shares || 0) + 0.08) / denom * 6);
+  const saveRate = clamp01(((stats.saves || 0) + 0.08) / denom * 6);
+  const skipRate = stats.watchEvents > 0 ? clamp01((stats.skips || 0) / stats.watchEvents) : 0;
+  const reportRate = clamp01((stats.reports || 0) / Math.max(1, views));
+  const ageHours = Math.max(0, (now - new Date(post.created_at).getTime()) / 3600000);
+  const freshness = Math.exp(-ageHours / 96);
+  const exploration = views < 25 ? 0.09 * (1 - views / 25) : 0;
+  const jitter = hash01(`${sessionSeed}:${post.id}`) * 0.035;
 
-  const groupCount = async (delegate, extraWhere = {}) => {
-    const rows = await delegate.groupBy({
-      by: ['post_id'],
-      where: { post_id: { in: postIds }, ...extraWhere, ...sinceFilter },
-      _count: { _all: true },
-    });
-    return rows;
-  };
-
-  for (const r of await groupCount(prisma.postView)) out.get(r.post_id).views = r._count._all;
-  for (const r of await groupCount(prisma.postView, { completed: true })) {
-    out.get(r.post_id).completed = r._count._all;
+  let categoryAffinity = 0; let bestCategory = null;
+  let hashtagAffinity = 0; let bestHashtag = null;
+  const personal = affinity && !affinity.optedOut;
+  if (personal) {
+    for (const [cat, strength] of classifyPost(post).entries()) {
+      const value = clamp01(affinity.categories?.get(cat) || 0) * strength;
+      if (value > categoryAffinity) { categoryAffinity = value; bestCategory = cat; }
+    }
+    for (const h of post.hashtags || []) {
+      const tag = h.hashtag || h;
+      const value = normalizedMapValue(affinity.hashtags, tag);
+      if (value > hashtagAffinity) { hashtagAffinity = value; bestHashtag = tag; }
+    }
   }
-  for (const r of await groupCount(prisma.like)) out.get(r.post_id).likes = r._count._all;
-  for (const r of await groupCount(prisma.comment)) out.get(r.post_id).comments = r._count._all;
-  for (const r of await groupCount(prisma.share)) out.get(r.post_id).shares = r._count._all;
+  const authorAffinity = personal ? normalizedMapValue(affinity.authors, post.user_id) : 0;
+  const soundAffinity = personal && post.sound_id ? normalizedMapValue(affinity.sounds, post.sound_id) : 0;
+
+  const reasons = [];
+  if (completion >= 0.65 && stats.watchEvents >= 2) reasons.push({ code: 'high_completion', label: 'People watch it to the end · الناس بتكمّله للآخر' });
+  if (categoryAffinity >= 0.25) reasons.push({ code: 'interest', label: `Matches your interests${bestCategory ? ` (${bestCategory})` : ''} · شبه اهتماماتك` });
+  if (authorAffinity >= 0.25 || followsAuthor) reasons.push({ code: 'author', label: 'From a creator you interact with · من صانع محتوى بتتفاعل معاه' });
+  if (soundAffinity >= 0.25) reasons.push({ code: 'sound', label: 'Sound you engage with · صوت بتتفاعل معاه' });
+  if (hashtagAffinity >= 0.25) reasons.push({ code: 'hashtag', label: `Hashtag you like${bestHashtag ? ` #${bestHashtag}` : ''} · هاشتاج بتحبه` });
+  if (freshness >= 0.72) reasons.push({ code: 'fresh', label: 'Fresh upload · فيديو جديد' });
+  if (exploration >= 0.045) reasons.push({ code: 'exploration', label: 'New creator discovery · اكتشاف صانع محتوى جديد' });
+  if (!reasons.length) reasons.push({ code: 'popular', label: 'Popular with viewers · رائج عند المشاهدين' });
+
+  const score = completion * 0.27 + watchRatio * 0.12 + replayRate * 0.08
+    + likeRate * 0.1 + commentRate * 0.07 + shareRate * 0.08 + saveRate * 0.08
+    + categoryAffinity * 0.16 + authorAffinity * 0.1 + hashtagAffinity * 0.06
+    + soundAffinity * 0.05 + (followsAuthor ? 0.05 : 0) + freshness * 0.09
+    + exploration + jitter - skipRate * 0.16 - reportRate * 0.35 - (seen ? 0.28 : 0);
+  return { score: Number(score.toFixed(6)), reasons: reasons.slice(0, 3),
+    signals: { completion, watchRatio, replayRate, likeRate, commentRate, shareRate, saveRate,
+      skipRate, freshness, exploration, categoryAffinity, authorAffinity, hashtagAffinity, soundAffinity } };
+}
+
+function diversify(ranked, limit = ranked.length) {
+  const remaining = [...ranked]; const out = [];
+  const authorCounts = new Map(); const soundCounts = new Map(); const hashtagCounts = new Map();
+  while (remaining.length && out.length < limit) {
+    let bestIdx = 0; let bestValue = -Infinity;
+    for (let i = 0; i < remaining.length; i += 1) {
+      const item = remaining[i]; const post = item.post || item;
+      let penalty = Math.min(0.34, (authorCounts.get(post.user_id) || 0) * 0.17);
+      if (post.sound_id) penalty += Math.min(0.24, (soundCounts.get(post.sound_id) || 0) * 0.12);
+      for (const h of post.hashtags || []) penalty += Math.min(0.08, (hashtagCounts.get(h.hashtag || h) || 0) * 0.025);
+      const value = item.score - penalty - (out.length < 3 ? i * 0.004 : 0);
+      if (value > bestValue) { bestValue = value; bestIdx = i; }
+    }
+    const [picked] = remaining.splice(bestIdx, 1); out.push(picked);
+    const post = picked.post || picked;
+    authorCounts.set(post.user_id, (authorCounts.get(post.user_id) || 0) + 1);
+    if (post.sound_id) soundCounts.set(post.sound_id, (soundCounts.get(post.sound_id) || 0) + 1);
+    for (const h of post.hashtags || []) {
+      const tag = h.hashtag || h;
+      hashtagCounts.set(tag, (hashtagCounts.get(tag) || 0) + 1);
+    }
+  }
   return out;
 }
 
-/** Set of author ids the viewer follows (for the follow boost). */
+async function aggregateVideoStats(prisma, postIds, opts = {}) {
+  const out = new Map();
+  for (const id of postIds) {
+    out.set(id, { views: 0, completed: 0, completedViews: 0, likes: 0, comments: 0, shares: 0,
+      saves: 0, watchEvents: 0, watchSeconds: 0, durationSeconds: 0, completionSum: 0,
+      replays: 0, skips: 0, reports: 0 });
+  }
+  if (!postIds.length) return out;
+  const since = opts.since ? new Date(opts.since) : null;
+  const where = { post_id: { in: postIds }, ...(since ? { created_at: { gte: since } } : {}) };
+  const groupCount = (delegate, extra = {}) => delegate.groupBy({
+    by: ['post_id'], where: { ...where, ...extra }, _count: { _all: true },
+  });
+  const [views, completed, likes, comments, shares, saves, watch, skipped, reports] = await Promise.all([
+    groupCount(prisma.postView), groupCount(prisma.postView, { completed: true }),
+    groupCount(prisma.like), groupCount(prisma.comment), groupCount(prisma.share),
+    groupCount(prisma.savedPost),
+    prisma.reelWatchEvent.groupBy({ by: ['post_id'], where, _count: { _all: true },
+      _sum: { watch_seconds: true, duration_seconds: true, completion_rate: true, replay_count: true } }).catch(() => []),
+    groupCount(prisma.reelWatchEvent, { skipped: true }).catch(() => []),
+    prisma.report.groupBy({ by: ['target_id'],
+      where: { target_type: 'video', target_id: { in: postIds }, ...(since ? { created_at: { gte: since } } : {}) },
+      _count: { _all: true } }).catch(() => []),
+  ]);
+  for (const r of views) if (out.has(r.post_id)) out.get(r.post_id).views = r._count._all;
+  for (const r of completed) if (out.has(r.post_id)) {
+    out.get(r.post_id).completed = r._count._all;
+    out.get(r.post_id).completedViews = r._count._all;
+  }
+  for (const r of likes) if (r.post_id && out.has(r.post_id)) out.get(r.post_id).likes = r._count._all;
+  for (const r of comments) if (out.has(r.post_id)) out.get(r.post_id).comments = r._count._all;
+  for (const r of shares) if (out.has(r.post_id)) out.get(r.post_id).shares = r._count._all;
+  for (const r of saves) if (out.has(r.post_id)) out.get(r.post_id).saves = r._count._all;
+  for (const r of watch) {
+    const s = out.get(r.post_id); if (!s) continue;
+    s.watchEvents = r._count._all;
+    s.watchSeconds = r._sum.watch_seconds || 0;
+    s.durationSeconds = r._sum.duration_seconds || 0;
+    s.completionSum = r._sum.completion_rate || 0;
+    s.replays = r._sum.replay_count || 0;
+    s.views = Math.max(s.views, s.watchEvents);
+  }
+  for (const r of skipped) if (out.has(r.post_id)) out.get(r.post_id).skips = r._count._all;
+  for (const r of reports) if (out.has(r.target_id)) out.get(r.target_id).reports = r._count._all;
+  return out;
+}
+
 async function followedAuthorIds(prisma, viewerId, authorIds) {
   if (!viewerId || !authorIds.length) return new Set();
   const rows = await prisma.follow.findMany({
@@ -109,4 +179,5 @@ async function followedAuthorIds(prisma, viewerId, authorIds) {
   return new Set(rows.map((r) => r.following_id));
 }
 
-module.exports = { WEIGHTS, scoreVideo, scoreBreakdown, rankVideos, aggregateVideoStats, followedAuthorIds };
+module.exports = { WEIGHTS, scoreVideo, scoreBreakdown, rankVideos, scoreCandidate, diversify,
+  aggregateVideoStats, followedAuthorIds, hash01 };

@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api, displayName } from '../lib/api'
-import type { AdminOverview, AuditLog, Post, ReportGroup, User, VerificationRequest, VerificationTrial } from '../lib/types'
+import type { AdminOverview, AudienceReport, AuditLog, Post, ReportGroup, User, UserInsights, VerificationRequest, VerificationTrial } from '../lib/types'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { Avatar, EmptyState, ErrorState, NameWithBadge, Spinner, VerifiedBadge, fmtCount, normalizePage, timeAgo } from '../components/ui'
 import { mediaUrl } from '../lib/api'
 import { onSocket } from '../lib/socket'
 
-type Tab = 'overview' | 'users' | 'verification' | 'reports' | 'logs'
+type Tab = 'overview' | 'users' | 'audience' | 'verification' | 'reports' | 'logs'
 
 
 /** Human-readable audit entry: who did what to whom (Arabic + English). */
@@ -33,6 +33,9 @@ export function describeLog(l: AuditLog): { icon: string; text: string } {
     'admin.verification.revoke': ['➖', `${actor} سحب علامة التوثيق من ${target} · revoked badge from ${target}`],
     'admin.verification.settings': ['⚙️', `${actor} حدّث إعدادات التوثيق · updated verification settings`],
     'verification.trial.start': ['🎁', `${actor} بدأ الأسبوع المجاني للتوثيق · started free verification week`],
+    'admin.audience.view': ['🎯', `${actor} عرض تقارير الجمهور والاهتمامات · viewed audience insights`],
+    'admin.user_insights.view': ['🎯', `${actor} عرض اهتمامات مستخدم · viewed user insights`],
+    'admin.audience.export': ['⬇️', `${actor} صدّر شريحة جمهور CSV · exported audience segment`],
   }
   const hit = map[l.action]
   if (hit) return { icon: hit[0], text: hit[1] }
@@ -246,10 +249,262 @@ function DashboardSkeleton() {
   )
 }
 
+
+function InterestBars({ insights }: { insights: UserInsights }) {
+  if (insights.opted_out) {
+    return <p className="rounded-2xl bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
+      Opted out of personalized ads/interests · رافض التخصيص — excluded from segments/export
+    </p>
+  }
+  if (!insights.interests.length) return <p className="text-sm muted">No interest signals yet · لسه مفيش إشارات اهتمام</p>
+  return (
+    <div className="space-y-2.5">
+      {insights.interests.slice(0, 10).map((interest) => (
+        <div key={interest.key}>
+          <div className="flex items-center justify-between gap-2 text-sm">
+            <span className="font-semibold">{interest.label} {interest.trend === 'rising' && <span className="text-rose-500">↗</span>}</span>
+            <span className="font-black tabular-nums">{interest.score}</span>
+          </div>
+          <div className="mt-1 h-2.5 overflow-hidden rounded-full bg-surface-2 dark:bg-zinc-800">
+            <div className="h-full rounded-full bg-gradient-to-r from-brand-500 to-fuchsia-500 transition-all duration-500" style={{ width: `${interest.score}%` }} />
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function UserInsightsCard({ insights }: { insights: UserInsights }) {
+  const e = insights.engagement
+  return (
+    <section className="card p-4 sm:p-5">
+      <div className="flex flex-wrap items-center gap-3">
+        <Avatar user={insights.user} size={48} link />
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate font-black"><NameWithBadge user={insights.user} /></h3>
+          <p className="text-xs muted">@{insights.user.username} · {fmtCount(insights.followers)} followers · activity: {insights.activity_level}</p>
+        </div>
+        <Link to={`/profile/${insights.user.username}`} className="btn-secondary !px-3 !py-1.5 !text-xs">Profile</Link>
+      </div>
+      <div className="mt-4 grid gap-5 lg:grid-cols-2">
+        <div>
+          <h4 className="mb-3 text-sm font-black">Interests · الاهتمامات</h4>
+          <InterestBars insights={insights} />
+        </div>
+        <div className="space-y-4 text-sm">
+          <div className="grid grid-cols-2 gap-2">
+            {[
+              ['Watch minutes · دقائق مشاهدة', e.watch_minutes ?? 0],
+              ['Completion · الإكمال', `${Math.round((e.avg_completion_rate || 0) * 100)}%`],
+              ['Replays · إعادة', e.replay_count ?? 0],
+              ['Skip rate · تخطي', `${Math.round((e.skip_rate || 0) * 100)}%`],
+              ['Engagement rate · تفاعل', e.engagement_rate ?? 0],
+              ['Searches · بحث', e.searches ?? 0],
+            ].map(([label, value]) => (
+              <div key={label} className="rounded-2xl bg-surface-2 p-3 dark:bg-zinc-800">
+                <p className="text-lg font-black tabular-nums">{value}</p>
+                <p className="text-[11px] font-semibold muted">{label}</p>
+              </div>
+            ))}
+          </div>
+          <p><span className="font-bold">Best times · أفضل أوقات:</span>{' '}
+            {insights.best_times.length ? insights.best_times.map((t) => t.label).join(' · ') : '—'} (Cairo)</p>
+          <p><span className="font-bold">Content · المحتوى:</span>{' '}
+            Reels {insights.content_types.reels}% · Posts {insights.content_types.posts}% · Stories {insights.content_types.stories}%</p>
+          <p><span className="font-bold">Language · اللغة:</span>{' '}
+            {insights.language} (Arabic {insights.language_mix.arabic}% / English {insights.language_mix.english}%)</p>
+          {!!insights.top_hashtags.length && (
+            <p className="flex flex-wrap gap-1.5">
+              {insights.top_hashtags.slice(0, 8).map((h) => (
+                <span key={h.tag} className="rounded-full bg-brand-50 px-2.5 py-1 text-xs font-bold text-brand-700 dark:bg-brand-500/10 dark:text-brand-300">#{h.tag}</span>
+              ))}
+            </p>
+          )}
+          {!!insights.top_sounds.length && (
+            <p className="text-xs muted">♪ {insights.top_sounds.map((sound) => sound.title).join(' · ')}</p>
+          )}
+        </div>
+      </div>
+    </section>
+  )
+}
+
+function AudiencePanel({ initialUserId }: { initialUserId?: number }) {
+  const { toast } = useToast()
+  const [report, setReport] = useState<AudienceReport | null>(null)
+  const [selected, setSelected] = useState<UserInsights | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [exporting, setExporting] = useState(false)
+  const [filters, setFilters] = useState({
+    interest: '', min_score: '15', activity: '', verified: '',
+    min_followers: '', joined_after: '', joined_before: '',
+  })
+  const cleanFilters = () => Object.fromEntries(
+    Object.entries(filters).filter(([, v]) => v !== ''),
+  )
+  const load = async (nextFilters = filters) => {
+    setLoading(true)
+    try {
+      const clean = Object.fromEntries(Object.entries(nextFilters).filter(([, v]) => v !== ''))
+      setReport(await api.adminAudience(clean))
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Could not load audience insights', 'error')
+    } finally { setLoading(false) }
+  }
+  useEffect(() => { void load() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (initialUserId) {
+      api.adminUserInsights(initialUserId).then(setSelected).catch(() => {})
+    }
+  }, [initialUserId])
+  const openUser = async (id: number) => {
+    try { setSelected(await api.adminUserInsights(id)) }
+    catch (e) { toast(e instanceof Error ? e.message : 'Could not load user insights', 'error') }
+  }
+  const exportCsv = async () => {
+    setExporting(true)
+    try {
+      const blob = await api.adminAudienceExport(cleanFilters())
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = 'audience-segment.csv'
+      a.click()
+      URL.revokeObjectURL(url)
+      toast('Segment exported · اتصدّرت الشريحة', 'success')
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Export failed', 'error')
+    } finally { setExporting(false) }
+  }
+  if (loading && !report) return <div className="mt-6"><Spinner label="Building audience insights · بيجهز تقارير الجمهور" /></div>
+  if (!report) return <div className="mt-6"><EmptyState title="No audience data · مفيش بيانات جمهور" /></div>
+  return (
+    <div className="mt-6 space-y-4">
+      <section className="card overflow-hidden">
+        <div className="bg-gradient-to-r from-brand-600 via-fuchsia-600 to-rose-500 p-5 text-white">
+          <h2 className="text-xl font-black">Audience / Insights · الجمهور والاهتمامات 🎯</h2>
+          <p className="mt-1 max-w-3xl text-sm text-white/85">
+            First-party interest profiles for recommendations and future ad targeting. Admin-only, audit-logged,
+            never sold or shared externally. Opted-out users are excluded.
+          </p>
+          <p className="mt-3 text-sm font-bold">
+            {fmtCount(report.eligible_users)} eligible users · {fmtCount(report.total_users_scanned)} scanned
+          </p>
+        </div>
+        <div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
+          <label className="text-xs font-bold">Interest · اهتمام
+            <select value={filters.interest} onChange={(e) => setFilters({ ...filters, interest: e.target.value })} className="input mt-1 w-full">
+              <option value="">All interests · الكل</option>
+              {report.taxonomy.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
+            </select>
+          </label>
+          <label className="text-xs font-bold">Min score · أقل درجة
+            <input type="number" min={0} max={100} value={filters.min_score}
+              onChange={(e) => setFilters({ ...filters, min_score: e.target.value })} className="input mt-1 w-full" />
+          </label>
+          <label className="text-xs font-bold">Activity · النشاط
+            <select value={filters.activity} onChange={(e) => setFilters({ ...filters, activity: e.target.value })} className="input mt-1 w-full">
+              <option value="">Any · أي نشاط</option>
+              <option value="power">Power</option><option value="high">High</option>
+              <option value="medium">Medium</option><option value="low">Low</option>
+            </select>
+          </label>
+          <label className="text-xs font-bold">Verified · موثق
+            <select value={filters.verified} onChange={(e) => setFilters({ ...filters, verified: e.target.value })} className="input mt-1 w-full">
+              <option value="">Any · الكل</option><option value="true">Verified only</option><option value="false">Not verified</option>
+            </select>
+          </label>
+          <label className="text-xs font-bold">Min followers · أقل متابعين
+            <input type="number" min={0} value={filters.min_followers}
+              onChange={(e) => setFilters({ ...filters, min_followers: e.target.value })} className="input mt-1 w-full" />
+          </label>
+          <label className="text-xs font-bold">Joined after · انضم بعد
+            <input type="date" value={filters.joined_after}
+              onChange={(e) => setFilters({ ...filters, joined_after: e.target.value })} className="input mt-1 w-full" />
+          </label>
+          <label className="text-xs font-bold">Joined before · انضم قبل
+            <input type="date" value={filters.joined_before}
+              onChange={(e) => setFilters({ ...filters, joined_before: e.target.value })} className="input mt-1 w-full" />
+          </label>
+          <div className="flex items-end gap-2">
+            <button onClick={() => load()} disabled={loading} className="btn-primary flex-1">
+              {loading ? 'Loading…' : `Preview (${report.users.length}) · معاينة`}
+            </button>
+            <button onClick={exportCsv} disabled={exporting || !report.users.length} className="btn-secondary flex-1">
+              {exporting ? 'Exporting…' : '⬇ CSV'}
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h3 className="section-title">Auto segments · شرائح جاهزة</h3>
+        {report.segments.length === 0
+          ? <p className="mt-2 text-sm muted">Segments appear as watch/interaction signals grow · الشرائح هتظهر مع نمو الإشارات</p>
+          : (
+            <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {report.segments.map((segment) => (
+                <button key={segment.key} onClick={() => {
+                  const next = { ...filters, interest: segment.key, min_score: '15' }
+                  setFilters(next); void load(next)
+                }} className="card-hover p-4 text-left">
+                  <p className="font-black">{segment.label}</p>
+                  <p className="mt-2 text-3xl font-black tabular-nums">{fmtCount(segment.size)}</p>
+                  <p className="mt-1 text-xs muted">
+                    users · avg score {segment.avg_score} · engagement {segment.avg_engagement_rate}
+                    {' '}· <span className={segment.growth_pct >= 0 ? 'font-bold text-emerald-600' : 'font-bold text-rose-500'}>
+                      {segment.growth_pct >= 0 ? '▲' : '▼'} {Math.abs(segment.growth_pct)}%
+                    </span>
+                  </p>
+                </button>
+              ))}
+            </div>
+          )}
+      </section>
+
+      {selected && <UserInsightsCard insights={selected} />}
+
+      <section className="card p-4 sm:p-5">
+        <h3 className="section-title">Segment users · مستخدمين الشريحة ({report.users.length})</h3>
+        {report.users.length === 0
+          ? <p className="mt-3 text-sm muted">No users match these filters · مفيش مستخدمين مطابقين</p>
+          : (
+            <ul className="mt-3 divide-y divide-line/60 dark:divide-zinc-800/70">
+              {report.users.slice(0, 100).map((u) => (
+                <li key={u.user.id} className="flex flex-wrap items-center gap-3 py-3">
+                  <Avatar user={u.user} size={42} link />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-bold"><NameWithBadge user={u.user} /></p>
+                    <p className="truncate text-xs muted">
+                      @{u.user.username} · {u.activity_level} · {fmtCount(u.followers)} followers
+                      {u.interests[0] ? ` · ${u.interests[0].label} ${u.interests[0].score}` : ''}
+                    </p>
+                    {!!u.interests.length && (
+                      <p className="mt-1 flex flex-wrap gap-1">
+                        {u.interests.slice(0, 4).map((i) => (
+                          <span key={i.key} className="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] font-bold dark:bg-zinc-800">
+                            {i.key} {i.score}
+                          </span>
+                        ))}
+                      </p>
+                    )}
+                  </div>
+                  <button onClick={() => openUser(u.user.id)} className="btn-secondary !px-3 !py-1.5 !text-xs">
+                    Insights · الاهتمامات
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+      </section>
+    </div>
+  )
+}
+
 export default function Admin() {
   const { user } = useAuth()
   const [searchParams] = useSearchParams()
-  const initialTab = (['overview', 'users', 'verification', 'reports', 'logs'] as Tab[])
+  const initialTab = (['overview', 'users', 'audience', 'verification', 'reports', 'logs'] as Tab[])
     .includes(searchParams.get('tab') as Tab) ? (searchParams.get('tab') as Tab) : 'overview'
   const [tab, setTab] = useState<Tab>(initialTab)
   const [overview, setOverview] = useState<AdminOverview | null>(null)
@@ -279,12 +534,14 @@ export default function Admin() {
   const { toast } = useToast()
 
   const isAdmin = user && ['admin', 'super_admin', 'moderator'].includes(user.role ?? '')
+  const isFullAdmin = user && ['admin', 'super_admin'].includes(user.role ?? '')
 
   const loadTab = async (t: Tab) => {
     setLoading(true)
     try {
       if (t === 'overview') { setOverview(await api.adminOverview()); setLastUpdated(new Date()) }
       if (t === 'users') setUsers(normalizePage<User>(await api.adminUsers(1, showDeleted)).items)
+      if (t === 'audience') { /* AudiencePanel loads its own report */ }
       if (t === 'reports') {
         const [grouped, settings] = await Promise.all([
           api.adminReportsGrouped(reportStatus, reportType),
@@ -338,7 +595,7 @@ export default function Admin() {
   }, [isAdmin, toast])
   useEffect(() => {
     const t = searchParams.get('tab') as Tab | null
-    if (t && ['overview', 'users', 'verification', 'reports', 'logs'].includes(t)) setTab(t)
+    if (t && ['overview', 'users', 'audience', 'verification', 'reports', 'logs'].includes(t)) setTab(t)
   }, [searchParams])
 
   if (!isAdmin) {
@@ -404,6 +661,7 @@ export default function Admin() {
         {([
           ['overview', 'Overview · نظرة عامة', 0],
           ['users', 'Users · المستخدمين', 0],
+          ...(isFullAdmin ? [['audience', 'Audience · الجمهور والاهتمامات', 0] as [Tab, string, number]] : []),
           ['verification', 'Verification · التوثيق', overview?.kpis.verification_pending ?? 0],
           ['reports', 'Reports · البلاغات', overview?.kpis.reports_open ?? 0],
           ['logs', 'Logs · السجل', 0],
@@ -538,6 +796,46 @@ export default function Admin() {
               </section>
             </div>
 
+            {overview.algorithm && (
+              <section className="card animate-card-in overflow-hidden">
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-gradient-to-r from-brand-600 to-fuchsia-600 px-5 py-4 text-white">
+                  <div>
+                    <h2 className="font-black">🤖 Recommendation algorithm · خوارزمية التوصية</h2>
+                    <p className="text-xs text-white/80">For You ranking signals, last 7 days · إشارات ترتيب For You آخر 7 أيام</p>
+                  </div>
+                  <button onClick={() => setTab('audience')} className="rounded-full bg-white px-4 py-2 text-xs font-black text-brand-700">
+                    Audience insights · الجمهور
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-3 lg:grid-cols-6">
+                  {[
+                    ['Watch events', fmtCount(overview.algorithm.watch_events_7d)],
+                    ['Watch minutes', fmtCount(Math.round(overview.algorithm.watch_minutes_7d))],
+                    ['Avg completion', `${Math.round(overview.algorithm.avg_completion_rate * 100)}%`],
+                    ['Skip rate', `${Math.round(overview.algorithm.skip_rate * 100)}%`],
+                    ['Replays', fmtCount(overview.algorithm.replays_7d)],
+                    ['Exploration', `${Math.round(overview.algorithm.exploration_share * 100)}%`],
+                  ].map(([label, value]) => (
+                    <div key={label} className="rounded-2xl bg-surface-2 p-3 dark:bg-zinc-800">
+                      <p className="text-xl font-black tabular-nums">{value}</p>
+                      <p className="text-[11px] font-semibold muted">{label}</p>
+                    </div>
+                  ))}
+                </div>
+                <div className="space-y-2 px-5 pb-5">
+                  {overview.algorithm.top_signals.map((signal) => (
+                    <div key={signal.key} className="flex items-center gap-3 text-sm">
+                      <span className="w-52 shrink-0 truncate font-semibold">{signal.label}</span>
+                      <span className="h-2.5 flex-1 overflow-hidden rounded-full bg-surface-2 dark:bg-zinc-800">
+                        <span className="block h-full rounded-full bg-gradient-to-r from-brand-500 to-fuchsia-500" style={{ width: `${Math.min(100, signal.weight * 3.4)}%` }} />
+                      </span>
+                      <span className="w-10 text-right font-black tabular-nums">{signal.weight}</span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
             <div className="grid gap-4 lg:grid-cols-5">
               <section className="card p-4 sm:p-5 lg:col-span-3">
                 <div className="flex items-center justify-between gap-2">
@@ -610,12 +908,19 @@ export default function Admin() {
                       {!u.is_banned && <button onClick={() => userAction(u, 'ban')} className="rounded-full bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 ring-1 ring-inset ring-rose-100 transition-all hover:bg-rose-100 active:scale-95 dark:bg-rose-950/60 dark:text-rose-300 dark:ring-rose-900/60">Ban · حظر</button>}
                       {(u.is_banned || !u.is_active) && <button onClick={() => userAction(u, 'restore')} className="rounded-full bg-surface-2 px-3 py-1.5 text-xs font-semibold text-ink-2 ring-1 ring-inset ring-line transition-all hover:bg-zinc-200/70 active:scale-95 dark:bg-zinc-800 dark:text-zinc-200 dark:ring-zinc-700">Restore · إعادة تفعيل</button>}
                       <Link to={`/profile/${u.username}`} className="rounded-full bg-surface-2 px-3 py-1.5 text-xs font-semibold text-ink-2 ring-1 ring-inset ring-line transition-all hover:bg-zinc-200/70 active:scale-95 dark:bg-zinc-800 dark:text-zinc-200 dark:ring-zinc-700">Profile · البروفايل</Link>
+                      {isFullAdmin && (
+                        <Link to={`/admin?tab=audience&user=${u.id}`} className="rounded-full bg-fuchsia-50 px-3 py-1.5 text-xs font-semibold text-fuchsia-700 ring-1 ring-inset ring-fuchsia-100 transition-all hover:bg-fuchsia-100 active:scale-95 dark:bg-fuchsia-950/60 dark:text-fuchsia-300 dark:ring-fuchsia-900/60">
+                          🎯 Insights · الاهتمامات
+                        </Link>
+                      )}
                     </div>
                   )}
                 </div>
               ))}
             {users.length === 0 && <EmptyState title="No users · مفيش مستخدمين" />}
           </div>
+        ) : tab === 'audience' && isFullAdmin ? (
+          <AudiencePanel initialUserId={Number(searchParams.get('user')) || undefined} />
         ) : tab === 'verification' ? (
           <div className="mt-6 space-y-4">
             <section className="card p-5">

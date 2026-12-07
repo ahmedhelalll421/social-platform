@@ -436,15 +436,25 @@ export const api = {
     request(`/api/posts/${id}/view`, { method: 'POST', body: { watch_seconds: watchSeconds, completed, replay } }),
 
   // ---- Videos / Reels ----
-  videosForYou: (page = 1) => request<Page<Post>>(`/api/videos/foryou${q({ page })}`).then((d) => normalizePagePosts(d) as Page<Post>),
+  videosForYou: (page = 1, sessionId?: string) => request<Page<Post>>(`/api/videos/foryou${q({ page, session_id: sessionId })}`).then((d) => normalizePagePosts(d) as Page<Post>),
+  watchEvents: (session_id: string, events: unknown[]) => request<{ recorded: number }>('/api/videos/watch-events', { method: 'POST', body: { session_id, events } }),
+  resetInterests: () => request<{ reset: boolean }>('/api/videos/interests/reset', { method: 'POST', body: {} }),
   videosFollowing: (page = 1) => request<Page<Post>>(`/api/videos/following${q({ page })}`).then((d) => normalizePagePosts(d) as Page<Post>),
   videosTrending: (page = 1) => request<Page<Post>>(`/api/videos/trending${q({ page })}`).then((d) => normalizePagePosts(d) as Page<Post>),
 
   // ---- Sounds (TikTok-style reuse) ----
-  soundsTrending: (page = 1) =>
-    request<Page<import('./types').Sound>>(`/api/sounds/trending${q({ page, limit: 30 })}`),
-  soundsSearch: (query: string, page = 1) =>
-    request<Page<import('./types').Sound>>(`/api/sounds/search${q({ q: query, page, limit: 30 })}`),
+  soundsTrending: (page = 1, filters: { category?: string; mood?: string; source_type?: string } = {}) =>
+    request<Page<import('./types').Sound>>(`/api/sounds/trending${q({ page, limit: 30, ...filters })}`),
+  soundsSearch: (query: string, page = 1, filters: { category?: string; mood?: string; source_type?: string } = {}) =>
+    request<Page<import('./types').Sound>>(`/api/sounds/search${q({ q: query, page, limit: 30, ...filters })}`),
+  soundsFavorites: (page = 1) =>
+    request<Page<import('./types').Sound>>(`/api/sounds/favorites${q({ page, limit: 30 })}`),
+  soundCategories: () =>
+    request<{ categories: { key: string; count: number }[]; moods: { key: string; count: number }[] }>('/api/sounds/categories'),
+  favoriteSound: (id: number) =>
+    request<{ favorited: boolean; favorite_count: number }>(`/api/sounds/${id}/favorite`, { method: 'POST', body: {} }),
+  unfavoriteSound: (id: number) =>
+    request<{ favorited: boolean; favorite_count: number }>(`/api/sounds/${id}/favorite`, { method: 'DELETE' }),
   getSound: (id: number, page = 1) =>
     request<{ sound: import('./types').Sound; reels: Page<Post> }>(`/api/sounds/${id}${q({ page, limit: 30 })}`),
 
@@ -563,6 +573,24 @@ export const api = {
   // ---- Admin ----
   adminStats: () => request<AdminStats>('/api/admin/stats'),
   adminOverview: () => request<import('./types').AdminOverview>('/api/admin/overview'),
+  adminAudience: (filters: Record<string, string | number | undefined> = {}) =>
+    request<import('./types').AudienceReport>(`/api/admin/audience${q(filters)}`),
+  adminUserInsights: (id: number) =>
+    request<import('./types').UserInsights>(`/api/admin/users/${id}/insights`),
+  adminAudienceExport: async (filters: Record<string, string | number | undefined> = {}) => {
+    const path = `/api/admin/audience/export${q(filters)}`
+    const run = () => fetch(`${API_BASE}${path}`, {
+      credentials: 'include',
+      headers: {
+        'X-Requested-With': 'XMLHttpRequest',
+        ...(getToken() ? { Authorization: `Bearer ${getToken()}` } : {}),
+      },
+    })
+    let res = await run()
+    if (res.status === 401 && await refreshToken()) res = await run()
+    if (!res.ok) throw new ApiError(res.status, 'export_failed', 'Audience export failed')
+    return res.blob()
+  },
   adminUsers: (page = 1, includeDeleted = false) => request<Page<User>>(`/api/admin/users${q({ page, include_deleted: includeDeleted ? 1 : undefined })}`),
   suspendUser: (id: number) => request(`/api/admin/users/${id}/suspend`, { method: 'POST' }),
   banUser: (id: number) => request(`/api/admin/users/${id}/ban`, { method: 'POST' }),

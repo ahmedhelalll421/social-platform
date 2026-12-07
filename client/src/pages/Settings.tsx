@@ -148,6 +148,37 @@ export default function Settings() {
       </section>
 
       <section className="card p-5 sm:p-6">
+        <h2 className="section-title">Recommendations & ads privacy · خصوصية التوصيات والإعلانات</h2>
+        <p className="mt-2 text-sm leading-relaxed muted">
+          We use only your activity inside this app — watch time, completion, likes, comments, shares, saves,
+          follows, searches, hashtags, sounds and groups — to rank For You reels and build internal audience
+          reports for future ads. This data is not sold or shared externally. Turning this off excludes you
+          from audience segments/exports and makes For You non-personalized.
+          <span className="mt-1 block">
+            بنستخدم نشاطك جوه التطبيق بس لترتيب الريلز وتقارير جمهور داخلية لإعلانات مستقبلية.
+            البيانات مش بتتباع ولا بتتشارك بره. إيقافها بيستبعدك من الشرائح والتصدير وبيخلي For You غير مخصص.
+          </span>
+        </p>
+        <label className="mt-2 flex cursor-pointer items-center justify-between gap-3 py-3 text-sm">
+          <span className="font-medium">Personalized recommendations & ads · توصيات وإعلانات مخصصة</span>
+          <input type="checkbox"
+            checked={settings?.personalized_ads !== false && settings?.personalized_ads !== 0}
+            onChange={(e) => update({ personalized_ads: e.target.checked })}
+            className="relative h-6 w-11 shrink-0 cursor-pointer appearance-none rounded-full bg-zinc-300 transition-colors duration-200 checked:bg-brand-600 dark:bg-zinc-700 dark:checked:bg-brand-500 after:absolute after:left-0.5 after:top-0.5 after:h-5 after:w-5 after:rounded-full after:bg-white after:shadow after:transition-transform after:duration-200 checked:after:translate-x-5" />
+        </label>
+        <button className="btn-secondary" onClick={async () => {
+          try {
+            await api.resetInterests()
+            toast('Interests reset · اتصفّرت اهتماماتك، الخوارزمية هتتعلم من جديد', 'success')
+          } catch (e) {
+            toast(e instanceof Error ? e.message : 'Reset failed', 'error')
+          }
+        }}>
+          Reset my interests · صفّر اهتماماتي
+        </button>
+      </section>
+
+      <section className="card p-5 sm:p-6">
         <h2 className="section-title">Notifications</h2>
         <div className="mt-2 divide-y divide-line/70 dark:divide-zinc-800">
           {notifyRow('notify_follow', 'New followers')}

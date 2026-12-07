@@ -222,7 +222,7 @@ function extractMentionUsernames(caption) {
  * group_id (and optionally is_announcement); feed posts leave them null.
  * Returns the created post id.
  */
-async function createPostRecord({ userId, username, caption, visibility, location, is_draft, group_id, is_announcement, files, sound_id, allow_comments, allow_duet, edit_meta }) {
+async function createPostRecord({ userId, username, caption, visibility, location, is_draft, group_id, is_announcement, files, voiceover_file, sound_id, allow_comments, allow_duet, edit_meta }) {
   const kinds = (files || []).map((f) => kindOf(f.mimetype));
   let media_type = 'text';
   if (kinds.length) {
@@ -240,6 +240,7 @@ async function createPostRecord({ userId, username, caption, visibility, locatio
     soundId = sound.id;
   }
   const cleanEditMeta = soundsSvc.sanitizeEditMeta(edit_meta);
+  if (cleanEditMeta && voiceover_file) cleanEditMeta.voiceover_url = publicUrlFor(voiceover_file);
   const post = await prisma.post.create({
     data: {
       user_id: userId,
@@ -265,7 +266,8 @@ async function createPostRecord({ userId, username, caption, visibility, locatio
   // (services/jobs.js) when REDIS_URL is set; without Redis the queue
   // falls back to the same direct fire-and-forget call.
   const { enqueueTranscodeMedia } = require('../services/jobs');
-  for (const file of files || []) {
+  const allFiles = [...(files || []), ...(voiceover_file ? [voiceover_file] : [])];
+  for (const file of allFiles) {
     const kind = kindOf(file.mimetype);
     const media = await prisma.media.create({
       data: {
@@ -294,6 +296,7 @@ async function createPostRecord({ userId, username, caption, visibility, locatio
         videoUrl: publicUrlFor(videoFile),
         thumbnailUrl: null,
         duration: (videoFile.cloudMeta && videoFile.cloudMeta.duration) || null,
+        caption,
       }).catch(() => { /* sound registration is best-effort */ });
     }
   }
@@ -319,7 +322,7 @@ async function createPostRecord({ userId, username, caption, visibility, locatio
 router.post(
   '/',
   requireAuth,
-  upload.array('media', 10),
+  upload.fields([{ name: 'media', maxCount: 10 }, { name: 'voiceover', maxCount: 1 }]),
   enforceKindLimits,
   checkImageMagic,
   persistUploads,
@@ -334,7 +337,7 @@ router.post(
         .transform((v) => v !== false && v !== 'false'),
       allow_duet: z.union([z.boolean(), z.enum(['true', 'false'])]).optional()
         .transform((v) => v !== false && v !== 'false'),
-      edit_meta: z.string().max(8000).optional(),
+      edit_meta: z.string().max(40000).optional(),
     })
   ),
   async (req, res, next) => {
@@ -347,7 +350,8 @@ router.post(
         visibility,
         location,
         is_draft,
-        files: req.files || [],
+        files: (req.files && req.files.media) || [],
+        voiceover_file: req.files && req.files.voiceover ? req.files.voiceover[0] : null,
         sound_id,
         allow_comments,
         allow_duet,

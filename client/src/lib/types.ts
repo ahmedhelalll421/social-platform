@@ -45,29 +45,77 @@ export interface Sound {
   source_post_id?: number | null
   creator?: User | null
   usage_count: number
+  category?: string
+  mood?: string | null
+  tags?: string[]
+  source_type?: string
+  license?: string | null
+  attribution?: string | null
+  is_generated?: boolean
+  favorite_count?: number
+  is_favorited?: boolean
+  recent_uses_24h?: number
+  recent_uses_7d?: number
+  recent_views_7d?: number
+  velocity_score?: number
+  rising?: boolean
+  rank?: number | null
+  next_milestone?: number | null
   is_original?: boolean
   is_original_for_post?: boolean
   created_at?: string
 }
 
 export interface ReelOverlay {
-  type: 'text' | 'sticker'
+  type: 'text' | 'sticker' | 'gif'
   text: string
+  url?: string | null
   x: number
   y: number
   size: number
   color: string
+  background?: string | null
+  font?: string
+  animation?: string
+  start?: number
+  end?: number | null
 }
 
-export interface ReelEditMeta {
+export interface ReelClipMeta {
+  media_index: number
   trim_start: number
   trim_end: number | null
   speed: number
+  transition: string
   filter: string
+}
+
+export interface ReelDrawingPath {
+  color: string
+  width: number
+  points: { x: number; y: number }[]
+}
+
+export interface ReelEditMeta {
+  version?: number
+  trim_start: number
+  trim_end: number | null
+  speed: number
+  speed_ramp?: { from: number; to: number } | null
+  filter: string
+  effect?: string
+  beauty?: number
+  zoom?: number
   overlays: ReelOverlay[]
+  clips?: ReelClipMeta[]
+  drawing?: ReelDrawingPath[]
   sound_volume: number
   original_volume: number
+  voiceover_url?: string | null
+  voiceover_volume?: number
+  voice_effect?: string
   cover_time: number | null
+  cover_text?: string
 }
 
 export interface MediaItem {
@@ -153,6 +201,8 @@ export interface Post {
   allow_comments?: boolean
   allow_duet?: boolean
   edit_meta?: ReelEditMeta | null
+  score?: number
+  recommendation_reasons?: { code: string; label: string }[]
   created_at: string
   updated_at?: string
 }
@@ -371,6 +421,15 @@ export interface AdminOverview {
     author?: User | null; image_url?: string | null
   }[]
   recent_activity: AuditLog[]
+  algorithm?: {
+    watch_events_7d: number
+    avg_completion_rate: number
+    skip_rate: number
+    replays_7d: number
+    watch_minutes_7d: number
+    exploration_share: number
+    top_signals: { key: string; label: string; weight: number }[]
+  }
   health: { api: string; db: string; uptime_seconds: number; time: string }
 }
 
@@ -415,6 +474,8 @@ export interface UserSettings {
   notify_message?: number
   notify_group?: number
   show_online_status?: boolean | number
+  personalized_ads?: boolean | number
+  interests_reset_at?: string | null
 }
 
 export interface ApiErrorShape {
@@ -469,4 +530,52 @@ export interface GifPage {
   total: number
   offset: number
   count: number
+}
+
+
+export interface InterestScore {
+  key: string
+  label: string
+  score: number
+  raw_score: number
+  recent_score: number
+  prior_score: number
+  trend: string
+}
+
+export interface UserInsights {
+  user: User
+  opted_out: boolean
+  personalized_ads: boolean
+  followers: number
+  following: number
+  posts: number
+  joined_at: string
+  interests: InterestScore[]
+  matched_interest?: InterestScore
+  activity_level: string
+  activity_score?: number
+  best_times: { hour: number; label: string; score: number }[]
+  engagement: {
+    watch_events?: number; watch_minutes?: number; avg_completion_rate?: number
+    replay_count?: number; skip_rate?: number; likes?: number; comments?: number
+    shares?: number; saves?: number; searches?: number; engagement_rate?: number
+  }
+  content_types: { reels: number; posts: number; stories: number }
+  language: string
+  language_mix: { arabic: number; english: number }
+  top_hashtags: { tag: string; score: number }[]
+  top_sounds: { id: number; title: string; category?: string; mood?: string | null; score: number }[]
+  top_authors: (User & { score: number })[]
+}
+
+export interface AudienceReport {
+  total_users_scanned: number
+  eligible_users: number
+  segments: {
+    key: string; label: string; size: number; growth_pct: number
+    avg_engagement_rate: number; avg_score: number
+  }[]
+  users: UserInsights[]
+  taxonomy: { key: string; label: string }[]
 }

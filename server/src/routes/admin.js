@@ -14,6 +14,7 @@ const { disconnectSessionSockets } = require('../socket');
 const { createNotification } = require('../services/notifications');
 const { groupedReports, setTargetHidden, autoHideThreshold } = require('../services/reports');
 const { TRIAL_DAYS, DAY_MS } = require('../services/verificationTrial');
+const { getAudience, getUserInsights, publicInsights } = require('../services/interests');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -214,6 +215,32 @@ router.get('/overview', readOnly, asyncHandler(async (req, res) => {
     verification,
     top_content: topContent,
     recent_activity: activity,
+    algorithm: await (async () => {
+      const rows = await db.reelWatchEvent.findMany({
+        where: { created_at: { gte: weekAgo } },
+        select: { completion_rate: true, skipped: true, replay_count: true, watch_seconds: true, post: { select: { view_count: true } } },
+        take: 5000,
+      }).catch(() => []);
+      const avg = rows.length ? rows.reduce((a, r) => a + Math.min(1, r.completion_rate || 0), 0) / rows.length : 0;
+      return {
+        watch_events_7d: rows.length,
+        avg_completion_rate: Number(avg.toFixed(3)),
+        skip_rate: rows.length ? Number((rows.filter((r) => r.skipped).length / rows.length).toFixed(3)) : 0,
+        replays_7d: rows.reduce((a, r) => a + (r.replay_count || 0), 0),
+        watch_minutes_7d: Number((rows.reduce((a, r) => a + (r.watch_seconds || 0), 0) / 60).toFixed(1)),
+        exploration_share: rows.length
+          ? Number((rows.filter((r) => (r.post?.view_count || 0) < 25).length / rows.length).toFixed(3)) : 0,
+        top_signals: [
+          { key: 'completion', label: 'Completion · الإكمال', weight: 27 },
+          { key: 'interest', label: 'Interest affinity · الاهتمامات', weight: 16 },
+          { key: 'watch_ratio', label: 'Watch ratio · نسبة المشاهدة', weight: 12 },
+          { key: 'author', label: 'Author affinity · صانع المحتوى', weight: 10 },
+          { key: 'likes', label: 'Likes · الإعجاب', weight: 10 },
+          { key: 'freshness', label: 'Freshness · الحداثة', weight: 9 },
+          { key: 'shares_saves', label: 'Shares + saves · مشاركة وحفظ', weight: 16 },
+        ],
+      };
+    })(),
     health: { api: 'ok', db: dbOk ? 'ok' : 'error', uptime_seconds: Math.round(process.uptime()), time: nowIso() },
   });
 }));
@@ -637,6 +664,64 @@ router.get('/audit-logs', moderator, asyncHandler(async (req, res) => {
   const items = [];
   for (const r of rows) items.push(await enrichLog(db, r));
   return paginated(res, items, total, page, limit);
+}));
+
+
+// ---------------------------------------------------------------- audience insights
+// Admin/super_admin only. Viewing and exporting are audit-logged; users who
+// opted out of personalized ads/interests are excluded by the service.
+router.get('/audience', adminOnly, asyncHandler(async (req, res) => {
+  const db = getDb();
+  const filters = {
+    interest: req.query.interest || '',
+    min_score: req.query.min_score || '',
+    activity: req.query.activity || '',
+    verified: req.query.verified || '',
+    min_followers: req.query.min_followers || '',
+    joined_after: req.query.joined_after || '',
+    joined_before: req.query.joined_before || '',
+  };
+  const audience = await getAudience(filters);
+  await audit(db, req.user.id, 'admin.audience.view', { filters, eligible: audience.eligible_users }, req.ip);
+  return res.json(audience);
+}));
+
+router.get('/users/:id/insights', adminOnly, asyncHandler(async (req, res) => {
+  const db = getDb();
+  const id = parseId(req.params.id);
+  if (!id) return fail(res, 400, 'bad_request', 'Invalid user id');
+  const insights = await getUserInsights(id);
+  if (!insights) return fail(res, 404, 'not_found', 'User not found');
+  await audit(db, req.user.id, 'admin.user_insights.view', { target_user_id: id }, req.ip);
+  return res.json(publicInsights(insights));
+}));
+
+router.get('/audience/export', adminOnly, asyncHandler(async (req, res) => {
+  const db = getDb();
+  const filters = {
+    interest: req.query.interest || '',
+    min_score: req.query.min_score || '',
+    activity: req.query.activity || '',
+    verified: req.query.verified || '',
+    min_followers: req.query.min_followers || '',
+    joined_after: req.query.joined_after || '',
+    joined_before: req.query.joined_before || '',
+  };
+  const audience = await getAudience(filters);
+  await audit(db, req.user.id, 'admin.audience.export', { filters, rows: audience.users.length }, req.ip);
+  const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const lines = [['username', 'display_name', 'interests', 'activity_level', 'followers', 'verified', 'joined_at'].join(',')];
+  for (const u of audience.users) {
+    lines.push([
+      esc(u.user.username), esc(u.user.display_name),
+      esc(u.interests.map((i) => `${i.key}:${i.score}`).join('; ')),
+      esc(u.activity_level), u.followers, u.user.is_verified ? 'yes' : 'no',
+      esc(u.joined_at),
+    ].join(','));
+  }
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="audience-segment.csv"');
+  return res.send(`\ufeff${lines.join('\n')}`);
 }));
 
 module.exports = router;

@@ -7,6 +7,7 @@ import { Avatar, EmptyState, ErrorState, Spinner, VerifiedBadge, fmtCount } from
 import { IconChevronLeft, IconHeartFilled, IconPlay } from '../components/icons'
 import { coverPoster } from '../lib/reelEdit'
 import { useReelViewer } from '../components/ReelViewer'
+import { isGeneratedSound, stopGeneratedPreview, toggleGeneratedPreview } from '../lib/generatedSound'
 
 /** TikTok-style sound page: identity, creator, usage, reels grid. */
 export default function SoundPage() {
@@ -39,11 +40,28 @@ export default function SoundPage() {
 
   useEffect(() => { load(1, false) }, [id]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  useEffect(() => () => stopGeneratedPreview(), [])
   const togglePlay = () => {
+    if (sound && isGeneratedSound(sound.audio_url)) {
+      setPlaying(toggleGeneratedPreview(sound.audio_url))
+      return
+    }
     const a = audioRef.current
     if (!a) return
     if (playing) { a.pause(); setPlaying(false) }
     else a.play().then(() => setPlaying(true)).catch(() => toast('Could not play sound · مش قادر أشغّل الصوت', 'error'))
+  }
+  const toggleFavorite = async () => {
+    if (!sound) return
+    const next = !sound.is_favorited
+    setSound({ ...sound, is_favorited: next, favorite_count: Math.max(0, (sound.favorite_count || 0) + (next ? 1 : -1)) })
+    try {
+      if (next) await api.favoriteSound(sound.id)
+      else await api.unfavoriteSound(sound.id)
+    } catch {
+      toast('Could not update favorites · مقدرتش أحدّث المفضلة', 'error')
+      load(1, false)
+    }
   }
 
   if (loading && !sound) return <Spinner label="Loading sound…" />
@@ -70,8 +88,10 @@ export default function SoundPage() {
             {playing ? <span className="text-xl font-bold">❚❚</span> : <IconPlay size={30} />}
           </span>
         </button>
-        <audio ref={audioRef} src={mediaUrl(sound.audio_url)} loop preload="metadata"
-          onPause={() => setPlaying(false)} onPlay={() => setPlaying(true)} />
+        {!isGeneratedSound(sound.audio_url) && (
+          <audio ref={audioRef} src={mediaUrl(sound.audio_url)} loop preload="metadata"
+            onPause={() => setPlaying(false)} onPlay={() => setPlaying(true)} />
+        )}
         <div className="min-w-0 flex-1">
           <h1 className="break-words text-xl font-extrabold leading-snug tracking-tight">{sound.title}</h1>
           {sound.creator && (
@@ -85,13 +105,29 @@ export default function SoundPage() {
             {fmtCount(sound.usage_count)} videos · فيديو بيستخدم الصوت ده
             {sound.duration ? ` · ${Math.round(sound.duration)}s` : ''}
           </p>
+          <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] font-bold">
+            {sound.rising && <span className="rounded-full bg-rose-500 px-2.5 py-1 text-white">↗ Rising · صاعد</span>}
+            {sound.is_generated && <span className="rounded-full bg-emerald-500 px-2.5 py-1 text-white">Royalty-free generated loop</span>}
+            {sound.category && <span className="rounded-full bg-surface-2 px-2.5 py-1 capitalize dark:bg-zinc-800">{sound.category}</span>}
+            {sound.mood && <span className="rounded-full bg-surface-2 px-2.5 py-1 capitalize dark:bg-zinc-800">{sound.mood}</span>}
+            {!!sound.recent_uses_7d && <span className="rounded-full bg-surface-2 px-2.5 py-1 dark:bg-zinc-800">{sound.recent_uses_7d} uses this week</span>}
+            {!!sound.recent_views_7d && <span className="rounded-full bg-surface-2 px-2.5 py-1 dark:bg-zinc-800">{fmtCount(sound.recent_views_7d)} views this week</span>}
+            {sound.next_milestone && <span className="rounded-full bg-surface-2 px-2.5 py-1 dark:bg-zinc-800">Next milestone {fmtCount(sound.next_milestone)}</span>}
+          </div>
+          {sound.license && <p className="mt-2 text-xs faint">{sound.license}{sound.attribution ? ` · ${sound.attribution}` : ''}</p>}
         </div>
       </div>
 
-      <button onClick={() => navigate(`/studio?sound=${sound.id}`)}
-        className="mt-5 w-full rounded-full bg-rose-500 py-3.5 text-[15px] font-bold text-white shadow-lg transition-all hover:bg-rose-600 active:scale-[0.98]">
-        ♪ Use this sound · استخدم الصوت ده
-      </button>
+      <div className="mt-5 flex gap-2">
+        <button onClick={() => navigate(`/studio?sound=${sound.id}`)}
+          className="flex-1 rounded-full bg-rose-500 py-3.5 text-[15px] font-bold text-white shadow-lg transition-all hover:bg-rose-600 active:scale-[0.98]">
+          ♪ Use this sound · استخدم الصوت ده
+        </button>
+        <button onClick={toggleFavorite} aria-label={sound.is_favorited ? 'Remove saved sound' : 'Save sound'}
+          className={`rounded-full px-5 py-3.5 text-[15px] font-bold shadow-lg transition-all active:scale-[0.98] ${sound.is_favorited ? 'bg-rose-100 text-rose-600 dark:bg-rose-950/60' : 'bg-surface-2 text-ink dark:bg-zinc-800 dark:text-zinc-100'}`}>
+          {sound.is_favorited ? '♥ Saved' : '♡ Save'} {sound.favorite_count ? fmtCount(sound.favorite_count) : ''}
+        </button>
+      </div>
 
       <h2 className="mt-6 text-sm font-bold">Videos using this sound · فيديوهات بتستخدم الصوت</h2>
       {reels.length === 0 ? (

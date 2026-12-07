@@ -4,6 +4,7 @@ import { api } from '../lib/api'
 import type { Post } from '../lib/types'
 import { EmptyState, ErrorState, Spinner, normalizePage } from '../components/ui'
 import { ReelCard, ReelCommentsSheet } from '../components/ReelViewer'
+import { flushWatchEvents, reelSessionId } from '../lib/watchEvents'
 
 type Tab = 'foryou' | 'following' | 'trending'
 
@@ -20,7 +21,7 @@ export default function Reels() {
   const containerRef = useRef<HTMLDivElement>(null)
 
   const fetchPage = useCallback(async (t: Tab, p: number) => {
-    if (t === 'foryou') return api.videosForYou(p)
+    if (t === 'foryou') return api.videosForYou(p, reelSessionId())
     if (t === 'following') return api.videosFollowing(p)
     return api.videosTrending(p)
   }, [])
@@ -30,7 +31,11 @@ export default function Reels() {
     try {
       const data = await fetchPage(t, p)
       const { items, hasMore: more } = normalizePage<Post>(data)
-      setPosts((prev) => append ? [...prev, ...items] : items)
+      setPosts((prev) => {
+        if (!append) return items
+        const seen = new Set(prev.map((x) => x.id))
+        return [...prev, ...items.filter((x) => !seen.has(x.id))]
+      })
       setHasMore(more)
       setPage(p)
       setError('')
@@ -39,6 +44,7 @@ export default function Reels() {
   }, [fetchPage])
 
   useEffect(() => { load(tab, 1, false); setActiveIdx(0) }, [tab, load])
+  useEffect(() => () => { void flushWatchEvents() }, [])
 
   // IntersectionObserver: autoplay the visible reel
   useEffect(() => {

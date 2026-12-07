@@ -1,7 +1,6 @@
-// Sounds — TikTok-style reusable audio.
-// GET /sounds/trending        most-used sounds (studio picker)
-// GET /sounds/search?q=       search by title / creator username
-// GET /sounds/:id             sound page: identity + reels using it
+// Sounds — reusable original audio + generated royalty-free loops.
+// Trending rank uses recent usage velocity + recent views + favorites,
+// not lifetime usage alone.
 'use strict';
 
 const express = require('express');
@@ -13,60 +12,179 @@ const { authorSummary } = require('../utils/users');
 
 const router = express.Router();
 router.use(requireAuth);
+const MILESTONES = [10, 50, 100, 500, 1000, 5000, 10000, 50000, 100000];
 
-async function withUsage(sounds) {
-  if (!sounds.length) return [];
-  const counts = await prisma.post.groupBy({
-    by: ['sound_id'],
-    where: { sound_id: { in: sounds.map((s) => s.id) }, is_draft: false, moderation_hidden: false },
-    _count: { sound_id: true },
+async function soundMetrics(sounds, viewerId) {
+  if (!sounds.length) return new Map();
+  const ids = sounds.map((s) => s.id);
+  const now = Date.now();
+  const dayAgo = new Date(now - 86400000);
+  const weekAgo = new Date(now - 7 * 86400000);
+  const twoWeeksAgo = new Date(now - 14 * 86400000);
+  const postWhere = { sound_id: { in: ids }, is_draft: false, moderation_hidden: false };
+  const groupPosts = (extra) => prisma.post.groupBy({
+    by: ['sound_id'], where: { ...postWhere, ...extra }, _count: { sound_id: true },
   });
-  const map = new Map(counts.map((c) => [c.sound_id, c._count.sound_id]));
-  return Promise.all(sounds.map((s) => serializeSound(s, map.get(s.id) || 0)));
+  const [total, recent24, recent7, prior7, favorites, myFavorites, soundPosts] = await Promise.all([
+    groupPosts({}),
+    groupPosts({ created_at: { gte: dayAgo } }),
+    groupPosts({ created_at: { gte: weekAgo } }),
+    groupPosts({ created_at: { gte: twoWeeksAgo, lt: weekAgo } }),
+    prisma.soundFavorite.groupBy({ by: ['sound_id'], where: { sound_id: { in: ids } }, _count: { sound_id: true } }).catch(() => []),
+    prisma.soundFavorite.findMany({ where: { user_id: viewerId, sound_id: { in: ids } }, select: { sound_id: true } }).catch(() => []),
+    prisma.post.findMany({ where: postWhere, select: { id: true, sound_id: true, view_count: true } }),
+  ]);
+  const toMap = (rows) => new Map(rows.map((r) => [r.sound_id, r._count.sound_id]));
+  const totalMap = toMap(total); const r24 = toMap(recent24); const r7 = toMap(recent7);
+  const prior = toMap(prior7); const fav = toMap(favorites);
+  const mine = new Set(myFavorites.map((r) => r.sound_id));
+  const postToSound = new Map(soundPosts.map((p) => [p.id, p.sound_id]));
+  const recentViews = new Map();
+  if (soundPosts.length) {
+    const watch = await prisma.reelWatchEvent.groupBy({
+      by: ['post_id'],
+      where: { post_id: { in: soundPosts.map((p) => p.id) }, created_at: { gte: weekAgo } },
+      _count: { _all: true },
+    }).catch(() => []);
+    for (const row of watch) {
+      const soundId = postToSound.get(row.post_id);
+      recentViews.set(soundId, (recentViews.get(soundId) || 0) + row._count._all);
+    }
+  }
+  return new Map(sounds.map((sound) => {
+    const usage = totalMap.get(sound.id) || 0;
+    const uses24 = r24.get(sound.id) || 0;
+    const uses7 = r7.get(sound.id) || 0;
+    const priorUses = prior.get(sound.id) || 0;
+    const views7 = recentViews.get(sound.id) || 0;
+    const favoriteCount = fav.get(sound.id) || 0;
+    const velocity = uses24 * 5 + uses7 * 2 + Math.log1p(views7) * 2
+      + favoriteCount * 1.5 - priorUses * 0.45
+      + (sound.source_type === 'generated' ? 0.35 : 0);
+    return [sound.id, {
+      usage,
+      recent_uses_24h: uses24,
+      recent_uses_7d: uses7,
+      recent_views_7d: views7,
+      favorite_count: favoriteCount,
+      is_favorited: mine.has(sound.id),
+      velocity_score: Number(velocity.toFixed(3)),
+      rising: uses24 >= 2 || (uses7 >= 3 && uses7 > priorUses * 1.5),
+      next_milestone: MILESTONES.find((m) => usage < m) || null,
+    }];
+  }));
 }
 
-// GET /sounds/trending — by usage count desc, then newest.
-router.get('/trending', asyncHandler(async (req, res) => {
-  const { page, limit, offset } = pagination(req);
-  const grouped = await prisma.post.groupBy({
-    by: ['sound_id'],
-    where: { sound_id: { not: null }, is_draft: false, moderation_hidden: false },
-    _count: { sound_id: true },
-    orderBy: { _count: { sound_id: 'desc' } },
-    take: 200,
+async function serializeWithMetrics(sounds, viewerId, ranked = false) {
+  const metrics = await soundMetrics(sounds, viewerId);
+  const rows = await Promise.all(sounds.map((sound, index) => {
+    const m = metrics.get(sound.id) || {};
+    return serializeSound(sound, m.usage || 0, { ...m, rank: ranked ? index + 1 : null });
+  }));
+  return { rows, metrics };
+}
+
+function soundWhere(req) {
+  const where = {};
+  if (req.query.category) where.category = String(req.query.category).slice(0, 40);
+  if (req.query.mood) where.mood = String(req.query.mood).slice(0, 40);
+  if (req.query.source_type) where.source_type = String(req.query.source_type).slice(0, 40);
+  return where;
+}
+
+router.get('/categories', asyncHandler(async (req, res) => {
+  const [categories, moods] = await Promise.all([
+    prisma.sound.groupBy({ by: ['category'], _count: { _all: true } }),
+    prisma.sound.groupBy({ by: ['mood'], where: { mood: { not: null } }, _count: { _all: true } }),
+  ]);
+  return res.json({
+    categories: categories.map((r) => ({ key: r.category, count: r._count._all })),
+    moods: moods.map((r) => ({ key: r.mood, count: r._count._all })),
   });
-  const ids = grouped.map((g) => g.sound_id);
-  const rows = ids.length
-    ? await prisma.sound.findMany({ where: { id: { in: ids } } })
-    : [];
-  const byId = new Map(rows.map((r) => [r.id, r]));
-  const ordered = ids.map((id) => byId.get(id)).filter(Boolean);
-  const total = ordered.length;
-  const items = await withUsage(ordered.slice(offset, offset + limit));
-  return paginated(res, items, total, page, limit);
 }));
 
-// GET /sounds/search?q=
-router.get('/search', asyncHandler(async (req, res) => {
-  const q = String(req.query.q || '').trim();
+router.get('/favorites', asyncHandler(async (req, res) => {
   const { page, limit, offset } = pagination(req);
-  if (!q) return paginated(res, [], 0, page, limit);
-  const where = {
-    OR: [
-      { title: { contains: q, mode: 'insensitive' } },
-      { creator: { username: { contains: q.replace(/^@/, ''), mode: 'insensitive' } } },
-      { creator: { display_name: { contains: q, mode: 'insensitive' } } },
-    ],
-  };
+  const where = { favorites: { some: { user_id: req.user.id } }, ...soundWhere(req) };
   const [total, rows] = await Promise.all([
     prisma.sound.count({ where }),
     prisma.sound.findMany({ where, orderBy: { created_at: 'desc' }, take: limit, skip: offset }),
   ]);
-  return paginated(res, await withUsage(rows), total, page, limit);
+  const { rows: items } = await serializeWithMetrics(rows, req.user.id);
+  return paginated(res, items, total, page, limit);
 }));
 
-// GET /sounds/:id — sound page payload + grid of reels using it
-// (only reels the viewer may see; blocked authors excluded).
+router.get('/trending', asyncHandler(async (req, res) => {
+  const { page, limit, offset } = pagination(req);
+  const rows = await prisma.sound.findMany({
+    where: soundWhere(req),
+    orderBy: { created_at: 'desc' },
+    take: 300,
+  });
+  const metrics = await soundMetrics(rows, req.user.id);
+  const ordered = [...rows].sort((a, b) => {
+    const ma = metrics.get(a.id); const mb = metrics.get(b.id);
+    return (mb.velocity_score - ma.velocity_score)
+      || (mb.usage - ma.usage)
+      || (new Date(b.created_at) - new Date(a.created_at));
+  });
+  const pageRows = ordered.slice(offset, offset + limit);
+  const items = await Promise.all(pageRows.map((sound, index) => {
+    const m = metrics.get(sound.id);
+    return serializeSound(sound, m.usage, { ...m, rank: offset + index + 1 });
+  }));
+  return paginated(res, items, ordered.length, page, limit);
+}));
+
+router.get('/search', asyncHandler(async (req, res) => {
+  const q = String(req.query.q || '').trim();
+  const { page, limit, offset } = pagination(req);
+  const where = {
+    ...soundWhere(req),
+    ...(q ? {
+      OR: [
+        { title: { contains: q, mode: 'insensitive' } },
+        { category: { contains: q, mode: 'insensitive' } },
+        { mood: { contains: q, mode: 'insensitive' } },
+        { tags: { contains: q, mode: 'insensitive' } },
+        { creator: { username: { contains: q.replace(/^@/, ''), mode: 'insensitive' } } },
+        { creator: { display_name: { contains: q, mode: 'insensitive' } } },
+      ],
+    } : {}),
+  };
+  const rows = await prisma.sound.findMany({ where, orderBy: { created_at: 'desc' }, take: 300 });
+  const metrics = await soundMetrics(rows, req.user.id);
+  const ordered = [...rows].sort((a, b) => metrics.get(b.id).velocity_score - metrics.get(a.id).velocity_score);
+  const pageRows = ordered.slice(offset, offset + limit);
+  const items = await Promise.all(pageRows.map((sound) => {
+    const m = metrics.get(sound.id);
+    return serializeSound(sound, m.usage, m);
+  }));
+  return paginated(res, items, ordered.length, page, limit);
+}));
+
+router.post('/:id/favorite', asyncHandler(async (req, res) => {
+  const id = parseId(req.params.id);
+  if (!id) return fail(res, 400, 'bad_request', 'Invalid sound id');
+  const sound = await prisma.sound.findUnique({ where: { id }, select: { id: true } });
+  if (!sound) return fail(res, 404, 'not_found', 'Sound not found');
+  await prisma.soundFavorite.upsert({
+    where: { user_id_sound_id: { user_id: req.user.id, sound_id: id } },
+    update: {},
+    create: { user_id: req.user.id, sound_id: id },
+  });
+  const count = await prisma.soundFavorite.count({ where: { sound_id: id } });
+  return res.json({ favorited: true, favorite_count: count });
+}));
+
+router.delete('/:id/favorite', asyncHandler(async (req, res) => {
+  const id = parseId(req.params.id);
+  if (!id) return fail(res, 400, 'bad_request', 'Invalid sound id');
+  await prisma.soundFavorite.deleteMany({ where: { user_id: req.user.id, sound_id: id } });
+  const count = await prisma.soundFavorite.count({ where: { sound_id: id } });
+  return res.json({ favorited: false, favorite_count: count });
+}));
+
 router.get('/:id', asyncHandler(async (req, res) => {
   const id = parseId(req.params.id);
   if (!id) return fail(res, 400, 'bad_request', 'Invalid sound id');
@@ -75,14 +193,10 @@ router.get('/:id', asyncHandler(async (req, res) => {
   const { page, limit, offset } = pagination(req);
   const posts = await prisma.post.findMany({
     where: {
-      sound_id: id,
-      media_type: 'video',
-      is_draft: false,
-      moderation_hidden: false,
+      sound_id: id, media_type: 'video', is_draft: false, moderation_hidden: false,
       author: { is_active: true, is_banned: false, deleted_at: null },
     },
-    orderBy: { created_at: 'desc' },
-    take: 200,
+    orderBy: { created_at: 'desc' }, take: 200,
   });
   const visible = [];
   for (const p of posts) {
@@ -90,9 +204,8 @@ router.get('/:id', asyncHandler(async (req, res) => {
       visible.push(p);
     }
   }
-  const pagePosts = visible.slice(offset, offset + limit);
   const reels = [];
-  for (const p of pagePosts) {
+  for (const p of visible.slice(offset, offset + limit)) {
     const [author, media, likes, comments] = await Promise.all([
       prisma.user.findUnique({
         where: { id: p.user_id },
@@ -107,28 +220,16 @@ router.get('/:id', asyncHandler(async (req, res) => {
       prisma.comment.count({ where: { post_id: p.id } }),
     ]);
     reels.push({
-      id: p.id,
-      user_id: p.user_id,
-      caption: p.caption,
-      media_type: p.media_type,
-      visibility: p.visibility,
-      view_count: p.view_count,
-      like_count: likes,
-      comment_count: comments,
-      author: authorSummary(author),
-      media,
-      created_at: p.created_at,
+      id: p.id, user_id: p.user_id, caption: p.caption, media_type: p.media_type,
+      visibility: p.visibility, view_count: p.view_count, like_count: likes,
+      comment_count: comments, author: authorSummary(author), media, created_at: p.created_at,
     });
   }
+  const metrics = await soundMetrics([sound], req.user.id);
+  const m = metrics.get(sound.id);
   return res.json({
-    sound: await serializeSound(sound, visible.length),
-    reels: {
-      items: reels,
-      page,
-      limit,
-      total: visible.length,
-      hasMore: page * limit < visible.length,
-    },
+    sound: await serializeSound(sound, visible.length, m),
+    reels: { items: reels, page, limit, total: visible.length, hasMore: page * limit < visible.length },
   });
 }));
 

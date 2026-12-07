@@ -191,6 +191,7 @@ router.patch(
       notify_message: z.boolean().optional(),
       notify_group: z.boolean().optional(),
       show_online_status: z.boolean().optional(),
+      personalized_ads: z.boolean().optional(),
     })
   ),
   async (req, res, next) => {

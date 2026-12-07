@@ -117,6 +117,9 @@ model User {
   verification_requests    VerificationRequest[] @relation("VerificationRequester")
   verification_reviews     VerificationRequest[] @relation("VerificationReviewer")
   sounds_created           Sound[] @relation("SoundCreator")
+  sound_favorites          SoundFavorite[]
+  reel_watch_events        ReelWatchEvent[]
+  search_events            SearchEvent[]
 
   @@map("users")
 }
@@ -214,6 +217,8 @@ model UserSetting {
   notify_message     Boolean @default(true)
   notify_group       Boolean @default(true)
   show_online_status Boolean @default(true)
+  personalized_ads Boolean @default(true)
+  interests_reset_at DateTime?
   created_at         DateTime @default(now())
   updated_at         DateTime @updatedAt
 
@@ -329,6 +334,7 @@ model Post {
   shares     Share[]
   hidden_by  HiddenPost[]
   views      PostView[]
+  reel_watch_events ReelWatchEvent[]
 
   @@index([user_id, created_at])
   @@index([repost_of_id])
@@ -339,9 +345,15 @@ model Post {
 
 model Sound {
   id             Int      @id @default(autoincrement())
-  creator_id     Int
-  creator        User     @relation("SoundCreator", fields: [creator_id], references: [id], onDelete: Cascade)
+  creator_id     Int?
+  creator        User?    @relation("SoundCreator", fields: [creator_id], references: [id], onDelete: Cascade)
   title          String
+  category       String   @default("original")
+  mood           String?
+  tags           String?
+  source_type    String   @default("original")
+  license        String?
+  attribution    String?
   // Playable audio URL. For Cloudinary videos this is the f_mp3 derived
   // URL (audio extracted by Cloudinary transformation, no ffmpeg here);
   // for local uploads it is the source video URL (browsers play its
@@ -353,10 +365,12 @@ model Sound {
   source_post_id Int?     @unique
   source_post    Post?    @relation("SoundSource", fields: [source_post_id], references: [id], onDelete: SetNull)
   posts          Post[]   @relation("PostSound")
+  favorites      SoundFavorite[]
   created_at     DateTime @default(now())
   updated_at     DateTime @updatedAt
 
   @@index([creator_id, created_at])
+  @@index([category, mood])
   @@map("sounds")
 }
 
@@ -531,6 +545,54 @@ model PostView {
 
   @@index([post_id])
   @@map("post_views")
+}
+
+model SoundFavorite {
+  id         Int      @id @default(autoincrement())
+  user_id    Int
+  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  sound_id   Int
+  sound      Sound    @relation(fields: [sound_id], references: [id], onDelete: Cascade)
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@unique([user_id, sound_id])
+  @@index([sound_id, created_at])
+  @@map("sound_favorites")
+}
+
+model ReelWatchEvent {
+  id              Int      @id @default(autoincrement())
+  user_id         Int
+  user            User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  post_id         Int
+  post            Post     @relation(fields: [post_id], references: [id], onDelete: Cascade)
+  session_id      String
+  watch_seconds   Float    @default(0)
+  duration_seconds Float   @default(0)
+  completion_rate Float    @default(0)
+  replay_count    Int      @default(0)
+  skipped         Boolean  @default(false)
+  completed       Boolean  @default(false)
+  created_at      DateTime @default(now())
+  updated_at      DateTime @updatedAt
+
+  @@index([user_id, created_at])
+  @@index([post_id, created_at])
+  @@index([session_id, user_id])
+  @@map("reel_watch_events")
+}
+
+model SearchEvent {
+  id         Int      @id @default(autoincrement())
+  user_id    Int
+  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  query      String
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@index([user_id, created_at])
+  @@map("search_events")
 }
 
 model Story {

@@ -188,6 +188,22 @@ router.get('/', asyncHandler(async (req, res) => {
     return fail(res, 400, 'validation_error', `type must be one of ${TYPES.join(', ')}`);
   }
   const { page, limit, offset } = pagination(req);
+  // First-party interest signal for recommendations/audience insights.
+  // Deduped for autocomplete bursts and skipped entirely on opt-out.
+  void (async () => {
+    const settings = await db.userSetting.findUnique({ where: { user_id: req.user.id } });
+    if (settings?.personalized_ads !== false) {
+      const recent = await db.searchEvent.findFirst({
+        where: {
+          user_id: req.user.id,
+          query: { equals: q, mode: 'insensitive' },
+          created_at: { gte: new Date(Date.now() - 10 * 60 * 1000) },
+        },
+        select: { id: true },
+      });
+      if (!recent) await db.searchEvent.create({ data: { user_id: req.user.id, query: q.slice(0, 200) } });
+    }
+  })().catch(() => { /* search must never fail because of interest logging */ });
 
   if (!type) {
     const small = 5;

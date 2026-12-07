@@ -16,7 +16,9 @@ import CommentThread from './CommentThread'
 import ShareSheet from './ShareSheet'
 import { onSocket, joinPostComments, leavePostComments } from '../lib/socket'
 import ReelOverlays from './ReelOverlays'
-import { FILTER_CSS, coverPoster } from '../lib/reelEdit'
+import { combinedFilter, coverPoster } from '../lib/reelEdit'
+import { GeneratedSoundPlayer, isGeneratedSound } from '../lib/generatedSound'
+import { recordWatchEvent } from '../lib/watchEvents'
 
 export const hasVideo = (p: Post) => !!p.media?.some((m) => m.kind === 'video')
 
@@ -53,6 +55,8 @@ export function ReelCard({ post, active, muted, onToggleMute, onOpenComments, on
 }) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const audioRef = useRef<HTMLAudioElement>(null)
+  const voiceRef = useRef<HTMLAudioElement>(null)
+  const generatedRef = useRef<GeneratedSoundPlayer | null>(null)
   const meta = post.edit_meta
   const reusedSound = post.sound && !post.sound.is_original_for_post ? post.sound : null
   const [liked, setLiked] = useState(!!post.is_liked)
@@ -71,21 +75,39 @@ export function ReelCard({ post, active, muted, onToggleMute, onOpenComments, on
   const [showReport, setShowReport] = useState(false)
   const [showShare, setShowShare] = useState(false)
   const [showMenu, setShowMenu] = useState(false)
+  const [showWhy, setShowWhy] = useState(false)
+  const [clipIndex, setClipIndex] = useState(0)
+  const [currentTime, setCurrentTime] = useState(0)
+  const watchRef = useRef({ accumulated: 0, lastTick: 0, replays: 0, recorded: true, duration: 0 })
   const tapTimer = useRef<number | null>(null)
   const longPressTimer = useRef<number | null>(null)
   const { user: me } = useAuth()
   const { toast } = useToast()
   const isOwn = me?.id === post.user_id
 
-  const video = post.media?.find((m) => m.kind === 'video')
+  const videos = (post.media || []).filter((m) => m.kind === 'video')
+  const clips = meta?.clips?.length
+    ? meta.clips
+    : videos.map((_, i) => ({
+      media_index: i,
+      trim_start: i === 0 ? meta?.trim_start || 0 : 0,
+      trim_end: i === 0 ? meta?.trim_end ?? null : null,
+      speed: meta?.speed || 1,
+      transition: 'none',
+      filter: meta?.filter || 'none',
+    }))
+  const clip = clips[Math.min(clipIndex, Math.max(0, clips.length - 1))]
+  const video = videos[clip?.media_index ?? 0] || videos[0]
+  const generatedSound = reusedSound && isGeneratedSound(reusedSound.audio_url) ? reusedSound : null
 
   // Play only the active reel; comments sheet opening does NOT pause it.
-  // Reused sound: synced <audio> track + original-volume mix (edit_meta).
+  // Multi-clip timelines advance through edit_meta.clips; reused/generated
+  // sound and voiceover are synced tracks mixed by edit_meta volumes.
   useEffect(() => {
     const v = videoRef.current
     if (!v) return
-    v.playbackRate = meta?.speed || 1
-    if (reusedSound) {
+    v.playbackRate = clip?.speed || meta?.speed || 1
+    if (reusedSound || meta?.voiceover_url) {
       v.muted = muted || (meta?.original_volume ?? 0) === 0
       v.volume = meta?.original_volume ?? 0
     } else {
@@ -93,22 +115,82 @@ export function ReelCard({ post, active, muted, onToggleMute, onOpenComments, on
       v.volume = 1
     }
     const a = audioRef.current
+    const voice = voiceRef.current
     if (active && !paused) {
-      if (meta?.trim_start && v.currentTime < meta.trim_start) v.currentTime = meta.trim_start
+      const startAt = clip?.trim_start || 0
+      if (v.currentTime < startAt || (clip?.trim_end && v.currentTime >= clip.trim_end)) {
+        v.currentTime = startAt
+      }
       v.play().catch(() => {})
-      if (a && reusedSound) {
+      if (a && reusedSound && !generatedSound) {
         a.volume = meta?.sound_volume ?? 1
         a.muted = muted
-        const pos = Math.max(0, v.currentTime - (meta?.trim_start || 0))
-        if (a.duration && Math.abs(a.currentTime - (pos % a.duration)) > 0.6) a.currentTime = pos % a.duration
         a.play().catch(() => {})
+      }
+      if (generatedSound) {
+        if (!generatedRef.current) generatedRef.current = new GeneratedSoundPlayer(generatedSound.audio_url)
+        if (!muted) generatedRef.current.start(meta?.sound_volume ?? 1)
+        else generatedRef.current.stop()
+      }
+      if (voice && meta?.voiceover_url) {
+        voice.volume = meta.voiceover_volume ?? 1
+        voice.muted = muted
+        voice.playbackRate = meta.voice_effect === 'deep' ? 0.75
+          : meta.voice_effect === 'chipmunk' ? 1.45
+            : meta.voice_effect === 'robot' ? 0.9 : 1
+        ;(voice as HTMLAudioElement & { preservesPitch?: boolean }).preservesPitch = false
+        voice.play().catch(() => {})
       }
     } else {
       v.pause()
       a?.pause()
+      voice?.pause()
+      generatedRef.current?.stop()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, muted, paused])
+  }, [active, muted, paused, clipIndex])
+
+  // Watch-time signal for recommendations: accumulated active play time,
+  // completion, replays and fast skips, batched by lib/watchEvents.
+  useEffect(() => {
+    if (active) {
+      watchRef.current = { accumulated: 0, lastTick: performance.now(), replays: 0, recorded: false, duration: 0 }
+      return
+    }
+    const w = watchRef.current
+    if (!w.recorded && w.accumulated >= 0.25) {
+      w.recorded = true
+      const duration = w.duration || video?.duration || 0
+      recordWatchEvent({
+        post_id: post.id,
+        watch_seconds: Number(w.accumulated.toFixed(2)),
+        duration_seconds: duration,
+        completion_rate: duration ? Math.min(3, w.accumulated / duration) : 0,
+        replay_count: w.replays,
+        skipped: w.accumulated < 2 && (!duration || w.accumulated / duration < 0.15),
+        completed: !!duration && w.accumulated / duration >= 0.92,
+      })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, post.id])
+
+  useEffect(() => () => {
+    generatedRef.current?.stop()
+    const w = watchRef.current
+    if (!w.recorded && w.accumulated >= 0.25) {
+      const duration = w.duration || video?.duration || 0
+      recordWatchEvent({
+        post_id: post.id,
+        watch_seconds: Number(w.accumulated.toFixed(2)),
+        duration_seconds: duration,
+        completion_rate: duration ? Math.min(3, w.accumulated / duration) : 0,
+        replay_count: w.replays,
+        skipped: w.accumulated < 2 && (!duration || w.accumulated / duration < 0.15),
+        completed: !!duration && w.accumulated / duration >= 0.92,
+      })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // Live counts: join the post room while this reel is on screen.
   useEffect(() => {
@@ -230,8 +312,8 @@ export function ReelCard({ post, active, muted, onToggleMute, onOpenComments, on
     if (!v || !v.duration) return
     const rect = e.currentTarget.getBoundingClientRect()
     const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width))
-    const start = meta?.trim_start || 0
-    const end = meta?.trim_end ?? v.duration
+    const start = clip?.trim_start || 0
+    const end = clip?.trim_end ?? v.duration
     v.currentTime = start + ratio * Math.max(0.1, end - start)
     if (audioRef.current?.duration) {
       audioRef.current.currentTime = (v.currentTime - start) % audioRef.current.duration
@@ -243,36 +325,80 @@ export function ReelCard({ post, active, muted, onToggleMute, onOpenComments, on
 
   return (
     <div className="relative h-full w-full snap-start snap-always select-none overflow-hidden bg-black">
-      <video ref={videoRef} src={mediaUrl(video.url)}
-        poster={mediaUrl(coverPoster(video.url, meta?.cover_time, video.thumbnail_url))} loop playsInline preload="metadata"
-        className="h-full w-full object-contain"
-        style={{ filter: FILTER_CSS[meta?.filter || 'none'] || 'none' }}
+      <video key={`${video.id}-${clipIndex}`} ref={videoRef} src={mediaUrl(video.url)}
+        poster={mediaUrl(coverPoster(video.url, meta?.cover_time, video.thumbnail_url))} playsInline preload="metadata"
+        className={`h-full w-full object-contain ${clip?.transition === 'fade' ? 'animate-fade-in' : clip?.transition === 'slide' ? 'animate-[reel-slide_.45s_ease-out]' : clip?.transition === 'zoom' ? 'animate-[reel-zoom_.45s_ease-out]' : clip?.transition === 'blur' ? 'animate-[reel-blur_.45s_ease-out]' : ''}`}
+        style={{
+          filter: combinedFilter(clip?.filter || meta?.filter, meta?.beauty || 0),
+          transform: `scale(${meta?.zoom || 1})`,
+        }}
         onClick={onVideoTap}
         onPointerDown={startLongPress}
         onPointerUp={cancelLongPress}
         onPointerLeave={cancelLongPress}
         onPointerMove={cancelLongPress}
         onContextMenu={(e) => { e.preventDefault(); setShowMenu(true) }}
+        onLoadedMetadata={(e) => {
+          const v = e.currentTarget
+          const span = Math.max(0.1, (clip?.trim_end ?? v.duration) - (clip?.trim_start || 0))
+          watchRef.current.duration = clips.reduce((sum, c, i) => {
+            const item = videos[c.media_index]
+            if (i === clipIndex) return sum + span
+            return sum + Math.max(0, (c.trim_end ?? item?.duration ?? 0) - c.trim_start)
+          }, 0) || span
+          if (v.currentTime < (clip?.trim_start || 0)) v.currentTime = clip?.trim_start || 0
+          if (active && !paused) v.play().catch(() => {})
+        }}
         onTimeUpdate={(e) => {
           const v = e.currentTarget
-          const start = meta?.trim_start || 0
-          const end = meta?.trim_end ?? v.duration
-          if (end && v.currentTime >= end) {
-            v.currentTime = start
-            if (audioRef.current) audioRef.current.currentTime = 0
+          const now = performance.now()
+          if (active && !paused && !v.paused) {
+            const delta = Math.min(1, Math.max(0, (now - watchRef.current.lastTick) / 1000))
+            watchRef.current.accumulated += delta
+          }
+          watchRef.current.lastTick = now
+          setCurrentTime(v.currentTime)
+          const start = clip?.trim_start || 0
+          const end = clip?.trim_end ?? v.duration
+          const span = Math.max(0.1, (end || v.duration || 0) - start)
+          if (meta?.speed_ramp && span) {
+            const ratio = Math.min(1, Math.max(0, (v.currentTime - start) / span))
+            v.playbackRate = meta.speed_ramp.from + (meta.speed_ramp.to - meta.speed_ramp.from) * ratio
+          }
+          if (end && v.currentTime >= end - 0.04) {
+            if (clipIndex < clips.length - 1) {
+              setClipIndex(clipIndex + 1)
+            } else {
+              watchRef.current.replays += 1
+              setClipIndex(0)
+              v.currentTime = clips[0]?.trim_start || 0
+              if (audioRef.current) audioRef.current.currentTime = 0
+              if (voiceRef.current) voiceRef.current.currentTime = 0
+              v.play().catch(() => {})
+            }
           }
           if (v.duration) {
-            const span = Math.max(0.1, (end || v.duration) - start)
-            setProgress(Math.min(1, Math.max(0, (v.currentTime - start) / span)))
-          }
-          if (v.duration && v.currentTime > 0 && !v.dataset.viewed) {
-            v.dataset.viewed = '1'
-            api.viewPost(post.id, v.currentTime, false, false).catch(() => {})
+            const within = Math.min(1, Math.max(0, (v.currentTime - start) / span))
+            setProgress((clipIndex + within) / Math.max(1, clips.length))
           }
         }}
-        onEnded={() => api.viewPost(post.id, 0, true, false).catch(() => {})} />
-      {reusedSound && <audio ref={audioRef} src={mediaUrl(reusedSound.audio_url)} loop preload="auto" />}
-      <ReelOverlays overlays={meta?.overlays} />
+        onEnded={() => {
+          if (clipIndex < clips.length - 1) setClipIndex(clipIndex + 1)
+          else {
+            watchRef.current.replays += 1
+            setClipIndex(0)
+            const v = videoRef.current
+            if (v) { v.currentTime = clips[0]?.trim_start || 0; v.play().catch(() => {}) }
+          }
+        }} />
+      <style>{`
+        @keyframes reel-slide { from { transform: translateX(60px); opacity: .35 } to { transform: translateX(0); opacity: 1 } }
+        @keyframes reel-zoom { from { transform: scale(1.16); opacity: .45 } to { transform: scale(1); opacity: 1 } }
+        @keyframes reel-blur { from { filter: blur(14px); opacity: .4 } to { filter: blur(0); opacity: 1 } }
+      `}</style>
+      {reusedSound && !generatedSound && <audio ref={audioRef} src={mediaUrl(reusedSound.audio_url)} loop preload="auto" />}
+      {meta?.voiceover_url && <audio ref={voiceRef} src={mediaUrl(meta.voiceover_url)} loop preload="auto" />}
+      <ReelOverlays overlays={meta?.overlays} drawing={meta?.drawing} effect={meta?.effect} coverText={meta?.cover_text} currentTime={currentTime} />
 
       {heartBurst && (
         <span key={heartBurst.n} className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-1/2 text-rose-500 drop-shadow-[0_8px_24px_rgb(244_63_94/0.45)] animate-heart-pop"
@@ -389,6 +515,22 @@ export function ReelCard({ post, active, muted, onToggleMute, onOpenComments, on
           ownerName={displayName(post.author)} onClose={() => setShowReport(false)} />
       )}
 
+      {showWhy && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 animate-fade-in" onClick={() => setShowWhy(false)}>
+          <div className="w-full max-w-md rounded-t-3xl bg-surface p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-pop animate-slide-up dark:bg-zinc-900"
+            onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-lg font-black text-ink dark:text-zinc-50">Why this video · ليه الفيديو ده؟</h3>
+            <p className="mt-1 text-sm muted">Based only on your activity inside the app. Reset it any time in Settings.</p>
+            <ul className="mt-4 space-y-2">
+              {(post.recommendation_reasons?.length ? post.recommendation_reasons : [{ code: 'popular', label: 'Popular with viewers · رائج عند المشاهدين' }]).map((r) => (
+                <li key={r.code} className="rounded-2xl bg-surface-2 px-4 py-3 text-sm font-semibold text-ink dark:bg-zinc-800 dark:text-zinc-100">{r.label}</li>
+              ))}
+            </ul>
+            <button onClick={() => setShowWhy(false)} className="btn-primary mt-4 w-full">Got it · فهمت</button>
+          </div>
+        </div>
+      )}
+
       {/* Long-press menu (TikTok) */}
       {showMenu && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 animate-fade-in" onClick={() => setShowMenu(false)}>
@@ -397,6 +539,7 @@ export function ReelCard({ post, active, muted, onToggleMute, onOpenComments, on
             <div className="mx-auto mb-2 h-1.5 w-10 rounded-full bg-zinc-300 dark:bg-zinc-700" />
             {[
               { icon: <IconEyeOff size={20} />, label: 'Not interested · مش مهتم', fn: notInterested },
+              { icon: <span className="flex h-5 w-5 items-center justify-center rounded-full bg-brand-600 text-xs font-black text-white">?</span>, label: 'Why this video · ليه الفيديو ده؟', fn: () => { setShowMenu(false); setShowWhy(true) } },
               { icon: saved ? <IconBookmarkFilled size={20} /> : <IconBookmark size={20} />, label: saved ? 'Remove from saved · إزالة من المحفوظة' : 'Save · حفظ', fn: () => { setShowMenu(false); toggleSave() } },
               { icon: <IconShare size={20} />, label: 'Share · مشاركة', fn: () => { setShowMenu(false); setShowShare(true) } },
               { icon: <IconLink size={20} />, label: 'Copy link · نسخ الرابط', fn: () => { setShowMenu(false); copyLink() } },
