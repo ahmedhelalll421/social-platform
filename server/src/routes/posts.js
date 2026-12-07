@@ -444,7 +444,8 @@ router.post('/:id/like', requireAuth, async (req, res, next) => {
     if (!existingLike) {
       await notify({ userId: post.user_id, actorId: req.userId, type: 'like', entityType: 'post', entityId: post.id, body: 'liked your post' });
     }
-    res.json({ liked: true, like_count: await prisma.like.count({ where: { post_id: post.id } }) });
+    const counts = await emitCounts(post.id, req.userId, 'like');
+    res.json({ liked: true, like_count: counts ? counts.like_count : await prisma.like.count({ where: { post_id: post.id } }) });
   } catch (err) {
     next(err);
   }
@@ -455,7 +456,8 @@ router.delete('/:id/like', requireAuth, async (req, res, next) => {
     const post = await getPost(parseInt(req.params.id, 10));
     if (!post) throw notFound('Post not found');
     await prisma.like.deleteMany({ where: { user_id: req.userId, post_id: post.id } });
-    res.json({ liked: false, like_count: await prisma.like.count({ where: { post_id: post.id } }) });
+    const counts = await emitCounts(post.id, req.userId, 'like');
+    res.json({ liked: false, like_count: counts ? counts.like_count : await prisma.like.count({ where: { post_id: post.id } }) });
   } catch (err) {
     next(err);
   }
@@ -539,6 +541,20 @@ function emitToPost(postId, event, payload) {
   } catch { /* live update is best-effort */ }
 }
 
+/** Live engagement counts for everyone viewing this post/reel. */
+async function emitCounts(postId, actorId, kind) {
+  try {
+    const [like_count, comment_count, share_count, save_count] = await Promise.all([
+      prisma.like.count({ where: { post_id: postId } }),
+      prisma.comment.count({ where: { post_id: postId } }),
+      prisma.share.count({ where: { post_id: postId } }),
+      prisma.savedPost.count({ where: { post_id: postId } }),
+    ]);
+    emitToPost(postId, 'post:counts', { postId, like_count, comment_count, share_count, save_count, actorId, kind });
+    return { like_count, comment_count, share_count, save_count };
+  } catch { /* live update is best-effort */ return null; }
+}
+
 router.get('/:id/comments', optionalAuth, validateQuery(paginationSchema), async (req, res, next) => {
   try {
     const post = await getPost(parseInt(req.params.id, 10));
@@ -612,6 +628,7 @@ router.post(
       // Live-insert for other viewers of this post's comments (the author
       // already has it from the response; clients dedupe by id).
       emitToPost(post.id, 'comment:new', { postId: post.id, comment: serialized });
+      emitCounts(post.id, req.userId, 'comment');
       res.status(201).json(serialized);
     } catch (err) {
       next(err);
@@ -676,6 +693,7 @@ commentsRouter.delete('/:id', requireAuth, async (req, res, next) => {
     }
     await prisma.comment.delete({ where: { id: comment.id } });
     emitToPost(comment.post_id, 'comment:deleted', { postId: comment.post_id, commentId: comment.id });
+    emitCounts(comment.post_id, req.userId, 'comment');
     res.json({ ok: true });
   } catch (err) {
     next(err);
@@ -736,7 +754,8 @@ router.post('/:id/share', requireAuth, async (req, res, next) => {
     await requirePostVisible(req, post);
     await prisma.share.create({ data: { user_id: req.userId, post_id: post.id } });
     await notify({ userId: post.user_id, actorId: req.userId, type: 'share', entityType: 'post', entityId: post.id, body: 'shared your post' });
-    res.json({ shared: true, share_count: await prisma.share.count({ where: { post_id: post.id } }) });
+    const counts = await emitCounts(post.id, req.userId, 'share');
+    res.json({ shared: true, share_count: counts ? counts.share_count : await prisma.share.count({ where: { post_id: post.id } }) });
   } catch (err) {
     next(err);
   }
@@ -779,6 +798,7 @@ router.post(
       });
       await prisma.share.create({ data: { user_id: req.userId, post_id: targetId } });
       await notify({ userId: target.user_id, actorId: req.userId, type: 'share', entityType: 'post', entityId: targetId, body: 'reposted your post' });
+      emitCounts(targetId, req.userId, 'share');
       res.status(201).json(await serializePost(await getPost(repost.id), req.userId));
     } catch (err) {
       next(err);
@@ -806,7 +826,8 @@ router.delete('/:id/repost', requireAuth, async (req, res, next) => {
       prisma.post.delete({ where: { id: mine.id } }),
     ]);
     await prisma.share.deleteMany({ where: { user_id: req.userId, post_id: targetId } });
-    res.json({ reposted: false, share_count: await prisma.share.count({ where: { post_id: targetId } }) });
+    const counts = await emitCounts(targetId, req.userId, 'share');
+    res.json({ reposted: false, share_count: counts ? counts.share_count : await prisma.share.count({ where: { post_id: targetId } }) });
   } catch (err) {
     next(err);
   }
@@ -821,7 +842,8 @@ router.post('/:id/save', requireAuth, async (req, res, next) => {
       update: {},
       create: { user_id: req.userId, post_id: post.id },
     });
-    res.json({ saved: true });
+    const counts = await emitCounts(post.id, req.userId, 'save');
+    res.json({ saved: true, save_count: counts ? counts.save_count : undefined });
   } catch (err) {
     next(err);
   }
@@ -832,7 +854,8 @@ router.delete('/:id/save', requireAuth, async (req, res, next) => {
     const post = await getPost(parseInt(req.params.id, 10));
     if (!post) throw notFound('Post not found');
     await prisma.savedPost.deleteMany({ where: { user_id: req.userId, post_id: post.id } });
-    res.json({ saved: false });
+    const counts = await emitCounts(post.id, req.userId, 'save');
+    res.json({ saved: false, save_count: counts ? counts.save_count : undefined });
   } catch (err) {
     next(err);
   }

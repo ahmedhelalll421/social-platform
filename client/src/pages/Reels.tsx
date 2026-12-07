@@ -4,58 +4,219 @@ import { api, mediaUrl, displayName } from '../lib/api'
 import type { Post } from '../lib/types'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
-import { Avatar, EmptyState, ErrorState, NameWithBadge, Spinner, VerifiedBadge, fmtCount, normalizePage, timeAgo } from '../components/ui'
-import { IconBookmark, IconComment, IconFlag, IconHeart, IconHeartFilled, IconShare, IconVolume, IconVolumeOff, IconX } from '../components/icons'
+import { Avatar, EmptyState, ErrorState, Spinner, VerifiedBadge, fmtCount, normalizePage } from '../components/ui'
+import {
+  IconBookmark, IconBookmarkFilled, IconCheck, IconComment, IconEyeOff, IconFlag,
+  IconHeart, IconHeartFilled, IconLink, IconPlay, IconPlus, IconShare, IconVolume, IconVolumeOff, IconX,
+} from '../components/icons'
 import ReportDialog from '../components/ReportDialog'
 import CommentThread from '../components/CommentThread'
+import ShareSheet from '../components/ShareSheet'
+import { onSocket, joinPostComments, leavePostComments } from '../lib/socket'
 
 type Tab = 'foryou' | 'following' | 'trending'
 
-function ReelCard({ post, active, onOpenComments }: { post: Post; active: boolean; onOpenComments: (p: Post) => void }) {
+/** Count label that pops whenever the number changes (live updates). */
+function AnimatedCount({ value }: { value: number }) {
+  return (
+    <span key={value} className="inline-block animate-reaction-pop text-xs font-semibold tabular-nums [text-shadow:0_1px_6px_rgb(0_0_0/0.6)]">
+      {fmtCount(value)}
+    </span>
+  )
+}
+
+function RailButton({ label, count, onClick, children, ariaLabel }: {
+  label?: string; count?: number; onClick: () => void; children: React.ReactNode; ariaLabel: string
+}) {
+  return (
+    <button onClick={onClick} aria-label={ariaLabel} className="group flex flex-col items-center gap-1 text-white">
+      <span className="flex h-12 w-12 items-center justify-center rounded-full bg-black/35 shadow-lg backdrop-blur-md transition-all duration-150 group-hover:bg-black/50 group-active:scale-90">
+        {children}
+      </span>
+      {count !== undefined ? <AnimatedCount value={count} /> : label
+        ? <span className="text-xs font-semibold [text-shadow:0_1px_6px_rgb(0_0_0/0.6)]">{label}</span> : null}
+    </button>
+  )
+}
+
+function ReelCard({ post, active, muted, onToggleMute, onOpenComments, onHide }: {
+  post: Post
+  active: boolean
+  muted: boolean
+  onToggleMute: () => void
+  onOpenComments: (p: Post) => void
+  onHide: (id: number) => void
+}) {
   const videoRef = useRef<HTMLVideoElement>(null)
-  const [muted, setMuted] = useState(true)
   const [liked, setLiked] = useState(!!post.is_liked)
   const [likeCount, setLikeCount] = useState(post.like_count || 0)
-  const [heartBurst, setHeartBurst] = useState(false)
+  const [commentCount, setCommentCount] = useState(post.comment_count || 0)
+  const [shareCount, setShareCount] = useState(post.share_count || 0)
+  const [saved, setSaved] = useState(!!post.is_saved)
+  const [saveCount, setSaveCount] = useState(post.save_count || 0)
+  const [following, setFollowing] = useState(!!post.is_following)
+  const [followRequested, setFollowRequested] = useState(false)
+  const [paused, setPaused] = useState(false)
+  const [pauseFlash, setPauseFlash] = useState<'play' | 'pause' | null>(null)
+  const [heartBurst, setHeartBurst] = useState<{ x: number; y: number; n: number } | null>(null)
   const [progress, setProgress] = useState(0)
+  const [captionOpen, setCaptionOpen] = useState(false)
   const [showReport, setShowReport] = useState(false)
+  const [showShare, setShowShare] = useState(false)
+  const [showMenu, setShowMenu] = useState(false)
+  const tapTimer = useRef<number | null>(null)
+  const longPressTimer = useRef<number | null>(null)
   const { user: me } = useAuth()
   const { toast } = useToast()
+  const isOwn = me?.id === post.user_id
 
   const video = post.media?.find((m) => m.kind === 'video')
 
+  // Play only the active reel; comments sheet opening does NOT pause it.
   useEffect(() => {
     const v = videoRef.current
     if (!v) return
     v.muted = muted
-    if (active) v.play().catch(() => {})
+    if (active && !paused) v.play().catch(() => {})
     else v.pause()
-  }, [active, muted])
+  }, [active, muted, paused])
 
-  const toggleLike = async () => {
-    const next = !liked
+  // Live counts: join the post room while this reel is on screen.
+  useEffect(() => {
+    if (!active) return
+    joinPostComments(post.id)
+    return () => leavePostComments(post.id)
+  }, [active, post.id])
+
+  useEffect(() => onSocket('post:counts', (p) => {
+    if (p.postId !== post.id) return
+    setLikeCount(p.like_count)
+    setCommentCount(p.comment_count)
+    setShareCount(p.share_count)
+    setSaveCount(p.save_count)
+  }), [post.id])
+
+  // Comment count also arrives via the sheet's onCountChange (parent post).
+  useEffect(() => { setCommentCount(post.comment_count || 0) }, [post.comment_count])
+
+  useEffect(() => onSocket('user:follow', (p) => {
+    if (p.followerId !== me?.id || p.followingId !== post.user_id) return
+    setFollowing(p.status === 'following')
+    setFollowRequested(p.status === 'requested')
+  }), [me?.id, post.user_id])
+
+  const toggleLike = useCallback(async (forceLike = false) => {
+    if (forceLike && liked) return
+    const next = forceLike ? true : !liked
     setLiked(next)
-    setLikeCount((c) => c + (next ? 1 : -1))
+    setLikeCount((c) => Math.max(0, c + (next ? 1 : -1)))
     try {
-      if (next) await api.likePost(post.id)
-      else await api.unlikePost(post.id)
-    } catch (e) { setLiked(!next); setLikeCount((c) => c + (next ? -1 : 1)); toast(e instanceof Error ? e.message : 'Like failed', 'error') }
+      const res = (next ? await api.likePost(post.id) : await api.unlikePost(post.id)) as { like_count?: number }
+      if (typeof res?.like_count === 'number') setLikeCount(res.like_count)
+    } catch (e) {
+      setLiked(!next)
+      setLikeCount((c) => Math.max(0, c + (next ? -1 : 1)))
+      toast(e instanceof Error ? e.message : 'Like failed', 'error')
+    }
+  }, [liked, post.id, toast])
+
+  const toggleSave = async () => {
+    const next = !saved
+    setSaved(next)
+    setSaveCount((c) => Math.max(0, c + (next ? 1 : -1)))
+    try {
+      const res = (next ? await api.savePost(post.id) : await api.unsavePost(post.id)) as { save_count?: number }
+      if (typeof res?.save_count === 'number') setSaveCount(res.save_count)
+      toast(next ? 'Saved · تم الحفظ' : 'Removed from saved · اتشال من المحفوظة', 'success')
+    } catch (e) {
+      setSaved(!next)
+      setSaveCount((c) => Math.max(0, c + (next ? -1 : 1)))
+      toast(e instanceof Error ? e.message : 'Save failed', 'error')
+    }
   }
 
-  const doubleTap = () => {
-    if (!liked) toggleLike()
-    setHeartBurst(true)
-    setTimeout(() => setHeartBurst(false), 800)
+  const toggleFollow = async () => {
+    if (isOwn) return
+    const wasFollowing = following
+    setFollowing(!wasFollowing)
+    try {
+      if (wasFollowing) await api.unfollow(post.user_id)
+      else {
+        const res = (await api.follow(post.user_id)) as { status?: string }
+        if (res?.status === 'requested') { setFollowing(false); setFollowRequested(true) }
+      }
+    } catch (e) {
+      setFollowing(wasFollowing)
+      toast(e instanceof Error ? e.message : 'Follow failed', 'error')
+    }
+  }
+
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(`${window.location.origin}/post/${post.id}`)
+      toast('Link copied · اتنسخ الرابط', 'success')
+    } catch { toast('Could not copy link', 'error') }
+  }
+
+  const notInterested = async () => {
+    setShowMenu(false)
+    onHide(post.id)
+    try { await api.hidePost(post.id) } catch { /* already hidden locally */ }
+    toast('We will show you less like this · هنقلل النوع ده', 'success')
+  }
+
+  // TikTok gestures: single tap pause/play (icon flash), double tap like
+  // (heart burst at the tap point), long press menu.
+  const onVideoTap = (e: React.MouseEvent) => {
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    const x = e.clientX - rect.left
+    const y = e.clientY - rect.top
+    if (tapTimer.current) {
+      window.clearTimeout(tapTimer.current)
+      tapTimer.current = null
+      setHeartBurst((b) => ({ x, y, n: (b?.n ?? 0) + 1 }))
+      toggleLike(true)
+      return
+    }
+    tapTimer.current = window.setTimeout(() => {
+      tapTimer.current = null
+      setPaused((p) => {
+        setPauseFlash(p ? 'play' : 'pause')
+        window.setTimeout(() => setPauseFlash(null), 550)
+        return !p
+      })
+    }, 260)
+  }
+
+  const startLongPress = () => {
+    longPressTimer.current = window.setTimeout(() => setShowMenu(true), 550)
+  }
+  const cancelLongPress = () => {
+    if (longPressTimer.current) window.clearTimeout(longPressTimer.current)
+    longPressTimer.current = null
+  }
+
+  const seek = (e: React.PointerEvent<HTMLDivElement>) => {
+    const v = videoRef.current
+    if (!v || !v.duration) return
+    const rect = e.currentTarget.getBoundingClientRect()
+    const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width))
+    v.currentTime = ratio * v.duration
+    setProgress(ratio)
   }
 
   if (!video) return null
 
   return (
-    <div className="relative h-[calc(100dvh-57px)] w-full snap-start snap-always select-none overflow-hidden bg-black">
+    <div className="relative h-full w-full snap-start snap-always select-none overflow-hidden bg-black">
       <video ref={videoRef} src={mediaUrl(video.url)} poster={mediaUrl(video.thumbnail_url)} loop playsInline preload="metadata"
         className="h-full w-full object-contain"
-        onDoubleClick={doubleTap}
-        onClick={(e) => { const v = e.currentTarget; v.paused ? v.play() : v.pause() }}
+        onClick={onVideoTap}
+        onPointerDown={startLongPress}
+        onPointerUp={cancelLongPress}
+        onPointerLeave={cancelLongPress}
+        onPointerMove={cancelLongPress}
+        onContextMenu={(e) => { e.preventDefault(); setShowMenu(true) }}
         onTimeUpdate={(e) => {
           const v = e.currentTarget
           if (v.duration) setProgress(v.currentTime / v.duration)
@@ -65,62 +226,129 @@ function ReelCard({ post, active, onOpenComments }: { post: Post; active: boolea
           }
         }}
         onEnded={() => api.viewPost(post.id, 0, true, false).catch(() => {})} />
+
       {heartBurst && (
-        <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-rose-500 drop-shadow-[0_8px_24px_rgb(244_63_94/0.45)] animate-heart-pop"><IconHeartFilled size={96} /></span>
+        <span key={heartBurst.n} className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-1/2 text-rose-500 drop-shadow-[0_8px_24px_rgb(244_63_94/0.45)] animate-heart-pop"
+          style={{ left: heartBurst.x, top: heartBurst.y }}>
+          <IconHeartFilled size={96} />
+        </span>
       )}
-      <button onClick={() => setMuted((m) => !m)} aria-label={muted ? 'Unmute' : 'Mute'}
-        className="absolute right-4 top-4 z-10 flex items-center gap-1.5 rounded-full border border-white/15 bg-black/40 px-3 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur-md transition-all hover:bg-black/55 active:scale-95">
+      {pauseFlash && (
+        <span className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center text-white/90 animate-pop-in">
+          {pauseFlash === 'pause'
+            ? <span className="flex gap-2"><span className="h-16 w-4 rounded bg-white/90" /><span className="h-16 w-4 rounded bg-white/90" /></span>
+            : <IconPlay size={72} />}
+        </span>
+      )}
+
+      <button onClick={onToggleMute} aria-label={muted ? 'Unmute · شغّل الصوت' : 'Mute · اكتم الصوت'}
+        className="absolute right-3 top-3 z-10 flex items-center gap-1.5 rounded-full bg-black/40 px-3 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur-md transition-all hover:bg-black/55 active:scale-95">
         {muted ? <><IconVolumeOff size={14} /> Muted</> : <><IconVolume size={14} /> Sound</>}
       </button>
-      <div className="absolute bottom-0 left-0 right-0 z-10 bg-gradient-to-t from-black/85 via-black/35 to-transparent pb-7 pl-4 pr-20 pt-20 text-white">
-        <Link to={`/profile/${post.author?.username}`} className="flex w-fit items-center gap-2">
-          <Avatar user={post.author} size={36} className="ring-2 ring-white/70" />
-          <span className="text-sm font-semibold [text-shadow:0_1px_6px_rgb(0_0_0/0.5)]">@{post.author?.username}</span>
+
+      {/* Bottom-left: author, caption, sound row (TikTok) */}
+      <div className="absolute bottom-0 left-0 right-0 z-10 bg-gradient-to-t from-black/85 via-black/35 to-transparent pb-6 pl-4 pr-24 pt-20 text-white">
+        <div className="flex items-center gap-2">
+          <Link to={`/profile/${post.author?.username}`} className="text-[15px] font-bold [text-shadow:0_1px_6px_rgb(0_0_0/0.5)]">
+            @{post.author?.username}
+          </Link>
           {post.author?.is_verified && <VerifiedBadge size={15} />}
-          <span className="text-xs tabular-nums text-white/70">{timeAgo(post.created_at)}</span>
-        </Link>
-        {post.caption && <p className="mt-2.5 whitespace-pre-wrap break-words text-sm leading-relaxed [text-shadow:0_1px_6px_rgb(0_0_0/0.5)]">{post.caption}</p>}
-      </div>
-      <div className="absolute bottom-28 right-3 z-10 flex flex-col items-center gap-4 text-white">
-        <button onClick={toggleLike} className="group flex flex-col items-center gap-1">
-          <span className="flex h-12 w-12 items-center justify-center rounded-full border border-white/15 bg-black/35 shadow-lg backdrop-blur-md transition-all duration-150 group-hover:bg-black/50 group-active:scale-90">{liked ? <IconHeartFilled size={28} className="text-rose-500 drop-shadow-[0_2px_10px_rgb(244_63_94/0.55)]" /> : <IconHeart size={28} />}</span>
-          <span className="text-xs font-semibold tabular-nums [text-shadow:0_1px_6px_rgb(0_0_0/0.6)]">{fmtCount(likeCount)}</span>
-        </button>
-        <button onClick={() => onOpenComments(post)} className="group flex flex-col items-center gap-1">
-          <span className="flex h-12 w-12 items-center justify-center rounded-full border border-white/15 bg-black/35 shadow-lg backdrop-blur-md transition-all duration-150 group-hover:bg-black/50 group-active:scale-90"><IconComment size={26} /></span>
-          <span className="text-xs font-semibold tabular-nums [text-shadow:0_1px_6px_rgb(0_0_0/0.6)]">{fmtCount(post.comment_count)}</span>
-        </button>
-        <button onClick={async () => {
-          try {
-            await api.sharePost(post.id)
-            await navigator.clipboard.writeText(`${window.location.origin}/post/${post.id}`)
-            toast('Link copied', 'success')
-          } catch (e) { toast(e instanceof Error ? e.message : 'Share failed', 'error') }
-        }} className="group flex flex-col items-center gap-1">
-          <span className="flex h-12 w-12 items-center justify-center rounded-full border border-white/15 bg-black/35 shadow-lg backdrop-blur-md transition-all duration-150 group-hover:bg-black/50 group-active:scale-90"><IconShare size={26} /></span>
-          <span className="text-xs font-semibold tabular-nums [text-shadow:0_1px_6px_rgb(0_0_0/0.6)]">{fmtCount(post.share_count)}</span>
-        </button>
-        {me?.id !== post.user_id && (
-          <button onClick={() => setShowReport(true)} className="group flex flex-col items-center gap-1" aria-label="Report video · الإبلاغ عن الفيديو">
-            <span className="flex h-12 w-12 items-center justify-center rounded-full border border-white/15 bg-black/35 shadow-lg backdrop-blur-md transition-all duration-150 group-hover:bg-black/50 group-active:scale-90"><IconFlag size={24} /></span>
-            <span className="text-xs font-semibold tabular-nums [text-shadow:0_1px_6px_rgb(0_0_0/0.6)]">Report</span>
-          </button>
+          {!isOwn && !following && (
+            <button onClick={toggleFollow}
+              className="rounded-md border border-white/70 px-2.5 py-0.5 text-xs font-semibold transition-all active:scale-95">
+              {followRequested ? 'Requested · تم الطلب' : 'Follow · متابعة'}
+            </button>
+          )}
+        </div>
+        {post.caption && (
+          <p onClick={() => setCaptionOpen((o) => !o)}
+            className={`mt-2 cursor-pointer whitespace-pre-wrap break-words text-sm leading-relaxed [text-shadow:0_1px_6px_rgb(0_0_0/0.5)] ${captionOpen ? '' : 'line-clamp-2'}`}>
+            {post.caption}
+          </p>
         )}
-        <button onClick={async () => {
-          try { await api.savePost(post.id); toast('Saved', 'success') }
-          catch (e) { toast(e instanceof Error ? e.message : 'Save failed', 'error') }
-        }} className="group flex flex-col items-center gap-1">
-          <span className="flex h-12 w-12 items-center justify-center rounded-full border border-white/15 bg-black/35 shadow-lg backdrop-blur-md transition-all duration-150 group-hover:bg-black/50 group-active:scale-90"><IconBookmark size={24} /></span>
-          <span className="text-xs font-semibold tabular-nums [text-shadow:0_1px_6px_rgb(0_0_0/0.6)]">Save</span>
-        </button>
+        <p className="mt-2 flex items-center gap-1.5 text-xs text-white/90 [text-shadow:0_1px_6px_rgb(0_0_0/0.5)]">
+          <span aria-hidden>♪</span> Original sound · الصوت الأصلي — @{post.author?.username}
+        </p>
       </div>
+
+      {/* Right rail (TikTok): avatar+follow, like, comment, save, share, disc */}
+      <div className="absolute bottom-16 right-3 z-10 flex flex-col items-center gap-4">
+        <span className="relative mb-1">
+          <Link to={`/profile/${post.author?.username}`} aria-label={`@${post.author?.username}`}>
+            <Avatar user={post.author} size={48} className="ring-2 ring-white" />
+          </Link>
+          {!isOwn && !following && (
+            <button onClick={toggleFollow} aria-label="Follow · متابعة"
+              className="absolute -bottom-2.5 left-1/2 flex h-5 w-5 -translate-x-1/2 items-center justify-center rounded-full bg-rose-500 text-white shadow transition-transform active:scale-90">
+              {followRequested ? <IconCheck size={12} /> : <IconPlus size={14} />}
+            </button>
+          )}
+        </span>
+        <RailButton ariaLabel="Like · إعجاب" count={likeCount} onClick={() => toggleLike()}>
+          <span key={String(liked)} className="animate-reaction-pop">
+            {liked
+              ? <IconHeartFilled size={30} className="text-rose-500 drop-shadow-[0_2px_10px_rgb(244_63_94/0.55)]" />
+              : <IconHeart size={30} />}
+          </span>
+        </RailButton>
+        <RailButton ariaLabel="Comments · التعليقات" count={commentCount} onClick={() => onOpenComments({ ...post, comment_count: commentCount })}>
+          <IconComment size={28} />
+        </RailButton>
+        <RailButton ariaLabel="Save · حفظ" count={saveCount} onClick={toggleSave}>
+          <span key={String(saved)} className="animate-reaction-pop">
+            {saved ? <IconBookmarkFilled size={26} className="text-amber-400" /> : <IconBookmark size={26} />}
+          </span>
+        </RailButton>
+        <RailButton ariaLabel="Share · مشاركة" count={shareCount} onClick={() => setShowShare(true)}>
+          <IconShare size={28} />
+        </RailButton>
+        <span className="mt-1 block animate-spin overflow-hidden rounded-full ring-2 ring-white/40" style={{ animationDuration: '6s' }}>
+          <Avatar user={post.author} size={36} />
+        </span>
+      </div>
+
+      {/* Scrubbable progress bar */}
+      <div className="absolute bottom-0 left-0 right-0 z-20 h-4 cursor-pointer" role="slider" aria-label="Seek"
+        onPointerDown={(e) => { e.stopPropagation(); seek(e) }}>
+        <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-white/25">
+          <div className="h-full bg-rose-500" style={{ width: `${progress * 100}%` }} />
+        </div>
+      </div>
+
+      {showShare && (
+        <ShareSheet post={{ ...post, share_count: shareCount }} onClose={() => setShowShare(false)}
+          onChanged={(p) => setShareCount(p.share_count || 0)} />
+      )}
       {showReport && (
         <ReportDialog targetType="video" targetId={post.id} ownerId={post.user_id}
           ownerName={displayName(post.author)} onClose={() => setShowReport(false)} />
       )}
-      <div className="absolute bottom-0 left-0 right-0 z-10 h-[3px] bg-white/25">
-        <div className="h-full bg-gradient-to-r from-brand-500 to-accent-500 transition-[width] duration-150 ease-linear" style={{ width: `${progress * 100}%` }} />
-      </div>
+
+      {/* Long-press menu (TikTok) */}
+      {showMenu && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 animate-fade-in" onClick={() => setShowMenu(false)}>
+          <div className="w-full max-w-md rounded-t-3xl bg-surface p-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-pop animate-slide-up dark:bg-zinc-900"
+            onClick={(e) => e.stopPropagation()}>
+            <div className="mx-auto mb-2 h-1.5 w-10 rounded-full bg-zinc-300 dark:bg-zinc-700" />
+            {[
+              { icon: <IconEyeOff size={20} />, label: 'Not interested · مش مهتم', fn: notInterested },
+              { icon: saved ? <IconBookmarkFilled size={20} /> : <IconBookmark size={20} />, label: saved ? 'Remove from saved · إزالة من المحفوظة' : 'Save · حفظ', fn: () => { setShowMenu(false); toggleSave() } },
+              { icon: <IconShare size={20} />, label: 'Share · مشاركة', fn: () => { setShowMenu(false); setShowShare(true) } },
+              { icon: <IconLink size={20} />, label: 'Copy link · نسخ الرابط', fn: () => { setShowMenu(false); copyLink() } },
+              ...(!isOwn ? [{ icon: <IconFlag size={20} />, label: 'Report · إبلاغ', fn: () => { setShowMenu(false); setShowReport(true) } }] : []),
+            ].map((item) => (
+              <button key={item.label} onClick={item.fn}
+                className="flex w-full items-center gap-3 rounded-2xl px-4 py-3.5 text-left text-[15px] font-medium text-ink transition-colors hover:bg-surface-2 active:bg-surface-2 dark:text-zinc-100 dark:hover:bg-zinc-800">
+                {item.icon} {item.label}
+              </button>
+            ))}
+            <button onClick={() => setShowMenu(false)}
+              className="mt-1 w-full rounded-2xl px-4 py-3.5 text-center text-[15px] font-semibold muted">
+              Cancel · إلغاء
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -133,7 +361,11 @@ export default function Reels() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [activeIdx, setActiveIdx] = useState(0)
+  const [muted, setMuted] = useState(true)
   const [commentsFor, setCommentsFor] = useState<Post | null>(null)
+  const [sheetDragY, setSheetDragY] = useState(0)
+  const [sheetClosing, setSheetClosing] = useState(false)
+  const dragStartY = useRef<number | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const { toast } = useToast()
   const { user } = useAuth()
@@ -176,6 +408,15 @@ export default function Reels() {
     return () => obs.disconnect()
   }, [posts, hasMore, loading, tab, page, load])
 
+  const closeComments = useCallback(() => {
+    setSheetClosing(true)
+    window.setTimeout(() => {
+      setCommentsFor(null)
+      setSheetClosing(false)
+      setSheetDragY(0)
+    }, 200)
+  }, [])
+
   const tabs: { id: Tab; label: string }[] = [
     { id: 'foryou', label: 'For You' },
     { id: 'following', label: 'Following' },
@@ -183,8 +424,8 @@ export default function Reels() {
   ]
 
   return (
-    <div className="mx-auto max-w-md">
-      <div className="glass sticky top-[57px] z-30 flex justify-center gap-1 border-b border-line/60 px-2 py-2 dark:border-zinc-800/60">
+    <div className="mx-auto flex h-[calc(100dvh-57px-64px)] max-w-md flex-col lg:h-[calc(100dvh-57px)]">
+      <div className="glass z-30 flex shrink-0 justify-center gap-1 border-b border-line/60 px-2 py-2 dark:border-zinc-800/60">
         {tabs.map((t) => (
           <button key={t.id} onClick={() => setTab(t.id)}
             className={`rounded-full px-4 py-1.5 text-sm font-semibold transition-all active:scale-95 ${tab === t.id ? 'bg-gradient-to-b from-brand-500 to-brand-600 text-white shadow-brand' : 'muted hover:bg-surface-2 hover:text-ink dark:hover:bg-zinc-800 dark:hover:text-zinc-100'}`}>
@@ -199,35 +440,59 @@ export default function Reels() {
             body={tab === 'following' ? 'Follow people who post videos to see them here.' : 'Be the first to upload a video.'}
             action={<Link to="/create" className="btn-primary">Upload a video</Link>} /></div>
         ) : (
-          <div ref={containerRef} className="no-scrollbar h-[calc(100dvh-57px)] snap-y snap-mandatory overflow-y-auto overscroll-contain">
+          <div ref={containerRef} className="no-scrollbar min-h-0 flex-1 snap-y snap-mandatory overflow-y-auto overscroll-contain">
             {posts.map((p, i) => (
-              <div key={p.id} data-index={i}>
-                <ReelCard post={p} active={i === activeIdx} onOpenComments={setCommentsFor} />
+              <div key={p.id} data-index={i} className="h-full">
+                <ReelCard post={p} active={i === activeIdx} muted={muted}
+                  onToggleMute={() => setMuted((m) => !m)}
+                  onOpenComments={setCommentsFor}
+                  onHide={(id) => setPosts((prev) => prev.filter((x) => x.id !== id))} />
               </div>
             ))}
             {loading && <Spinner />}
           </div>
         )}
 
+      {/* TikTok comments sheet: ~70% height over the still-playing reel,
+          swipe down (or tap the video area above) to close. The reel is
+          NOT paused or muted while comments are open. */}
       {commentsFor && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-[2px] animate-fade-in" onClick={() => setCommentsFor(null)}>
-          <div className="max-h-[70vh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-surface p-5 shadow-pop animate-slide-up dark:bg-zinc-900" onClick={(e) => e.stopPropagation()}>
-            <div className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-zinc-300 dark:bg-zinc-700" />
-            <div className="flex items-center justify-between">
-              <h3 className="section-title">Comments · {displayName(commentsFor.author)}</h3>
-              <button onClick={() => setCommentsFor(null)} aria-label="Close comments" className="icon-btn !p-1.5"><IconX size={20} /></button>
+        <div className="fixed inset-0 z-50 flex items-end justify-center animate-fade-in">
+          <button aria-label="Close comments" className="absolute inset-x-0 top-0 h-[30dvh] cursor-default" onClick={closeComments} />
+          <section role="dialog" aria-label="Comments · التعليقات"
+            className={`relative flex h-[70dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl bg-surface shadow-pop dark:bg-zinc-900 ${sheetClosing ? 'animate-sheet-down' : 'animate-sheet-up'}`}
+            style={sheetDragY > 0 && !sheetClosing ? { transform: `translateY(${sheetDragY}px)`, animation: 'none' } : undefined}>
+            <div className="shrink-0 touch-none select-none px-4 pb-2 pt-2"
+              onPointerDown={(e) => { dragStartY.current = e.clientY }}
+              onPointerMove={(e) => {
+                if (dragStartY.current == null) return
+                setSheetDragY(Math.max(0, e.clientY - dragStartY.current))
+              }}
+              onPointerUp={() => {
+                if (sheetDragY > 90) closeComments()
+                else setSheetDragY(0)
+                dragStartY.current = null
+              }}
+              onPointerCancel={() => { setSheetDragY(0); dragStartY.current = null }}>
+              <div className="mx-auto mb-2 h-1.5 w-11 rounded-full bg-zinc-300 dark:bg-zinc-700" />
+              <div className="flex items-center gap-2">
+                <h2 className="flex-1 text-center text-[15px] font-bold tracking-tight text-ink dark:text-zinc-50">
+                  {fmtCount(commentsFor.comment_count)} comments · تعليق
+                </h2>
+                <button onClick={closeComments} aria-label="Close comments · إغلاق التعليقات"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-900/5 text-ink-2 transition-all hover:bg-zinc-900/10 active:scale-90 dark:bg-white/10 dark:text-zinc-300 dark:hover:bg-white/15">
+                  <IconX size={18} />
+                </button>
+              </div>
             </div>
-            <div className="mt-3">
-              {/* Same thread as posts: typing indicator, replies, likes,
-                  edit/delete, reports — reels used to have a bare panel
-                  with none of the real-time behavior. */}
-              <CommentThread postId={commentsFor.id} autoFocus
-                onCountChange={(n) => setPosts((prev) => prev.map((p) => p.id === commentsFor.id ? { ...p, comment_count: n } : p))} />
-            </div>
-          </div>
+            <CommentThread postId={commentsFor.id} layout="sheet" autoFocus
+              onCountChange={(n) => {
+                setCommentsFor((c) => (c ? { ...c, comment_count: n } : c))
+                setPosts((prev) => prev.map((p) => p.id === commentsFor.id ? { ...p, comment_count: n } : p))
+              }} />
+          </section>
         </div>
       )}
     </div>
   )
 }
-

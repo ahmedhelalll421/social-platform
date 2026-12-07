@@ -6,6 +6,16 @@ const { upload, checkImageMagic, enforceKindLimits, persistUploads, publicUrlFor
 const { writeAudit } = require('../middleware/audit');
 const { publicUser, authorSummary, userCounts, isBlockedBetween, follows } = require('../utils/users');
 const { notify } = require('../utils/notify');
+const { getSocketIo } = require('../services/notifications');
+
+/** Live follow state for both sides (reel follow button, profiles). */
+function emitFollow(followerId, followingId, status) {
+  try {
+    const io = getSocketIo();
+    if (io) io.to(`user:${followerId}`).to(`user:${followingId}`)
+      .emit('user:follow', { followerId, followingId, status });
+  } catch { /* best-effort */ }
+}
 const { parsePagination, pageResponse } = require('../utils/pagination');
 const { badRequest, notFound, forbidden, conflict } = require('../middleware/errorHandler');
 
@@ -533,6 +543,7 @@ router.post('/:id/follow', requireAuth, async (req, res, next) => {
         create: { requester_id: req.userId, target_id: id, status: 'pending' },
       });
       await notify({ userId: id, actorId: req.userId, type: 'follow_request', entityType: 'user', entityId: req.userId, body: 'requested to follow you' });
+      emitFollow(req.userId, id, 'requested');
       return res.json({ status: 'requested' });
     }
     await prisma.follow.upsert({
@@ -542,6 +553,7 @@ router.post('/:id/follow', requireAuth, async (req, res, next) => {
     });
     await notify({ userId: id, actorId: req.userId, type: 'follow', entityType: 'user', entityId: req.userId, body: 'started following you' });
     writeAudit(req.userId, 'users.follow', { targetId: id }, req.ip);
+    emitFollow(req.userId, id, 'following');
     res.json({ status: 'following' });
   } catch (err) {
     next(err);
@@ -556,6 +568,7 @@ router.delete('/:id/follow', requireAuth, async (req, res, next) => {
       prisma.follow.deleteMany({ where: { follower_id: req.userId, following_id: id } }),
       prisma.followRequest.deleteMany({ where: { requester_id: req.userId, target_id: id } }),
     ]);
+    emitFollow(req.userId, id, 'not_following');
     res.json({ status: 'not_following' });
   } catch (err) {
     next(err);

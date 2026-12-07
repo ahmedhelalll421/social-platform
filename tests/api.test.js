@@ -2766,3 +2766,90 @@ describe('admin dashboard — overview KPIs, deleted filter, readable logs', () 
     expect(fresh.actor.display_name).toContain('Social');
   });
 });
+
+// ================================================================ reels live counts
+describe('reels — payload counts/state + live post:counts + user:follow events', () => {
+  let server;
+  let port;
+  let reel;
+  let viewer;
+  const waitFor = (socket, event, timeoutMs = 8000) =>
+    new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`timed out waiting for ${event}`)), timeoutMs);
+      socket.once(event, (payload) => { clearTimeout(timer); resolve(payload); });
+    });
+
+  beforeAll(async () => {
+    const { initSocket } = await import('../server/src/socket.js');
+    server = http.createServer(app);
+    initSocket(server);
+    await new Promise((r) => server.listen(0, r));
+    port = server.address().port;
+    reel = await createVideoPost(aliceToken, 'reel live counts');
+    viewer = await register('reelviewer', 'reelviewer@test.local', 'Reel1234!');
+  }, 30000);
+
+  afterAll(async () => {
+    if (server) await new Promise((r) => server.close(r));
+  });
+
+  it('foryou payload carries flat counts + viewer like/save/follow state', async () => {
+    await request(app).post(`/api/posts/${reel.id}/like`).set(auth(viewer.token));
+    await request(app).post(`/api/posts/${reel.id}/save`).set(auth(viewer.token));
+    const res = await request(app).get('/api/videos/foryou').set(auth(viewer.token));
+    expect(res.status).toBe(200);
+    const row = res.body.items.find((v) => v.id === reel.id);
+    expect(row).toBeTruthy();
+    expect(row.like_count).toBe(1);
+    expect(row.comment_count).toBe(0);
+    expect(row.share_count).toBe(0);
+    expect(row.save_count).toBe(1);
+    expect(row.is_liked).toBe(true);
+    expect(row.is_saved).toBe(true);
+    expect(row.is_following).toBe(false);
+  });
+
+  it('like/comment/share/save broadcast post:counts to the post room; follow broadcasts user:follow', async () => {
+    const url = `http://127.0.0.1:${port}`;
+    const sViewer = ioClient(url, { auth: { token: viewer.token }, transports: ['websocket'] });
+    await waitFor(sViewer, 'connect');
+    sViewer.emit('post:join', { postId: reel.id });
+    await new Promise((r) => setTimeout(r, 300));
+
+    // Bob likes -> viewer sees like_count 2 live.
+    let p = waitFor(sViewer, 'post:counts');
+    await request(app).post(`/api/posts/${reel.id}/like`).set(auth(bobToken));
+    let ev = await p;
+    expect(ev.postId).toBe(reel.id);
+    expect(ev.like_count).toBe(2);
+    expect(ev.kind).toBe('like');
+
+    // Bob comments -> comment_count 1.
+    p = waitFor(sViewer, 'post:counts');
+    const c = await request(app).post(`/api/posts/${reel.id}/comments`).set(auth(bobToken)).send({ body: 'nice reel' });
+    expect(c.status).toBe(201);
+    ev = await p;
+    expect(ev.comment_count).toBe(1);
+
+    // Bob shares -> share_count 1.
+    p = waitFor(sViewer, 'post:counts');
+    await request(app).post(`/api/posts/${reel.id}/share`).set(auth(bobToken));
+    ev = await p;
+    expect(ev.share_count).toBe(1);
+
+    // Bob saves -> save_count 2 (viewer + bob).
+    p = waitFor(sViewer, 'post:counts');
+    await request(app).post(`/api/posts/${reel.id}/save`).set(auth(bobToken));
+    ev = await p;
+    expect(ev.save_count).toBe(2);
+
+    // Viewer follows alice -> user:follow to viewer's own room.
+    p = waitFor(sViewer, 'user:follow');
+    await request(app).post(`/api/users/${aliceId}/follow`).set(auth(viewer.token));
+    ev = await p;
+    expect(ev.followingId).toBe(aliceId);
+    expect(ev.status).toBe('following');
+
+    sViewer.disconnect();
+  }, 30000);
+});

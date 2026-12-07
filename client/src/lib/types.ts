@@ -100,6 +100,8 @@ export interface Post {
   like_count?: number
   comment_count?: number
   share_count?: number
+  save_count?: number
+  is_following?: boolean
   /** Group posts are real posts: group_id set, plus pin/announcement flags. */
   group_id?: number | null
   is_pinned?: boolean
