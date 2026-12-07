@@ -62,7 +62,14 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
           <span className="text-xl font-extrabold tracking-tight">Social</span>
         </Link>
         <div className="w-full max-w-md animate-slide-up">{children}</div>
-        <p className="mt-8 text-center text-xs faint">Social — connect, share, belong.</p>
+        <p className="mt-8 text-center text-xs faint">
+          Social — connect, share, belong.
+          <span className="mt-2 block">
+            <Link to="/privacy" className="link">Privacy Policy</Link>
+            {' · '}
+            <Link to="/terms" className="link">Terms of Service</Link>
+          </span>
+        </p>
       </div>
     </div>
   )

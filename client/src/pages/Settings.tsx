@@ -408,6 +408,14 @@ export default function Settings() {
       </section>
 
       <section className="card p-5 sm:p-6">
+        <h2 className="section-title">Legal</h2>
+        <p className="mt-2 flex gap-4 text-sm">
+          <a href="/privacy" className="link">Privacy Policy</a>
+          <a href="/terms" className="link">Terms of Service</a>
+        </p>
+      </section>
+
+      <section className="card p-5 sm:p-6">
         <h2 className="section-title">Your data</h2>
         <p className="mt-1 text-sm muted">Download a copy of everything we store about you.</p>
         <button onClick={downloadData} className="btn-primary mt-3">Download my data (JSON)</button>

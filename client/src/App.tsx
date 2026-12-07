@@ -22,6 +22,7 @@ import Login from './pages/Login'
 import Register from './pages/Register'
 import ForgotPassword from './pages/ForgotPassword'
 import VerifyEmail from './pages/VerifyEmail'
+import { PrivacyPolicy, TermsOfService } from './pages/Legal'
 // Route-level code splitting: the tunnel is ~3 KB/s, so the first load must
 // stay small. Home + auth stay in the main bundle; every other page loads
 // on demand instead of inflating the initial JS.
@@ -72,6 +73,8 @@ function Shell() {
           <Route path="/forgot-password" element={<PublicOnly><ForgotPassword /></PublicOnly>} />
           <Route path="/reset-password" element={<Navigate to="/forgot-password" replace />} />
           <Route path="/verify-email" element={<VerifyEmail />} />
+          <Route path="/privacy" element={<PrivacyPolicy />} />
+          <Route path="/terms" element={<TermsOfService />} />
           <Route path="/" element={<Protected><Home /></Protected>} />
           <Route path="/reels" element={<Protected><Reels /></Protected>} />
           <Route path="/reel/:id" element={<Protected><ReelPage /></Protected>} />
@@ -103,6 +106,11 @@ function Shell() {
       {!user && !loading && (
         <footer className="py-8 text-center text-xs muted">
           Social — connect, share, belong.
+          <span className="mt-2 block">
+            <a href="/privacy" className="link">Privacy Policy</a>
+            {' · '}
+            <a href="/terms" className="link">Terms of Service</a>
+          </span>
         </footer>
       )}
     </div>
