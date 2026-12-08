@@ -396,6 +396,7 @@ model Post {
   hidden_by  HiddenPost[]
   views      PostView[]
   reel_watch_events ReelWatchEvent[]
+  shared_in_messages Message[] @relation("MessageSharedPost")
 
   @@index([user_id, created_at])
   @@index([repost_of_id])
@@ -828,8 +829,10 @@ model Message {
   sender_id        Int
   sender           User     @relation("MessageSender", fields: [sender_id], references: [id], onDelete: Cascade)
   body             String?
-  kind             String   @default("text") // text | call (system call-log row)
+  kind             String   @default("text") // text | call | sticker | gif | post_share
   call_id          Int?
+  shared_post_id   Int?
+  shared_post      Post?    @relation("MessageSharedPost", fields: [shared_post_id], references: [id], onDelete: SetNull)
   media_url        String?
   media_kind       String?
   reply_to_id      Int?
@@ -849,6 +852,7 @@ model Message {
   reads            MessageRead[]
 
   @@index([conversation_id, created_at])
+  @@index([shared_post_id])
   @@map("messages")
 }
 

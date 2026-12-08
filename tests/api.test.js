@@ -1322,6 +1322,57 @@ describe('messages — direct dedup, send/edit/delete/react, read, non-member 40
     expect(list.body.items.some((m) => m.kind === 'gif')).toBe(true);
   });
 
+  it('reel/post share messages: card for recipient, unavailable when private', async () => {
+    const reel = await createVideoPost(ivanToken, 'shared reel caption');
+    const sent = await request(app)
+      .post(`/api/conversations/${convId}/messages`)
+      .set(auth(ivanToken))
+      .send({ kind: 'post_share', shared_post_id: reel.id, body: 'watch this' });
+    expect(sent.status).toBe(201);
+    expect(sent.body.kind).toBe('post_share');
+    expect(sent.body.shared_post.is_reel).toBe(true);
+    expect(sent.body.shared_post.caption).toBe('shared reel caption');
+
+    const list = await request(app)
+      .get(`/api/conversations/${convId}/messages`)
+      .set(auth(judyToken));
+    const card = list.body.items.find((m) => m.id === sent.body.id);
+    expect(card.shared_post.unavailable).toBeUndefined();
+    expect(card.shared_post.author.username).toBe('ivan');
+    expect(card.shared_post.media[0].kind).toBe('video');
+
+    // Conversation preview carries the share kind.
+    const convs = await request(app).get('/api/conversations').set(auth(judyToken));
+    const conv = convs.body.items.find((c) => c.id === convId);
+    expect(conv.last_message.kind).toBe('post_share');
+
+    // Private post: sender may send own, recipient sees unavailable only.
+    const priv = await createTextPost(ivanToken, 'secret post', { visibility: 'private' });
+    const sentPriv = await request(app)
+      .post(`/api/conversations/${convId}/messages`)
+      .set(auth(ivanToken))
+      .send({ kind: 'post_share', shared_post_id: priv.id });
+    expect(sentPriv.status).toBe(201);
+    const list2 = await request(app)
+      .get(`/api/conversations/${convId}/messages`)
+      .set(auth(judyToken));
+    const privCard = list2.body.items.find((m) => m.id === sentPriv.body.id);
+    expect(privCard.shared_post.unavailable).toBe(true);
+    expect(privCard.shared_post.caption).toBeUndefined();
+
+    // Judy cannot share a post she cannot view; missing id rejected.
+    const forbidden = await request(app)
+      .post(`/api/conversations/${convId}/messages`)
+      .set(auth(judyToken))
+      .send({ kind: 'post_share', shared_post_id: priv.id });
+    expect(forbidden.status).toBe(403);
+    const missing = await request(app)
+      .post(`/api/conversations/${convId}/messages`)
+      .set(auth(ivanToken))
+      .send({ kind: 'post_share' });
+    expect(missing.status).toBe(400);
+  });
+
   it('a non-member cannot read a conversation (404, existence not leaked)', async () => {
     const outsider = await register('outsider', 'outsider@test.local', 'Out12345!');
     expect(

@@ -50,6 +50,18 @@ export default function ShareSheet({
   const [users, setUsers] = useState<User[]>([])
   const [convs, setConvs] = useState<Conversation[]>([])
   const [sendingTo, setSendingTo] = useState<string | null>(null)
+  const [suggested, setSuggested] = useState<User[]>([])
+  const [note, setNote] = useState('')
+  // Instagram-style multi-select: recent chats + people, send to all.
+  const [selected, setSelected] = useState<Map<string, { convId?: number; user?: User; label: string }>>(new Map())
+  const isReel = (post.media ?? []).some((m) => m.kind === 'video')
+  const shareNoun = isReel ? 'reel' : 'post'
+  const toggleSelect = (key: string, value: { convId?: number; user?: User; label: string }) =>
+    setSelected((cur) => {
+      const next = new Map(cur)
+      if (next.has(key)) next.delete(key); else next.set(key, value)
+      return next
+    })
   const { toast } = useToast()
   const { user: me } = useAuth()
   const searchTimer = useRef<number | null>(null)
@@ -57,7 +69,17 @@ export default function ShareSheet({
   useEffect(() => {
     if (view !== 'send') return
     api.conversations(1).then((d) => setConvs(d.items ?? [])).catch(() => {})
-  }, [view])
+    if (me?.id) {
+      Promise.allSettled([api.following(me.id), api.followers(me.id)]).then(([a, b]) => {
+        const all = [
+          ...(a.status === 'fulfilled' ? a.value.items ?? [] : []),
+          ...(b.status === 'fulfilled' ? b.value.items ?? [] : []),
+        ]
+        const seen = new Set<number>()
+        setSuggested(all.filter((u) => u.id !== me.id && !seen.has(u.id) && seen.add(u.id)))
+      })
+    }
+  }, [view, me?.id])
 
   useEffect(() => {
     if (view !== 'send') return
@@ -102,26 +124,21 @@ export default function ShareSheet({
     finally { setBusy(false) }
   }
 
-  const sendToConversation = async (convId: number, label: string) => {
-    setSendingTo(label)
+  const sendSelected = async () => {
+    if (!selected.size || sendingTo) return
+    setSendingTo('sending')
     try {
-      const fd = new FormData()
-      fd.append('body', `Check out this post: ${postUrl(post)}`)
-      await api.sendMessage(convId, fd)
-      toast(`Post sent to ${label}`, 'success')
-      onClose()
-    } catch (e) { toast(e instanceof Error ? e.message : 'Could not send', 'error') }
-    finally { setSendingTo(null) }
-  }
-
-  const sendToUser = async (u: User) => {
-    setSendingTo(displayName(u))
-    try {
-      const conv = await api.createConversation({ userId: u.id })
-      const fd = new FormData()
-      fd.append('body', `Check out this post: ${postUrl(post)}`)
-      await api.sendMessage(conv.id, fd)
-      toast(`Post sent to ${displayName(u)}`, 'success')
+      for (const target of selected.values()) {
+        const convId = target.convId ?? (await api.createConversation({ userId: target.user!.id })).id
+        const fd = new FormData()
+        fd.append('kind', 'post_share')
+        fd.append('shared_post_id', String(post.id))
+        if (note.trim()) fd.append('body', note.trim())
+        await api.sendMessage(convId, fd)
+      }
+      toast(selected.size === 1
+        ? `${isReel ? 'Reel' : 'Post'} sent to ${[...selected.values()][0].label}`
+        : `${isReel ? 'Reel' : 'Post'} sent to ${selected.size} people`, 'success')
       onClose()
     } catch (e) { toast(e instanceof Error ? e.message : 'Could not send', 'error') }
     finally { setSendingTo(null) }
@@ -151,7 +168,7 @@ export default function ShareSheet({
   const rowCls = 'group flex w-full items-center gap-3 rounded-2xl px-3 py-3 text-left transition-all duration-150 hover:bg-zinc-900/[0.04] active:scale-[0.99] disabled:pointer-events-none disabled:opacity-50 dark:hover:bg-white/[0.06]'
 
   return (
-    <Modal title={view === 'send' ? 'Send in a message' : view === 'quote' ? 'Quote post' : 'Share post'} onClose={onClose}>
+    <Modal title={view === 'send' ? `Send ${shareNoun}` : view === 'quote' ? 'Quote post' : `Share ${shareNoun}`} onClose={onClose}>
       {view === 'main' && (
         <div className="-mx-1 flex flex-col gap-0.5">
           <button disabled={busy} onClick={doRepost} className={rowCls}>
@@ -241,44 +258,78 @@ export default function ShareSheet({
               className="w-full rounded-full border border-transparent bg-surface-2/80 py-2.5 pl-10 pr-4 text-sm text-ink outline-none transition-all duration-150 placeholder:text-zinc-400 hover:bg-surface-2 focus:border-brand-500 focus:bg-surface focus:ring-4 focus:ring-brand-500/15 dark:bg-zinc-800/70 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:hover:bg-zinc-800 dark:focus:bg-zinc-900" />
           </div>
 
+          <div className="mt-3 max-h-[46vh] overflow-y-auto">
           {query.trim() ? (
-            <div className="-mx-1 mt-3 flex animate-fade-in flex-col gap-0.5">
+            <div className="-mx-1 flex animate-fade-in flex-col gap-0.5">
               {users.length === 0 ? (
                 <p className="py-8 text-center text-sm muted">No people found</p>
-              ) : users.map((u) => (
-                <button key={u.id} disabled={!!sendingTo} onClick={() => sendToUser(u)} className={rowCls}>
+              ) : users.filter((u) => u.id !== me?.id).map((u) => {
+                const key = `user:${u.id}`
+                const active = selected.has(key)
+                return (
+                <button key={u.id} onClick={() => toggleSelect(key, { user: u, label: displayName(u) })} className={rowCls} aria-pressed={active}>
                   <Avatar user={u} size={38} />
                   <span className="min-w-0 text-left">
                     <span className="block truncate text-[15px] font-semibold tracking-tight text-ink dark:text-zinc-50"><NameWithBadge user={u} /></span>
                     <span className="mt-0.5 block truncate text-[13px] muted">@{u.username}</span>
                   </span>
-                  {sendingTo === displayName(u) && <span className="ml-auto shrink-0 animate-pulse text-xs font-semibold text-brand-600 dark:text-brand-400">Sending…</span>}
+                  <span className={`ml-auto grid h-6 w-6 shrink-0 place-items-center rounded-full ring-2 transition-all ${active ? 'bg-brand-500 text-white ring-brand-500' : 'text-transparent ring-zinc-300 dark:ring-zinc-600'}`}><IconCheck size={14} /></span>
                 </button>
-              ))}
-            </div>
-          ) : (
-            <div className="-mx-1 mt-3 flex animate-fade-in flex-col gap-0.5">
-              <p className="px-3 pb-1.5 pt-1 text-[11px] font-bold uppercase tracking-wider faint">Recent chats</p>
-              {convs.length === 0 ? (
-                <p className="py-8 text-center text-sm muted">No conversations yet — search for someone above</p>
-              ) : convs.map((c) => {
-                const other = c.other_user ?? c.members?.find((m) => m.id !== me?.id)
-                const label = displayName(other) || c.title || 'Conversation'
-                return (
-                  <button key={c.id} disabled={!!sendingTo} onClick={() => sendToConversation(c.id, label)} className={rowCls}>
-                    <Avatar user={other} size={38} />
-                    <span className="min-w-0 text-left">
-                      <span className="block truncate text-[15px] font-semibold tracking-tight text-ink dark:text-zinc-50">{label}</span>
-                      <span className="mt-0.5 block truncate text-[13px] muted">{c.last_message?.body ? c.last_message.body.slice(0, 60) : 'No messages yet'}</span>
-                    </span>
-                    {sendingTo === label && <span className="ml-auto shrink-0 animate-pulse text-xs font-semibold text-brand-600 dark:text-brand-400">Sending…</span>}
-                  </button>
                 )
               })}
             </div>
+          ) : (
+            <div className="-mx-1 flex animate-fade-in flex-col gap-0.5">
+              <p className="px-3 pb-1.5 pt-1 text-[11px] font-bold uppercase tracking-wider faint">Recent chats</p>
+              {convs.length === 0 ? (
+                <p className="py-4 text-center text-sm muted">No conversations yet</p>
+              ) : convs.map((c) => {
+                const other = c.other_user ?? c.members?.find((m) => m.id !== me?.id)
+                const label = displayName(other) || c.title || 'Conversation'
+                const key = `conv:${c.id}`
+                const active = selected.has(key)
+                return (
+                  <button key={c.id} onClick={() => toggleSelect(key, { convId: c.id, label })} className={rowCls} aria-pressed={active}>
+                    <Avatar user={other} size={38} />
+                    <span className="min-w-0 text-left">
+                      <span className="block truncate text-[15px] font-semibold tracking-tight text-ink dark:text-zinc-50">{label}</span>
+                      <span className="mt-0.5 block truncate text-[13px] muted">{c.last_message?.kind === 'post_share' ? 'Sent a reel' : c.last_message?.body ? c.last_message.body.slice(0, 60) : 'No messages yet'}</span>
+                    </span>
+                    <span className={`ml-auto grid h-6 w-6 shrink-0 place-items-center rounded-full ring-2 transition-all ${active ? 'bg-brand-500 text-white ring-brand-500' : 'text-transparent ring-zinc-300 dark:ring-zinc-600'}`}><IconCheck size={14} /></span>
+                  </button>
+                )
+              })}
+              {suggested.length > 0 && (
+                <>
+                  <p className="px-3 pb-1.5 pt-3 text-[11px] font-bold uppercase tracking-wider faint">People you follow & followers</p>
+                  {suggested.map((u) => {
+                    const key = `user:${u.id}`
+                    const active = selected.has(key)
+                    return (
+                    <button key={u.id} onClick={() => toggleSelect(key, { user: u, label: displayName(u) })} className={rowCls} aria-pressed={active}>
+                      <Avatar user={u} size={38} />
+                      <span className="min-w-0 text-left">
+                        <span className="block truncate text-[15px] font-semibold tracking-tight text-ink dark:text-zinc-50"><NameWithBadge user={u} /></span>
+                        <span className="mt-0.5 block truncate text-[13px] muted">@{u.username}</span>
+                      </span>
+                      <span className={`ml-auto grid h-6 w-6 shrink-0 place-items-center rounded-full ring-2 transition-all ${active ? 'bg-brand-500 text-white ring-brand-500' : 'text-transparent ring-zinc-300 dark:ring-zinc-600'}`}><IconCheck size={14} /></span>
+                    </button>
+                    )
+                  })}
+                </>
+              )}
+            </div>
           )}
-          <div className="mt-5 flex justify-end">
+          </div>
+
+          <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500}
+            placeholder="Write a message… (optional)"
+            className="mt-3 w-full rounded-full border border-transparent bg-surface-2/80 px-4 py-2.5 text-sm text-ink outline-none transition-all placeholder:text-zinc-400 focus:border-brand-500 focus:bg-surface focus:ring-4 focus:ring-brand-500/15 dark:bg-zinc-800/70 dark:text-zinc-100 dark:placeholder:text-zinc-500" />
+          <div className="mt-4 flex items-center justify-between gap-2">
             <button onClick={() => setView('main')} className="btn-secondary">Back</button>
+            <button onClick={sendSelected} disabled={!selected.size || !!sendingTo} className="btn-primary px-6 disabled:opacity-50">
+              {sendingTo ? 'Sending…' : selected.size ? `Send to ${selected.size}` : 'Send'}
+            </button>
           </div>
         </div>
       )}

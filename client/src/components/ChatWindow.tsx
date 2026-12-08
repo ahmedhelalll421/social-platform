@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { api, ApiError, displayName, mediaUrl, UploadTimeoutError } from '../lib/api'
-import type { Conversation, GifItem, Message, User } from '../lib/types'
+import type { Conversation, GifItem, Message, Post, User } from '../lib/types'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { getSocket, onSocket, sendMessage, sendTyping, markRead, joinConversation, leaveConversation } from '../lib/socket'
 import { useCall } from '../context/CallContext'
 import { NameWithBadge, Avatar, PresenceDot, activeLabel, Spinner, timeAgo, normalizePage } from './ui'
 import { useMentionAutocomplete } from './MentionAutocomplete'
-import { IconArchive, IconBellOff, IconDots, IconPaperclip, IconPhone, IconPin, IconVideo } from './icons'
+import { IconArchive, IconBellOff, IconDots, IconPaperclip, IconPhone, IconPin, IconPlay, IconVideo } from './icons'
+import { useReelViewer } from './ReelViewer'
 import { EMOJIS, STICKERS, stickerEmoji } from '../lib/stickers'
 import GifPicker from './GifPicker'
 import ReportDialog from './ReportDialog'
@@ -26,7 +27,8 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
   const [editing, setEditing] = useState<Message | null>(null)
   const [presence, setPresence] = useState<Record<number, { online: boolean; last_seen_at?: string | null }>>({})
   const [menuOpen, setMenuOpen] = useState(false)
-  const [panel, setPanel] = useState<'emoji' | 'stickers' | 'gif' | null>(null)
+  const [panel, setPanel] = useState<'emoji' | 'stickers' | 'gif' | 'reels' | null>(null)
+  const [pickerReels, setPickerReels] = useState<Post[] | null>(null)
   const [gifUrl, setGifUrl] = useState('')
   const [reportMsg, setReportMsg] = useState<Message | null>(null)
   const knownIds = useRef<Set<number>>(new Set())
@@ -38,6 +40,82 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
   const { toast } = useToast()
   const { startCall } = useCall()
   const openPhotoViewer = usePhotoViewer()
+  const openReelViewer = useReelViewer()
+  const navigate = useNavigate()
+
+  /** Instagram-style reel/post card inside a chat message. */
+  const renderSharedCard = (m: Message) => {
+    const shared = m.shared_post
+    if (!shared || shared.unavailable) {
+      return (
+        <div className="w-56 max-w-full rounded-3xl bg-surface px-4 py-6 text-center shadow-sm ring-1 ring-inset ring-line dark:bg-zinc-800 dark:ring-zinc-700/60">
+          <p className="text-sm font-semibold text-ink dark:text-zinc-100">Post unavailable</p>
+          <p className="mt-1 text-xs muted">This post was deleted or is private.</p>
+        </div>
+      )
+    }
+    const media = shared.media?.[0]
+    const isReel = !!shared.is_reel
+    const open = () => {
+      if (isReel) openReelViewer({ posts: [shared as Post], index: 0 })
+      else navigate(`/post/${shared.id}`)
+    }
+    return (
+      <div className="w-56 max-w-full">
+        <button type="button" onClick={open} aria-label={isReel ? 'Open reel' : 'Open post'}
+          className="group relative block w-full overflow-hidden rounded-3xl bg-zinc-900 text-left shadow-sm ring-1 ring-black/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 dark:ring-white/10">
+          {media?.kind === 'video' ? (
+            media.thumbnail_url
+              ? <img src={mediaUrl(media.thumbnail_url)} alt="" className="aspect-[3/4] w-full object-cover" loading="lazy" draggable={false} />
+              : <video src={mediaUrl(media.url)} muted playsInline preload="metadata" className="aspect-[3/4] w-full object-cover" />
+          ) : media ? (
+            <img src={mediaUrl(media.url)} alt="" className="aspect-[4/5] w-full object-cover" loading="lazy" draggable={false} />
+          ) : (
+            <div className="grid aspect-[4/5] w-full place-items-center bg-gradient-to-br from-brand-500/30 to-accent-500/30 px-4 text-center text-sm font-medium text-white">{shared.caption?.slice(0, 120) || 'Post'}</div>
+          )}
+          <span className="pointer-events-none absolute inset-x-0 top-0 flex items-center gap-2 bg-gradient-to-b from-black/60 to-transparent px-3 pb-6 pt-3">
+            <Avatar user={shared.author} size={26} />
+            <span className="min-w-0 truncate text-[13px] font-semibold text-white"><NameWithBadge user={shared.author} /></span>
+          </span>
+          {isReel && (
+            <span className="pointer-events-none absolute inset-0 grid place-items-center">
+              <span className="grid h-12 w-12 place-items-center rounded-full bg-black/45 text-white backdrop-blur-sm transition-transform group-hover:scale-110"><IconPlay size={22} /></span>
+            </span>
+          )}
+          {shared.caption && media && (
+            <span className="pointer-events-none absolute inset-x-0 bottom-0 line-clamp-2 bg-gradient-to-t from-black/65 to-transparent px-3 pb-3 pt-8 text-[13px] leading-snug text-white">{shared.caption}</span>
+          )}
+        </button>
+        {m.body && (
+          <p className={`mt-1.5 inline-block break-words rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed ${m.sender_id === user?.id ? 'rounded-br-md bg-gradient-to-br from-brand-500 to-brand-600 text-white shadow-brand' : 'rounded-bl-md bg-surface text-ink shadow-sm ring-1 ring-inset ring-line dark:bg-zinc-800 dark:text-zinc-100 dark:ring-zinc-700/60'}`}>{m.body}</p>
+        )}
+      </div>
+    )
+  }
+
+  const sendSharedPost = async (post: Post) => {
+    setPanel(null)
+    const fd = new FormData()
+    fd.append('kind', 'post_share')
+    fd.append('shared_post_id', String(post.id))
+    try {
+      const m = await api.sendMessage(conversation.id, fd)
+      setMessages((ms) => (ms.some((x) => x.id === m.id) ? ms : [...ms, m]))
+    } catch (err) { toast(err instanceof Error ? err.message : 'Could not send reel', 'error') }
+  }
+
+  useEffect(() => {
+    if (panel !== 'reels' || pickerReels) return
+    Promise.allSettled([api.saved(), api.liked()]).then(([a, b]) => {
+      const all = [
+        ...(a.status === 'fulfilled' ? a.value.items ?? [] : []),
+        ...(b.status === 'fulfilled' ? b.value.items ?? [] : []),
+      ]
+      const seen = new Set<number>()
+      setPickerReels(all.filter((post) =>
+        (post.media ?? []).some((md) => md.kind === 'video') && !seen.has(post.id) && seen.add(post.id)))
+    })
+  }, [panel, pickerReels])
 
   /** Tap a chat photo/GIF: full-screen viewer, swipe through every photo
    * shared in this conversation (Messenger-style). */
@@ -499,7 +577,7 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
               <div className={`max-w-[70%]`}>
                 {m.deleted_at ? (
                   <p className={`rounded-2xl border border-dashed border-line px-3.5 py-2.5 text-sm italic faint dark:border-zinc-700 ${mine ? 'rounded-br-md' : 'rounded-bl-md'}`}>Message deleted</p>
-                ) : m.kind === 'sticker' ? (
+                ) : m.kind === 'post_share' ? renderSharedCard(m) : m.kind === 'sticker' ? (
                   <div className="grid h-28 w-28 place-items-center rounded-[2rem] bg-gradient-to-br from-brand-500/15 via-accent-500/15 to-transparent text-7xl leading-none animate-reaction-pop" title={m.body ?? ''} aria-label="Sticker">
                     {stickerEmoji(m.body)}
                   </div>
@@ -612,7 +690,7 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
       {panel && (
         <div className="border-t border-line bg-surface px-3 pb-3 pt-2 animate-slide-up dark:border-zinc-800 dark:bg-zinc-900">
           <div className="mb-2 flex gap-1 rounded-full bg-surface-2 p-1 dark:bg-zinc-800/70">
-            {([['emoji', '😀 Emoji'], ['stickers', '🎨 Stickers'], ['gif', 'GIF']] as const).map(([key, label]) => (
+            {([['emoji', '😀 Emoji'], ['stickers', '🎨 Stickers'], ['gif', 'GIF'], ['reels', '🎬 Reels']] as const).map(([key, label]) => (
               <button key={key} type="button" onClick={() => setPanel(key)}
                 className={`tab-btn flex-1 ${panel === key ? 'tab-btn-active' : ''}`}>{label}</button>
             ))}
@@ -637,6 +715,28 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
                 </button>
               ))}
             </div>
+          )}
+          {panel === 'reels' && (
+            pickerReels === null ? <Spinner /> : pickerReels.length === 0 ? (
+              <p className="py-8 text-center text-sm muted">No saved or liked reels yet — save or like a reel, then send it here.</p>
+            ) : (
+              <div className="grid max-h-64 grid-cols-3 gap-2 overflow-y-auto sm:grid-cols-4">
+                {pickerReels.map((post) => {
+                  const media = post.media?.find((md) => md.kind === 'video')
+                  return (
+                    <button key={post.id} type="button" onClick={() => void sendSharedPost(post)}
+                      aria-label={`Send reel by @${post.author?.username ?? ''}`}
+                      className="group relative overflow-hidden rounded-2xl bg-zinc-900 ring-1 ring-black/10 transition-transform hover:scale-[1.03] active:scale-95 dark:ring-white/10">
+                      {media?.thumbnail_url
+                        ? <img src={mediaUrl(media.thumbnail_url)} alt="" className="aspect-[3/4] w-full object-cover" loading="lazy" draggable={false} />
+                        : <video src={mediaUrl(media?.url)} muted playsInline preload="metadata" className="aspect-[3/4] w-full object-cover" />}
+                      <span className="absolute inset-0 grid place-items-center text-white"><span className="grid h-9 w-9 place-items-center rounded-full bg-black/45 backdrop-blur-sm"><IconPlay size={16} /></span></span>
+                      <span className="absolute inset-x-0 bottom-0 truncate bg-gradient-to-t from-black/65 to-transparent px-2 pb-1.5 pt-5 text-left text-[11px] font-medium text-white">@{post.author?.username}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            )
           )}
           {panel === 'gif' && (
             <div className="space-y-2.5">

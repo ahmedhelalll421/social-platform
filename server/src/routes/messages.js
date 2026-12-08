@@ -25,6 +25,7 @@ const {
 const { createNotification, getSocketIo } = require('../services/notifications');
 const presence = require('../services/presence');
 const { validateMessageKind } = require('../services/stickers');
+const { canSharePost, sharedPostJson, shareLabel } = require('../services/sharedPost');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -147,10 +148,14 @@ async function messageJson(db, msg, viewerId) {
       };
     }
   }
+  const sharedPost = msg.kind === 'post_share' && msg.shared_post_id && !msg.deleted_at
+    ? await sharedPostJson(db, msg.shared_post_id, viewerId)
+    : null;
   return {
     kind: msg.kind || 'text',
     call,
     replyTo,
+    shared_post: sharedPost,
     ...msg,
     sender: await authorSummary(db, msg.sender_id),
     reactions: grouped.map((r) => ({ type: r.type, c: r._count._all })),
@@ -336,6 +341,7 @@ router.post('/:id/messages', uploadSingle('media', 'media'), asyncHandler(async 
   let mediaUrl = typeof req.body.media_url === 'string' ? req.body.media_url : null;
   let mediaKind = typeof req.body.media_kind === 'string' ? req.body.media_kind : null;
   let kind = typeof req.body.kind === 'string' ? req.body.kind : 'text';
+  const sharedPostId = req.body.shared_post_id ? parseId(req.body.shared_post_id) : null;
   if (req.file) {
     const mime = req.file.mimetype || '';
     mediaKind = mime === 'image/gif' ? 'gif'
@@ -346,7 +352,15 @@ router.post('/:id/messages', uploadSingle('media', 'media'), asyncHandler(async 
   const validated = validateMessageKind({ kind, body, mediaUrl, mediaKind });
   if (validated.error) return fail(res, 400, 'validation_error', validated.error);
   ({ kind, body, mediaUrl, mediaKind } = validated);
-  if (!body && !mediaUrl) return fail(res, 400, 'validation_error', 'Message body or media is required');
+  let sharedPost = null;
+  if (kind === 'post_share') {
+    if (!sharedPostId) return fail(res, 400, 'validation_error', 'shared_post_id is required');
+    const check = await canSharePost(db, sharedPostId, req.user.id);
+    if (!check.post) return fail(res, 404, 'not_found', 'Post not found');
+    if (!check.ok) return fail(res, 403, 'forbidden', 'You cannot share this post');
+    sharedPost = await sharedPostJson(db, sharedPostId, req.user.id);
+  }
+  if (!body && !mediaUrl && kind !== 'post_share') return fail(res, 400, 'validation_error', 'Message body or media is required');
   if (body && body.length > 5000) return fail(res, 400, 'validation_error', 'Message body too long (max 5000 chars)');
   if (replyToId) {
     const target = await db.message.findFirst({
@@ -364,6 +378,7 @@ router.post('/:id/messages', uploadSingle('media', 'media'), asyncHandler(async 
       media_url: mediaUrl,
       media_kind: mediaKind,
       reply_to_id: replyToId,
+      shared_post_id: kind === 'post_share' ? sharedPostId : null,
     },
   });
   await db.conversation.update({ where: { id }, data: { updated_at: new Date() } });
@@ -383,11 +398,22 @@ router.post('/:id/messages', uploadSingle('media', 'media'), asyncHandler(async 
     select: { user_id: true },
   });
   if (socketIo) {
-    socketIo.to(`conversation:${id}`).emit('message:new', payload);
-    for (const o of others) socketIo.to(`user:${o.user_id}`).emit('message:new', payload);
+    if (kind === 'post_share') {
+      // Per-recipient card: privacy differs per viewer, never broadcast
+      // the sender's copy to people who may not view the post.
+      socketIo.to(`user:${req.user.id}`).emit('message:new', payload);
+      for (const o of others) {
+        socketIo.to(`user:${o.user_id}`).emit('message:new', {
+          ...payload, shared_post: await sharedPostJson(db, sharedPostId, o.user_id),
+        });
+      }
+    } else {
+      socketIo.to(`conversation:${id}`).emit('message:new', payload);
+      for (const o of others) socketIo.to(`user:${o.user_id}`).emit('message:new', payload);
+    }
   }
   for (const o of others) {
-    await createNotification({ recipientId: o.user_id, actorId: req.user.id, type: 'message', entityType: 'conversation', entityId: id, body: kind === 'sticker' ? 'sent a sticker' : kind === 'gif' ? 'sent a GIF' : body ? body.slice(0, 120) : 'sent you media', io: socketIo || undefined });
+    await createNotification({ recipientId: o.user_id, actorId: req.user.id, type: 'message', entityType: 'conversation', entityId: id, body: kind === 'post_share' ? shareLabel(sharedPost) : kind === 'sticker' ? 'sent a sticker' : kind === 'gif' ? 'sent a GIF' : body ? body.slice(0, 120) : 'sent you media', io: socketIo || undefined });
   }
   require('../services/developerApi').emitWebhookEvent('message.received', others.map((o) => o.user_id), { message_id: msg.id, conversation_id: id, sender_id: req.user.id, kind, body: body || null });
   return res.status(201).json(payload);

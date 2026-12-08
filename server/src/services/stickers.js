@@ -50,6 +50,11 @@ function validateMessageKind({ kind, body, mediaUrl, mediaKind }) {
     }
     return { kind: 'gif', body: null, mediaUrl, mediaKind: 'gif' };
   }
+  if (k === 'post_share') {
+    // Reference to a post/reel; the route validates shared_post_id and
+    // the sender's right to view it. Optional text rides along.
+    return { kind: 'post_share', body: body || null, mediaUrl: null, mediaKind: null };
+  }
   return { error: 'Invalid message kind' };
 }
 

@@ -16,6 +16,7 @@ const { getDb, nowIso } = require('../services/_shims');
 const { createNotification } = require('../services/notifications');
 const presence = require('../services/presence');
 const { validateMessageKind } = require('../services/stickers');
+const { canSharePost, sharedPostJson, shareLabel } = require('../services/sharedPost');
 
 function detect(ioOrSocket, socketOrIo, ctx) {
   let io = null;
@@ -113,7 +114,8 @@ function register(ioOrSocket, socketOrIo, ctx) {
     body = validated.body || '';
     mediaUrl = validated.mediaUrl;
     const mediaKind = validated.mediaKind;
-    if (!body && !mediaUrl) return fail('Message body or media is required');
+    const sharedPostId = data.sharedPostId || data.shared_post_id || null;
+    if (!body && !mediaUrl && kind !== 'post_share') return fail('Message body or media is required');
     if (body && body.length > 5000) return fail('Message body too long');
     try {
       const d = db();
@@ -125,6 +127,14 @@ function register(ioOrSocket, socketOrIo, ctx) {
         });
         if (!target) return fail('replyToId must reference a message in this conversation');
       }
+      let sharedPost = null;
+      if (kind === 'post_share') {
+        if (!sharedPostId) return fail('shared_post_id is required');
+        const check = await canSharePost(d, sharedPostId, userId);
+        if (!check.post) return fail('Post not found');
+        if (!check.ok) return fail('You cannot share this post');
+        sharedPost = await sharedPostJson(d, sharedPostId, userId);
+      }
       const now = new Date();
       const msg = await d.message.create({
         data: {
@@ -135,6 +145,7 @@ function register(ioOrSocket, socketOrIo, ctx) {
           media_url: mediaUrl,
           media_kind: mediaKind,
           reply_to_id: replyToId,
+          shared_post_id: kind === 'post_share' ? sharedPostId : null,
         },
       });
       await d.conversation.update({ where: { id: conversationId }, data: { updated_at: now } });
@@ -144,7 +155,7 @@ function register(ioOrSocket, socketOrIo, ctx) {
       });
       const payload = {
         ...msg, senderId: msg.sender_id, conversationId: msg.conversation_id,
-        sender, reactions: [], myReactions: [], readBy: [],
+        sender, reactions: [], myReactions: [], readBy: [], shared_post: sharedPost,
         clientTempId: typeof data.clientTempId === 'string' ? data.clientTempId : undefined,
       };
       const others = await d.conversationMember.findMany({
@@ -155,12 +166,21 @@ function register(ioOrSocket, socketOrIo, ctx) {
       // the conversation room (list page, sender) still get it live.
       // Clients dedupe by message id.
       if (io) {
-        io.to(`conversation:${conversationId}`).emit('message:new', payload);
-        io.to(`user:${userId}`).emit('message:new', payload);
-        for (const o of others) io.to(`user:${o.user_id}`).emit('message:new', payload);
+        if (kind === 'post_share') {
+          io.to(`user:${userId}`).emit('message:new', payload);
+          for (const o of others) {
+            io.to(`user:${o.user_id}`).emit('message:new', {
+              ...payload, shared_post: await sharedPostJson(d, sharedPostId, o.user_id),
+            });
+          }
+        } else {
+          io.to(`conversation:${conversationId}`).emit('message:new', payload);
+          io.to(`user:${userId}`).emit('message:new', payload);
+          for (const o of others) io.to(`user:${o.user_id}`).emit('message:new', payload);
+        }
       } else socket.to(`conversation:${conversationId}`).emit('message:new', payload);
       for (const o of others) {
-        await createNotification({ recipientId: o.user_id, actorId: userId, type: 'message', entityType: 'conversation', entityId: conversationId, body: kind === 'sticker' ? 'sent a sticker' : kind === 'gif' ? 'sent a GIF' : body ? body.slice(0, 120) : 'sent you media', io: io || undefined });
+        await createNotification({ recipientId: o.user_id, actorId: userId, type: 'message', entityType: 'conversation', entityId: conversationId, body: kind === 'post_share' ? shareLabel(sharedPost) : kind === 'sticker' ? 'sent a sticker' : kind === 'gif' ? 'sent a GIF' : body ? body.slice(0, 120) : 'sent you media', io: io || undefined });
       }
       if (typeof ack === 'function') ack({ message: payload });
     } catch (e) {

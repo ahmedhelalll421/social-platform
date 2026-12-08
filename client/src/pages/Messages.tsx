@@ -294,6 +294,8 @@ export default function Messages() {
                             ? (c.last_message.call?.status === 'missed' ? '📞 Missed call' : '📞 Call')
                             : c.last_message?.kind === 'sticker' ? '🎨 Sticker'
                             : c.last_message?.kind === 'gif' ? 'GIF'
+                            : c.last_message?.kind === 'post_share'
+                              ? `${c.last_message.sender_id === user?.id ? 'You sent a reel' : 'Sent a reel'}${c.last_message.body ? `: ${c.last_message.body}` : ''}`
                             : c.last_message
                               ? `${c.last_message.sender_id === user?.id ? 'You: ' : ''}${c.last_message.body || (c.last_message.media_url ? 'Attachment' : '')}`
                               : 'No messages yet'}

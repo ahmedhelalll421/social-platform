@@ -301,6 +301,13 @@ export interface GroupRule {
   body?: string | null
 }
 
+/** Post/reel summary embedded in a post_share chat message. */
+export interface SharedPost extends Partial<Post> {
+  id: number
+  unavailable?: boolean
+  is_reel?: boolean
+}
+
 export interface Conversation {
   id: number
   type: 'direct' | 'group'
@@ -323,7 +330,10 @@ export interface Message {
   sender_id: number
   sender?: User
   body?: string | null
-  kind?: 'text' | 'call' | 'sticker' | 'gif'
+  kind?: 'text' | 'call' | 'sticker' | 'gif' | 'post_share'
+  shared_post_id?: number | null
+  /** Reel/post card for post_share messages; unavailable = no access. */
+  shared_post?: SharedPost | null
   call_id?: number | null
   call?: CallHistoryItem | null
   media_url?: string | null
