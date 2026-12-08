@@ -114,6 +114,29 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
   }
 
   useEffect(() => { load(); setTypingUsers([]); setReplyTo(null) }, [conversation.id])
+  // Safety net: if the socket is down (carrier/proxy blocking realtime),
+  // merge new messages by polling while the chat is visible, so messages
+  // still appear without a manual refresh. Deduped by id; optimistic
+  // pending messages are preserved.
+  useEffect(() => {
+    const tick = async () => {
+      if (document.visibilityState !== 'visible') return
+      try {
+        const data = await api.messages(conversation.id)
+        const { items } = normalizePage<Message>(data)
+        setMessages((ms) => {
+          const ids = new Set(ms.map((x) => x.id))
+          const fresh = items.filter((m) => !ids.has(m.id))
+          if (!fresh.length) return ms
+          const merged = [...ms, ...fresh].sort((a, b) => a.id - b.id)
+          if (fresh.some((m) => m.sender_id !== user?.id)) markRead(conversation.id)
+          return merged
+        })
+      } catch { /* next tick retries */ }
+    }
+    const iv = window.setInterval(tick, 4000)
+    return () => window.clearInterval(iv)
+  }, [conversation.id, user?.id])
   // Join the conversation room so live messages/typing reach us.
   useEffect(() => {
     joinConversation(conversation.id)

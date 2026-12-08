@@ -82,7 +82,11 @@ export function connectSocket(): Socket | null {
         reconnectionAttempts: Infinity,
         reconnectionDelay: 1000,
         reconnectionDelayMax: 5000,
-        transports: ['websocket', 'polling'],
+        // Polling first, then upgrade to WebSocket. WebSocket-first can
+        // hang/fail silently on some mobile carriers and proxies, and
+        // engine.io does not reliably fall back — realtime (chat,
+        // typing, calls) then never connects until a page refresh.
+        transports: ['polling', 'websocket'],
       })
       socketToken = token
       let refreshing = false
@@ -168,7 +172,10 @@ export function markRead(conversationId: number) {
   emit('message:read', { conversationId })
 }
 export function sendTyping(conversationId: number, start: boolean) {
-  emit(start ? 'typing:start' : 'typing:stop', { conversationId })
+  // Typing is ephemeral: never queue it for later delivery, a stale
+  // typing:start arriving minutes later is worse than none.
+  const s = getSocket()
+  if (s?.connected) s.emit(start ? 'typing:start' : 'typing:stop', { conversationId })
 }
 /** Join/leave a post's comment room (typing + live comment events).
  * Refcounted: the feed thread and the photo-viewer panel can both be
