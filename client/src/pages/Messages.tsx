@@ -20,6 +20,7 @@ export default function Messages() {
   const [calls, setCalls] = useState<CallHistoryItem[]>([])
   const [callsLoading, setCallsLoading] = useState(false)
   const { startCall, openIncomingCall, rejoinActiveCall, incoming, active } = useCall()
+  const [typingByConv, setTypingByConv] = useState<Record<number, number[]>>({})
   const [selectedId, setSelectedId] = useState<number | null>(() => {
     const c = params.get('c')
     return c ? Number(c) : null
@@ -56,6 +57,14 @@ export default function Messages() {
           : c.other_user,
       })))
     })
+    const offTyping = onSocket('typing', (p) => {
+      if (p.userId === user?.id) return
+      setTypingByConv((cur) => {
+        const list = cur[p.conversationId] ?? []
+        const next = p.typing ? [...new Set([...list, p.userId])] : list.filter((id) => id !== p.userId)
+        return { ...cur, [p.conversationId]: next }
+      })
+    })
     const offRead = onSocket('message:read', (p) => {
       if (p.userId === user?.id) return
       setConversations((cs) => cs.map((c) => {
@@ -65,7 +74,7 @@ export default function Messages() {
         return { ...c, last_message: { ...c.last_message, readBy: [...readBy, { user_id: p.userId, read_at: p.readAt }] } }
       }))
     })
-    return () => { off(); offPresence(); offRead() }
+    return () => { off(); offPresence(); offRead(); offTyping() }
   }, [selectedId, user?.id])
 
   const loadCalls = useCallback(async (showSpinner = false) => {
@@ -270,6 +279,16 @@ export default function Messages() {
                           <span className="truncate text-sm font-semibold">{c.title || <NameWithBadge user={other} />}</span>
                           <span className="shrink-0 text-[11px] tabular-nums faint">{c.last_message ? timeAgo(c.last_message.created_at) : ''}</span>
                         </span>
+                        {(typingByConv[c.id]?.length ?? 0) > 0 ? (
+                          <span className="mt-0.5 flex items-center gap-1.5 truncate text-sm font-medium text-brand-600 dark:text-brand-400">
+                            typing
+                            <span className="flex shrink-0 items-center gap-0.5" aria-hidden="true">
+                              <span className="h-1 w-1 rounded-full bg-brand-500 animate-typing" />
+                              <span className="h-1 w-1 rounded-full bg-brand-500 animate-typing [animation-delay:0.15s]" />
+                              <span className="h-1 w-1 rounded-full bg-brand-500 animate-typing [animation-delay:0.3s]" />
+                            </span>
+                          </span>
+                        ) : (
                         <span className={`mt-0.5 block truncate text-sm ${(c.unread_count || 0) > 0 ? 'font-semibold text-ink dark:text-zinc-100' : 'muted'}`}>
                           {c.last_message?.kind === 'call'
                             ? (c.last_message.call?.status === 'missed' ? '📞 Missed call' : '📞 Call')
@@ -279,12 +298,14 @@ export default function Messages() {
                               ? `${c.last_message.sender_id === user?.id ? 'You: ' : ''}${c.last_message.body || (c.last_message.media_url ? 'Attachment' : '')}`
                               : 'No messages yet'}
                         </span>
+                        )}
                       </span>
                       {(c.unread_count || 0) > 0 ? (
                         <span className="badge-count shrink-0 tabular-nums animate-reaction-pop">{c.unread_count}</span>
                       ) : c.last_message?.sender_id === user?.id
                         && (c.last_message?.readBy ?? []).some((r) => r.user_id !== user?.id) ? (
-                        <span title="Seen" className="shrink-0 animate-seen-in">
+                        <span title="Seen" className="flex shrink-0 items-center gap-1 animate-seen-in">
+                          <span className="text-xs font-semibold text-sky-500">✓✓</span>
                           <Avatar user={other} size={16} />
                         </span>
                       ) : null}

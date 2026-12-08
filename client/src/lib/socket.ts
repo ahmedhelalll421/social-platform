@@ -104,6 +104,7 @@ export function connectSocket(): Socket | null {
       // Post comment rooms don't survive a reconnect — rejoin them all.
       s.on('connect', () => {
         for (const postId of postCommentRooms.keys()) s.emit('post:join', { postId })
+        for (const conversationId of conversationRooms.keys()) s.emit('conversation:join', { conversationId })
       })
       for (const p of activeHandlers) if (p.active) attach(s, p)
       for (const [event, payload] of pendingEmits) s.emit(event, payload)
@@ -138,8 +139,30 @@ function emit(event: string, payload: unknown) {
   else pendingEmits.push([event, payload])
 }
 
-export function sendMessage(payload: { conversationId: number; body?: string; mediaUrl?: string; replyToId?: number; kind?: 'text' | 'sticker' | 'gif' }) {
-  emit('message:send', payload)
+export function sendMessage(
+  payload: { conversationId: number; body?: string; mediaUrl?: string; replyToId?: number; kind?: 'text' | 'sticker' | 'gif'; clientTempId?: string },
+  ack?: (res: { message?: unknown; error?: { message: string } }) => void,
+) {
+  const s = connectSocket()
+  if (s) s.emit('message:send', payload, ack)
+  else pendingEmits.push(['message:send', payload])
+}
+/** Join/leave a conversation room (live messages + typing). Refcounted,
+ * rejoined automatically on reconnect. */
+const conversationRooms = new Map<number, number>()
+export function joinConversation(conversationId: number) {
+  const n = (conversationRooms.get(conversationId) ?? 0) + 1
+  conversationRooms.set(conversationId, n)
+  if (n === 1) emit('conversation:join', { conversationId })
+}
+export function leaveConversation(conversationId: number) {
+  const n = (conversationRooms.get(conversationId) ?? 0) - 1
+  if (n <= 0) {
+    conversationRooms.delete(conversationId)
+    emit('conversation:leave', { conversationId })
+  } else {
+    conversationRooms.set(conversationId, n)
+  }
 }
 export function markRead(conversationId: number) {
   emit('message:read', { conversationId })

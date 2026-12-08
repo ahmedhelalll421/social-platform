@@ -336,6 +336,9 @@ export interface Message {
   edited_at?: string | null
   deleted_at?: string | null
   created_at: string
+  /** Optimistic local echo, replaced when the server confirms. */
+  pending?: boolean
+  clientTempId?: string
 }
 
 export interface AppNotification {

@@ -145,13 +145,20 @@ function register(ioOrSocket, socketOrIo, ctx) {
       const payload = {
         ...msg, senderId: msg.sender_id, conversationId: msg.conversation_id,
         sender, reactions: [], myReactions: [], readBy: [],
+        clientTempId: typeof data.clientTempId === 'string' ? data.clientTempId : undefined,
       };
-      if (io) io.to(`conversation:${conversationId}`).emit('message:new', payload);
-      else socket.to(`conversation:${conversationId}`).emit('message:new', payload);
       const others = await d.conversationMember.findMany({
         where: { conversation_id: conversationId, user_id: { not: userId } },
         select: { user_id: true },
       });
+      // Room + every member's personal room: clients that never joined
+      // the conversation room (list page, sender) still get it live.
+      // Clients dedupe by message id.
+      if (io) {
+        io.to(`conversation:${conversationId}`).emit('message:new', payload);
+        io.to(`user:${userId}`).emit('message:new', payload);
+        for (const o of others) io.to(`user:${o.user_id}`).emit('message:new', payload);
+      } else socket.to(`conversation:${conversationId}`).emit('message:new', payload);
       for (const o of others) {
         await createNotification({ recipientId: o.user_id, actorId: userId, type: 'message', entityType: 'conversation', entityId: conversationId, body: kind === 'sticker' ? 'sent a sticker' : kind === 'gif' ? 'sent a GIF' : body ? body.slice(0, 120) : 'sent you media', io: io || undefined });
       }
@@ -204,8 +211,18 @@ function register(ioOrSocket, socketOrIo, ctx) {
     const conversationId = data && (data.conversationId || data.conversation_id);
     if (!conversationId) return;
     try {
-      if (!(await isMember(db(), conversationId, userId))) return;
-      socket.to(`conversation:${conversationId}`).emit('typing', { conversationId, userId, typing: isTyping });
+      const d = db();
+      if (!(await isMember(d, conversationId, userId))) return;
+      const payload = { conversationId, userId, typing: isTyping };
+      socket.to(`conversation:${conversationId}`).emit('typing', payload);
+      // Personal rooms too, so the conversation list shows typing live.
+      if (io) {
+        const others = await d.conversationMember.findMany({
+          where: { conversation_id: conversationId, user_id: { not: userId } },
+          select: { user_id: true },
+        });
+        for (const o of others) io.to(`user:${o.user_id}`).emit('typing', payload);
+      }
     } catch (e) { console.error('[socket/chat] typing failed:', e.message); }
   };
   socket.on('typing:start', typing(true));

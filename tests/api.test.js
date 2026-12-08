@@ -3924,3 +3924,48 @@ describe('profile posts — group visibility (super admin / shared group / other
     await db.user.update({ where: { id: author.id }, data: { is_active: true } });
   });
 });
+
+describe('chat realtime — no room join needed (personal-room delivery)', () => {
+  it('sender echo + receiver message/typing arrive without conversation:join; clientTempId echoed', async () => {
+    const { initSocket } = await import('../server/src/socket.js');
+    const server = http.createServer(app);
+    initSocket(server);
+    await new Promise((r) => server.listen(0, r));
+    const port = server.address().port;
+    const ua = await register('chat_a', 'chat_a@test.local', 'ChatA123!');
+    const ub = await register('chat_b', 'chat_b@test.local', 'ChatB123!');
+    const conv = await request(app).post('/api/conversations').set(auth(ua.token)).send({ userId: ub.id });
+    const convId = conv.body.id;
+    const waitFor = (socket, event, timeoutMs = 8000) => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`timed out waiting for ${event}`)), timeoutMs);
+      socket.once(event, (payload) => { clearTimeout(timer); resolve(payload); });
+    });
+    const url = `http://127.0.0.1:${port}`;
+    const a = ioClient(url, { auth: { token: ua.token }, transports: ['websocket'] });
+    const b = ioClient(url, { auth: { token: ub.token }, transports: ['websocket'] });
+    try {
+      await Promise.all([waitFor(a, 'connect'), waitFor(b, 'connect')]);
+      // Deliberately NO conversation:join — the old bug.
+      const typingP = waitFor(b, 'typing');
+      a.emit('typing:start', { conversationId: convId });
+      const typing = await typingP;
+      expect(typing).toMatchObject({ conversationId: convId, userId: ua.id, typing: true });
+
+      const echoP = waitFor(a, 'message:new');
+      const recvP = waitFor(b, 'message:new');
+      const ack = await new Promise((resolve) => {
+        a.emit('message:send', { conversationId: convId, body: 'no-join hello', clientTempId: 'tmp-test-1' }, resolve);
+      });
+      expect(ack.error).toBeUndefined();
+      expect(ack.message.clientTempId).toBe('tmp-test-1');
+      const echo = await echoP;
+      expect(echo.body).toBe('no-join hello');
+      expect(echo.clientTempId).toBe('tmp-test-1');
+      const recv = await recvP;
+      expect(recv.id).toBe(echo.id);
+    } finally {
+      a.disconnect(); b.disconnect();
+      await new Promise((r) => server.close(r));
+    }
+  }, 30000);
+});

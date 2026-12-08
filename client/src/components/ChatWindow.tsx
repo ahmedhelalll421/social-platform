@@ -4,7 +4,7 @@ import { api, ApiError, displayName, mediaUrl, UploadTimeoutError } from '../lib
 import type { Conversation, GifItem, Message, User } from '../lib/types'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
-import { getSocket, onSocket, sendMessage, sendTyping, markRead } from '../lib/socket'
+import { getSocket, onSocket, sendMessage, sendTyping, markRead, joinConversation, leaveConversation } from '../lib/socket'
 import { useCall } from '../context/CallContext'
 import { NameWithBadge, Avatar, PresenceDot, activeLabel, Spinner, timeAgo, normalizePage } from './ui'
 import { useMentionAutocomplete } from './MentionAutocomplete'
@@ -114,6 +114,11 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
   }
 
   useEffect(() => { load(); setTypingUsers([]); setReplyTo(null) }, [conversation.id])
+  // Join the conversation room so live messages/typing reach us.
+  useEffect(() => {
+    joinConversation(conversation.id)
+    return () => leaveConversation(conversation.id)
+  }, [conversation.id])
   const firstScroll = useRef(true)
   useEffect(() => { firstScroll.current = true }, [conversation.id])
   useEffect(() => {
@@ -136,8 +141,15 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
     const offNew = onSocket('message:new', (raw) => {
       const m = raw as Message
       if (m.conversation_id === conversation.id) {
-        setMessages((ms) => (ms.some((x) => x.id === m.id) ? ms : [...ms, m]))
-        markRead(conversation.id)
+        setMessages((ms) => {
+          if (ms.some((x) => x.id === m.id)) return ms
+          // Replace my optimistic echo with the confirmed message.
+          if (m.clientTempId && ms.some((x) => x.clientTempId === m.clientTempId)) {
+            return ms.map((x) => (x.clientTempId === m.clientTempId ? m : x))
+          }
+          return [...ms, m]
+        })
+        if (m.sender_id !== user?.id) markRead(conversation.id)
       }
     })
     const offUpd = onSocket('message:updated', (raw) => {
@@ -162,9 +174,16 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
     const offPresence = onSocket('presence', (p) => {
       setPresence((cur) => ({ ...cur, [p.userId]: { online: p.online, last_seen_at: p.lastSeenAt ?? null } }))
     })
+    const typingExpiry = new Map<number, number>()
     const offTyping = onSocket('typing', (p) => {
       if (p.conversationId !== conversation.id || p.userId === user?.id) return
       setTypingUsers((ts) => p.typing ? [...new Set([...ts, p.userId])] : ts.filter((id) => id !== p.userId))
+      window.clearTimeout(typingExpiry.get(p.userId))
+      if (p.typing) {
+        // Safety expiry if typing:stop is lost.
+        typingExpiry.set(p.userId, window.setTimeout(
+          () => setTypingUsers((ts) => ts.filter((id) => id !== p.userId)), 4000))
+      }
     })
     return () => { offNew(); offUpd(); offDel(); offTyping(); offRead(); offReaction(); offPresence() }
   }, [conversation.id, user?.id])
@@ -183,6 +202,39 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
     inputRef,
     contextUsers: conversation.members ?? [other],
   })
+
+  /** Optimistic send: show my message instantly, swap in the server
+   * copy on ack/echo (deduped by clientTempId), drop + toast on error. */
+  const sendOptimistic = (payload: { body?: string; mediaUrl?: string; replyToId?: number; kind?: 'text' | 'sticker' | 'gif' }) => {
+    const clientTempId = `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    const temp: Message = {
+      id: -Date.now(),
+      conversation_id: conversation.id,
+      sender_id: user?.id ?? 0,
+      sender: user ?? undefined,
+      body: payload.body ?? null,
+      kind: payload.kind ?? 'text',
+      media_url: payload.mediaUrl ?? null,
+      media_kind: payload.kind === 'gif' ? 'gif' : null,
+      reply_to_id: payload.replyToId ?? null,
+      reactions: [], myReactions: [], readBy: [],
+      created_at: new Date().toISOString(),
+      pending: true,
+      clientTempId,
+    }
+    setMessages((ms) => [...ms, temp])
+    sendMessage({ conversationId: conversation.id, ...payload, clientTempId }, (res) => {
+      if (res?.error) {
+        setMessages((ms) => ms.filter((x) => x.clientTempId !== clientTempId))
+        toast(res.error.message || 'Could not send message', 'error')
+      } else if (res?.message) {
+        const m = res.message as Message
+        setMessages((ms) => (ms.some((x) => x.id === m.id)
+          ? ms.filter((x) => x.clientTempId !== clientTempId)
+          : ms.map((x) => (x.clientTempId === clientTempId ? m : x))))
+      }
+    })
+  }
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -205,7 +257,7 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
     // Socket path is the live route; fall back to REST if socket is down.
     const s = getSocket()
     if (s?.connected && !snapFile) {
-      sendMessage({ conversationId: conversation.id, body: snapBody, replyToId: snapReply?.id })
+      sendOptimistic({ body: snapBody, replyToId: snapReply?.id })
       return
     }
     const fd = new FormData()
@@ -249,7 +301,7 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
     setPanel(null)
     const s = getSocket()
     if (s?.connected) {
-      sendMessage({ conversationId: conversation.id, body: stickerId, kind: 'sticker' })
+      sendOptimistic({ body: stickerId, kind: 'sticker' })
       return
     }
     const fd = new FormData()
@@ -268,7 +320,7 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
     setPanel(null)
     const s = getSocket()
     if (s?.connected) {
-      sendMessage({ conversationId: conversation.id, mediaUrl: url, kind: 'gif' })
+      sendOptimistic({ mediaUrl: url, kind: 'gif' })
       return
     }
     const fd = new FormData()
@@ -317,13 +369,22 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
           ) : (
             <p className="truncate text-[15px] font-semibold leading-tight tracking-tight">{conversation.title || <NameWithBadge user={other} />}</p>
           )}
-          <p className={`truncate text-xs leading-tight ${typingUsers.length > 0 ? 'font-medium text-brand-600 dark:text-brand-400' : 'muted'}`}>
-            {typingUsers.length > 0
-              ? `${typingUsers.map((id) => displayName(memberById(id))).join(', ')} typing…`
-              : conversation.type === 'group'
+          {typingUsers.length > 0 ? (
+            <p className="flex items-center gap-1.5 truncate text-xs font-medium leading-tight text-brand-600 dark:text-brand-400" aria-live="polite">
+              <span className="truncate">{conversation.type === 'group' ? `${typingUsers.map((id) => displayName(memberById(id))).join(', ')} typing` : 'typing'}</span>
+              <span className="flex shrink-0 items-center gap-0.5" aria-hidden="true">
+                <span className="h-1 w-1 rounded-full bg-brand-500 animate-typing" />
+                <span className="h-1 w-1 rounded-full bg-brand-500 animate-typing [animation-delay:0.15s]" />
+                <span className="h-1 w-1 rounded-full bg-brand-500 animate-typing [animation-delay:0.3s]" />
+              </span>
+            </p>
+          ) : (
+            <p className="truncate text-xs leading-tight muted">
+              {conversation.type === 'group'
                 ? `${conversation.members?.length ?? 0} members`
                 : activeLabel(otherLive) || 'Direct message'}
-          </p>
+            </p>
+          )}
         </div>
         <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
           <button onClick={() => startCall({ conversationId: conversation.id, kind: 'voice', peerName: conversation.title || displayName(other), peerAvatar: other?.avatar_url })}
@@ -455,10 +516,16 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
                 )}
                 <div className={`mt-1 flex items-center gap-2 text-[11px] tabular-nums faint ${mine ? 'justify-end' : ''}`}>
                   <span>{timeAgo(m.created_at)}</span>
-                  {mine && m === lastMine && seers.length === 0 && (
-                    <span title={otherLive?.online ? 'Delivered' : 'Sent'}>
-                      {otherLive?.online ? '✓✓ Delivered' : '✓ Sent'}
-                    </span>
+                  {mine && m === lastMine && (
+                    m.pending ? (
+                      <span title="Sending" className="text-ink-3 dark:text-zinc-500">◷ Sending</span>
+                    ) : seers.length > 0 ? (
+                      <span title="Seen" className="font-semibold text-sky-500">✓✓ Seen</span>
+                    ) : otherLive?.online ? (
+                      <span title="Delivered" className="text-ink-3 dark:text-zinc-500">✓✓ Delivered</span>
+                    ) : (
+                      <span title="Sent" className="text-ink-3 dark:text-zinc-500">✓ Sent</span>
+                    )
                   )}
                   {!m.deleted_at && (
                     <span className="hidden items-center gap-1.5 rounded-full bg-surface px-2 py-0.5 shadow-sm ring-1 ring-inset ring-line group-hover:inline-flex dark:bg-zinc-800 dark:ring-zinc-700/60">

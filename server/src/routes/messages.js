@@ -378,11 +378,14 @@ router.post('/:id/messages', uploadSingle('media', 'media'), asyncHandler(async 
   const payload = await messageJson(db, msg, req.user.id);
   // Socket push + notifications to the other members.
   const socketIo = io();
-  if (socketIo) socketIo.to(`conversation:${id}`).emit('message:new', payload);
   const others = await db.conversationMember.findMany({
     where: { conversation_id: id, user_id: { not: req.user.id } },
     select: { user_id: true },
   });
+  if (socketIo) {
+    socketIo.to(`conversation:${id}`).emit('message:new', payload);
+    for (const o of others) socketIo.to(`user:${o.user_id}`).emit('message:new', payload);
+  }
   for (const o of others) {
     await createNotification({ recipientId: o.user_id, actorId: req.user.id, type: 'message', entityType: 'conversation', entityId: id, body: kind === 'sticker' ? 'sent a sticker' : kind === 'gif' ? 'sent a GIF' : body ? body.slice(0, 120) : 'sent you media', io: socketIo || undefined });
   }
