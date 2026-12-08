@@ -341,6 +341,7 @@ export interface Message {
   reply_to_id?: number | null
   replyTo?: { id: number; body?: string | null; media_kind?: string | null; sender?: User } | null
   reactions?: { type: string; count?: number; c?: number; mine?: boolean }[]
+  reactionUsers?: { user_id: number; type: string; user?: User }[]
   myReactions?: string[]
   readBy?: { user_id: number; read_at: string }[]
   edited_at?: string | null

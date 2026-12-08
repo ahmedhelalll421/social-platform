@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, ApiError, displayName, mediaUrl, UploadTimeoutError } from '../lib/api'
 import type { Conversation, GifItem, Message, Post, User } from '../lib/types'
@@ -31,8 +31,16 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
   const [pickerReels, setPickerReels] = useState<Post[] | null>(null)
   const [gifUrl, setGifUrl] = useState('')
   const [reportMsg, setReportMsg] = useState<Message | null>(null)
+  const [newBelow, setNewBelow] = useState(0)
+  const [reactBarId, setReactBarId] = useState<number | null>(null)
+  const [reactorsFor, setReactorsFor] = useState<number | null>(null)
   const knownIds = useRef<Set<number>>(new Set())
   const scrollRef = useRef<HTMLDivElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
+  const atBottomRef = useRef(true)
+  const initialPinRef = useRef(true)
+  const lastMsgIdRef = useRef<number | null>(null)
+  const longPressRef = useRef<number | null>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const typingTimer = useRef<number | null>(null)
@@ -144,6 +152,10 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
   const otherLive = withPresence(other)
 
   const load = async () => {
+    initialPinRef.current = true
+    atBottomRef.current = true
+    lastMsgIdRef.current = null
+    setNewBelow(0); setReactBarId(null); setReactorsFor(null)
     setLoading(true)
     try {
       const data = await api.messages(conversation.id)
@@ -205,8 +217,18 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
         setMessages((ms) => {
           const ids = new Set(ms.map((x) => x.id))
           const fresh = items.filter((m) => !ids.has(m.id))
-          if (!fresh.length) return ms
-          const merged = [...ms, ...fresh].sort((a, b) => a.id - b.id)
+          const byId = new Map(items.map((m) => [m.id, m]))
+          let changed = fresh.length > 0
+          const updated = ms.map((x) => {
+            const srv = byId.get(x.id)
+            if (!srv) return x
+            const sig = (m: Message) => JSON.stringify([m.reactions, m.reactionUsers, m.readBy, m.body, m.deleted_at])
+            if (sig(srv) === sig(x)) return x
+            changed = true
+            return { ...x, reactions: srv.reactions, reactionUsers: srv.reactionUsers, myReactions: srv.myReactions, readBy: srv.readBy, body: srv.body, deleted_at: srv.deleted_at, edited_at: srv.edited_at }
+          })
+          if (!changed) return ms
+          const merged = [...updated, ...fresh].sort((a, b) => a.id - b.id)
           if (fresh.some((m) => m.sender_id !== user?.id)) markRead(conversation.id)
           return merged
         })
@@ -220,24 +242,59 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
     joinConversation(conversation.id)
     return () => leaveConversation(conversation.id)
   }, [conversation.id])
-  const firstScroll = useRef(true)
-  useEffect(() => { firstScroll.current = true }, [conversation.id])
-  useEffect(() => {
+  const scrollToBottom = (behavior: ScrollBehavior = 'auto') => {
     const el = scrollRef.current
-    if (!el) return
-    if (suppressScrollRef.current) { suppressScrollRef.current = false; return }
-    if (firstScroll.current) {
-      el.scrollTop = el.scrollHeight
-      firstScroll.current = false
-      return
-    }
-    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 240
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior })
+  }
+  // Open pinned to the LAST message instantly (no smooth scroll from the
+  // top): layout effect runs before paint, and a ResizeObserver keeps us
+  // pinned while media loads and grows the content — until the user
+  // scrolls up themselves.
+  useLayoutEffect(() => {
+    if (!loading && initialPinRef.current) scrollToBottom()
+  }, [messages, loading])
+  useEffect(() => {
+    const content = contentRef.current
+    if (!content || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => {
+      if (initialPinRef.current || atBottomRef.current) scrollToBottom()
+    })
+    ro.observe(content)
+    return () => ro.disconnect()
+  }, [loading])
+  // New messages: auto-scroll only when already near the bottom (or mine);
+  // otherwise count them into the "new messages" pill.
+  useEffect(() => {
+    if (loading || messages.length === 0) return
     const last = messages[messages.length - 1]
-    if (nearBottom || last?.sender_id === user?.id) {
-      bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+    const prevLastId = lastMsgIdRef.current
+    lastMsgIdRef.current = last.id
+    if (prevLastId === null || last.id === prevLastId || initialPinRef.current) return
+    if (last.id < prevLastId) return
+    if (last.sender_id === user?.id || atBottomRef.current) {
+      scrollToBottom('smooth')
+      setNewBelow(0)
+    } else {
+      const freshOthers = messages.filter((m) => m.id > prevLastId && m.sender_id !== user?.id).length
+      if (freshOthers > 0) setNewBelow((n) => n + freshOthers)
     }
-  }, [messages, typingUsers.length])
-
+  }, [messages, loading, user?.id])
+  useEffect(() => {
+    if (typingUsers.length > 0 && atBottomRef.current) scrollToBottom('smooth')
+  }, [typingUsers.length])
+  const onScrollMessages = (e: React.UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget
+    const dist = el.scrollHeight - el.scrollTop - el.clientHeight
+    if (dist < 120) {
+      atBottomRef.current = true
+      initialPinRef.current = false
+      setNewBelow(0)
+    } else if (dist > 160) {
+      atBottomRef.current = false
+      initialPinRef.current = false
+    }
+    if (el.scrollTop < 80) void loadOlder()
+  }
   useEffect(() => {
     const offNew = onSocket('message:new', (raw) => {
       const m = raw as Message
@@ -270,7 +327,10 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
     })
     const offReaction = onSocket('message:reaction', (p) => {
       if (p.conversationId !== conversation.id) return
-      setMessages((ms) => ms.map((m) => (m.id === p.messageId ? { ...m, reactions: p.reactions } : m)))
+      setMessages((ms) => ms.map((m) => (m.id === p.messageId
+        ? { ...m, reactions: p.reactions, reactionUsers: p.reactionUsers ?? m.reactionUsers,
+            myReactions: (p.reactionUsers ?? []).filter((r: { user_id: number }) => r.user_id === user?.id).map((r: { type: string }) => r.type) }
+        : m)))
     })
     const offPresence = onSocket('presence', (p) => {
       setPresence((cur) => ({ ...cur, [p.userId]: { online: p.online, last_seen_at: p.lastSeenAt ?? null } }))
@@ -445,11 +505,43 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
   }
 
   const react = async (m: Message, type: string) => {
+    setReactBarId(null)
+    try { navigator.vibrate?.(10) } catch { /* unsupported */ }
+    const snapshot = m
+    // Optimistic Messenger behavior: same emoji removes, different replaces.
+    setMessages((ms) => ms.map((x) => {
+      if (x.id !== m.id) return x
+      const mine = (x.myReactions ?? []).includes(type)
+      const others = (x.reactionUsers ?? []).filter((r) => r.user_id !== user?.id)
+      const reactionUsers = mine ? others : [...others, { user_id: user?.id ?? 0, type, user: user ?? undefined }]
+      const counts = new Map<string, number>()
+      reactionUsers.forEach((r) => counts.set(r.type, (counts.get(r.type) ?? 0) + 1))
+      return {
+        ...x, reactionUsers,
+        reactions: [...counts.entries()].map(([t, c]) => ({ type: t, c, count: c })),
+        myReactions: mine ? [] : [type],
+      }
+    }))
     try {
-      const res = await api.reactMessage(m.id, type) as { reactions?: Message['reactions']; myReactions?: string[] }
+      const res = await api.reactMessage(m.id, type) as { reactions?: Message['reactions']; reactionUsers?: Message['reactionUsers']; myReactions?: string[] }
       setMessages((ms) => ms.map((x) => x.id === m.id
-        ? { ...x, reactions: res.reactions ?? x.reactions, myReactions: res.myReactions ?? x.myReactions } : x))
-    } catch (err) { toast(err instanceof Error ? err.message : 'Reaction failed', 'error') }
+        ? { ...x, reactions: res.reactions ?? x.reactions, reactionUsers: res.reactionUsers ?? x.reactionUsers, myReactions: res.myReactions ?? x.myReactions } : x))
+    } catch (err) {
+      setMessages((ms) => ms.map((x) => x.id === m.id ? snapshot : x))
+      toast(err instanceof Error ? err.message : 'Reaction failed', 'error')
+    }
+  }
+
+  const startLongPress = (m: Message) => {
+    if (m.deleted_at || m.pending) return
+    if (longPressRef.current) window.clearTimeout(longPressRef.current)
+    longPressRef.current = window.setTimeout(() => {
+      try { navigator.vibrate?.(15) } catch { /* unsupported */ }
+      setReactBarId(m.id)
+    }, 450)
+  }
+  const cancelLongPress = () => {
+    if (longPressRef.current) { window.clearTimeout(longPressRef.current); longPressRef.current = null }
   }
 
   const remove = async (m: Message) => {
@@ -513,8 +605,10 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
         )}
       </div>
 
-      <div ref={scrollRef} onScroll={(e) => { if (e.currentTarget.scrollTop < 80) void loadOlder() }}
-        className="min-h-0 flex-1 space-y-3 overflow-y-auto scroll-smooth bg-surface-2/50 px-4 py-4 dark:bg-black/20">
+      <div className="relative flex min-h-0 flex-1 flex-col">
+      <div ref={scrollRef} onScroll={onScrollMessages}
+        className="min-h-0 flex-1 overflow-y-auto bg-surface-2/50 px-4 py-4 dark:bg-black/20">
+        <div ref={contentRef} className="space-y-3">
         {loading ? <Spinner /> : messages.length === 0 ? (
           <p className="py-14 text-center text-sm muted animate-fade-in">No messages yet — say hello.</p>
         ) : (() => {
@@ -574,7 +668,23 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
           return [separator, (
             <div key={m.id} className={`group flex ${mine ? 'justify-end' : 'justify-start'} ${isNew ? (mine ? 'animate-msg-in-mine' : 'animate-msg-in') : ''}`}>
               {!mine && <Avatar user={m.sender} size={28} className="mr-2 mt-1" link />}
-              <div className={`max-w-[70%]`}>
+              <div className={`relative max-w-[70%] ${(m.reactions ?? []).length > 0 ? 'mb-3' : ''}`}
+                onPointerDown={() => startLongPress(m)}
+                onPointerUp={cancelLongPress}
+                onPointerLeave={cancelLongPress}
+                onPointerMove={cancelLongPress}
+                onContextMenu={(e) => { if (!m.deleted_at && !m.pending) { e.preventDefault(); setReactBarId(m.id) } }}>
+                {!m.deleted_at && !m.pending && (
+                  <div role="toolbar" aria-label="React to message"
+                    className={`absolute ${idx === 0 ? 'top-full mt-1' : '-top-11'} ${mine ? 'right-0' : 'left-0'} z-30 flex items-center gap-0.5 rounded-full bg-surface px-1.5 py-1 shadow-pop ring-1 ring-line transition-all duration-150 dark:bg-zinc-800 dark:ring-zinc-700 ${reactBarId === m.id ? 'visible scale-100 opacity-100' : 'invisible scale-90 opacity-0 group-hover:visible group-hover:scale-100 group-hover:opacity-100'}`}>
+                    {REACTIONS.map((r, ri) => (
+                      <button key={r} type="button" aria-label={`React ${r}`}
+                        onClick={() => void react(m, r)}
+                        style={{ animationDelay: `${ri * 35}ms` }}
+                        className={`grid h-8 w-8 place-items-center rounded-full text-lg transition-transform hover:scale-125 active:scale-90 ${reactBarId === m.id ? 'animate-reaction-pop' : ''} ${(m.myReactions ?? []).includes(r) ? 'bg-brand-50 ring-2 ring-brand-400 dark:bg-brand-500/20' : ''}`}>{r}</button>
+                    ))}
+                  </div>
+                )}
                 {m.deleted_at ? (
                   <p className={`rounded-2xl border border-dashed border-line px-3.5 py-2.5 text-sm italic faint dark:border-zinc-700 ${mine ? 'rounded-br-md' : 'rounded-bl-md'}`}>Message deleted</p>
                 ) : m.kind === 'post_share' ? renderSharedCard(m) : m.kind === 'sticker' ? (
@@ -605,16 +715,18 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
                     {m.edited_at && <span className="text-[10px] opacity-70"> (edited)</span>}
                   </div>
                 )}
-                {(m.reactions ?? []).length > 0 && (
-                  <div className={`mt-1.5 flex flex-wrap gap-1 text-xs ${mine ? 'justify-end' : ''}`}>
-                    {m.reactions!.map((r, i) => (
-                      <button key={`${r.type}-${i}`} onClick={() => react(m, r.type)}
-                        className={`rounded-full px-1.5 py-0.5 shadow-sm ring-1 ring-inset transition-transform hover:scale-110 active:scale-95 animate-reaction-pop ${(m.myReactions ?? []).includes(r.type) ? 'bg-brand-50 ring-brand-200 dark:bg-brand-500/15 dark:ring-brand-500/30' : 'bg-surface ring-line dark:bg-zinc-800 dark:ring-zinc-700/60'}`}>
-                        {r.type}{(r.count ?? r.c ?? 1) > 1 ? ` ${(r.count ?? r.c)}` : ''}
-                      </button>
-                    ))}
-                  </div>
-                )}
+                {(m.reactions ?? []).length > 0 && (() => {
+                  const total = m.reactions!.reduce((n, r) => n + (r.count ?? r.c ?? 1), 0)
+                  const sig = m.reactions!.map((r) => `${r.type}:${r.count ?? r.c ?? 1}`).join(',')
+                  return (
+                    <button key={sig} type="button" aria-label="See who reacted"
+                      onClick={() => setReactorsFor(m.id)}
+                      className={`absolute -bottom-3 ${mine ? 'left-2' : 'right-2'} z-10 flex items-center gap-0.5 rounded-full bg-surface px-1.5 py-0.5 text-xs shadow-pop ring-1 ring-line transition-transform hover:scale-110 active:scale-95 animate-reaction-pop dark:bg-zinc-800 dark:ring-zinc-700`}>
+                      <span className="flex -space-x-1">{m.reactions!.slice(0, 3).map((r) => <span key={r.type}>{r.type}</span>)}</span>
+                      {total > 1 && <span className="font-semibold tabular-nums text-ink-2 dark:text-zinc-300">{total}</span>}
+                    </button>
+                  )
+                })()}
                 <div className={`mt-1 flex items-center gap-2 text-[11px] tabular-nums faint ${mine ? 'justify-end' : ''}`}>
                   <span>{timeAgo(m.created_at)}</span>
                   {mine && m === lastMine && (
@@ -628,17 +740,17 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
                       <span title="Sent" className="text-ink-3 dark:text-zinc-500">✓ Sent</span>
                     )
                   )}
-                  {!m.deleted_at && (
+                  {!m.deleted_at && (<>
+                    <button type="button" aria-label="React" title="React"
+                      onClick={() => setReactBarId(reactBarId === m.id ? null : m.id)}
+                      className="text-sm opacity-50 transition-all hover:scale-125 hover:opacity-100 active:scale-95">😊</button>
                     <span className="hidden items-center gap-1.5 rounded-full bg-surface px-2 py-0.5 shadow-sm ring-1 ring-inset ring-line group-hover:inline-flex dark:bg-zinc-800 dark:ring-zinc-700/60">
-                      {REACTIONS.map((r) => (
-                        <button key={r} onClick={() => react(m, r)} className="transition-transform hover:scale-125 active:scale-95">{r}</button>
-                      ))}
                       <button onClick={() => setReplyTo(m)} className="font-medium transition-colors hover:text-brand-600 dark:hover:text-brand-400">Reply</button>
                       {mine && <button onClick={() => { setEditing(m); setBody(m.body ?? '') }} className="font-medium transition-colors hover:text-brand-600 dark:hover:text-brand-400">Edit</button>}
                       {mine && <button onClick={() => remove(m)} className="font-medium transition-colors hover:text-rose-600 dark:hover:text-rose-400">Delete</button>}
                       {!mine && <button onClick={() => setReportMsg(m)} className="font-medium transition-colors hover:text-rose-600 dark:hover:text-rose-400">Report</button>}
                     </span>
-                  )}
+                  </>)}
                 </div>
                 {seers.length > 0 && (
                   <div className="mt-0.5 flex items-center justify-end gap-1 animate-seen-in"
@@ -667,6 +779,15 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
           </div>
         )}
         <div ref={bottomRef} />
+        </div>
+      </div>
+      {newBelow > 0 && (
+        <button type="button"
+          onClick={() => { atBottomRef.current = true; setNewBelow(0); scrollToBottom('smooth') }}
+          className="absolute bottom-3 left-1/2 z-20 -translate-x-1/2 rounded-full bg-brand-600 px-4 py-2 text-xs font-semibold text-white shadow-pop animate-pop-in transition-transform hover:scale-105 active:scale-95">
+          ↓ {newBelow} new message{newBelow === 1 ? '' : 's'}
+        </button>
+      )}
       </div>
 
       {replyTo && (
@@ -774,6 +895,41 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
         <button className="btn-primary shrink-0 !px-5 !py-2.5"
           disabled={!body.trim() && !file}>{editing ? 'Save' : 'Send'}</button>
       </form>
+      {reactBarId !== null && (
+        <button aria-hidden="true" tabIndex={-1} onClick={() => setReactBarId(null)} className="fixed inset-0 z-20 cursor-default" />
+      )}
+      {reactorsFor !== null && (() => {
+        const msg = messages.find((x) => x.id === reactorsFor)
+        const reactors = msg?.reactionUsers ?? []
+        return (
+          <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 animate-fade-in sm:items-center" role="dialog" aria-label="Reactions"
+            onClick={() => setReactorsFor(null)}>
+            <div className="w-full max-w-sm rounded-t-3xl bg-surface p-4 shadow-pop animate-sheet-up dark:bg-zinc-900 sm:rounded-3xl"
+              onClick={(e) => e.stopPropagation()}>
+              <div className="mb-2 flex items-center justify-between">
+                <h3 className="text-sm font-semibold">Reactions</h3>
+                <button type="button" aria-label="Close" onClick={() => setReactorsFor(null)}
+                  className="grid h-8 w-8 place-items-center rounded-full text-lg leading-none opacity-60 transition-opacity hover:opacity-100">×</button>
+              </div>
+              {reactors.length === 0 ? (
+                <p className="py-4 text-center text-sm muted">No reactions yet.</p>
+              ) : reactors.map((r) => (
+                <div key={`${r.user_id}-${r.type}`} className="flex items-center gap-3 rounded-2xl px-2 py-2">
+                  <Avatar user={r.user ?? memberById(r.user_id)} size={36} link />
+                  <span className="min-w-0 flex-1 truncate text-sm font-medium">
+                    {r.user_id === user?.id ? 'You' : <NameWithBadge user={r.user ?? memberById(r.user_id)} />}
+                  </span>
+                  <span className="text-xl animate-reaction-pop">{r.type}</span>
+                  {r.user_id === user?.id && msg && (
+                    <button type="button" onClick={() => { setReactorsFor(null); void react(msg, r.type) }}
+                      className="rounded-full px-2.5 py-1 text-xs font-semibold text-rose-600 transition-colors hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/10">Remove</button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )
+      })()}
       {reportMsg && (
         <ReportDialog targetType="message" targetId={reportMsg.id}
           ownerId={reportMsg.sender_id}

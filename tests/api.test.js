@@ -1253,6 +1253,22 @@ describe('messages — direct dedup, send/edit/delete/react, read, non-member 40
       .set(auth(judyToken))
       .send({ type: 'love' });
     expect(react.status).toBe(200);
+    // Who reacted is exposed for the Messenger-style badge sheet.
+    expect(react.body.reactionUsers).toEqual([
+      expect.objectContaining({ user_id: judy.id, type: 'love' }),
+    ]);
+    const withReactors = await request(app)
+      .get(`/api/conversations/${convId}/messages`)
+      .set(auth(ivanToken));
+    const reactedMsg = withReactors.body.items.find((m) => m.id === msgId);
+    expect(reactedMsg.reactionUsers[0].user.username).toBe('judy');
+    // Tapping the same reaction removes it; a different one replaces it.
+    const unreact = await request(app)
+      .post(`/api/messages/${msgId}/react`)
+      .set(auth(judyToken))
+      .send({ type: 'love' });
+    expect(unreact.body.reacted).toBe(false);
+    expect(unreact.body.reactionUsers).toEqual([]);
     const edit = await request(app)
       .patch(`/api/messages/${msgId}`)
       .set(auth(ivanToken))

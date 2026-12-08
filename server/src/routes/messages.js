@@ -114,6 +114,17 @@ async function conversationJson(db, conv, viewerId) {
   };
 }
 
+async function reactionUsers(db, messageId) {
+  const rows = await db.messageReaction.findMany({
+    where: { message_id: messageId },
+    select: { user_id: true, type: true },
+    orderBy: { id: 'asc' },
+  });
+  const out = [];
+  for (const r of rows) out.push({ user_id: r.user_id, type: r.type, user: await authorSummary(db, r.user_id) });
+  return out;
+}
+
 async function messageJson(db, msg, viewerId) {
   const grouped = await db.messageReaction.groupBy({
     by: ['type'],
@@ -158,7 +169,8 @@ async function messageJson(db, msg, viewerId) {
     shared_post: sharedPost,
     ...msg,
     sender: await authorSummary(db, msg.sender_id),
-    reactions: grouped.map((r) => ({ type: r.type, c: r._count._all })),
+    reactions: grouped.map((r) => ({ type: r.type, c: r._count._all, count: r._count._all })),
+    reactionUsers: grouped.length ? await reactionUsers(db, msg.id) : [],
     myReactions: myRows.map((r) => r.type),
     readBy,
     deleted: !!msg.deleted_at,
@@ -496,15 +508,24 @@ messagesRouter.post('/:id/react', asyncHandler(async (req, res) => {
     select: { type: true },
   });
   const reactions = grouped.map((r) => ({ type: r.type, c: r._count._all, count: r._count._all }));
+  const reactors = await reactionUsers(db, id);
   const socketIo = io();
   if (socketIo) {
-    socketIo.to(`conversation:${msg.conversation_id}`).emit('message:reaction', {
-      messageId: id, conversationId: msg.conversation_id, userId: req.user.id, reactions,
+    const payload = {
+      messageId: id, conversationId: msg.conversation_id, userId: req.user.id,
+      reactions, reactionUsers: reactors,
+    };
+    socketIo.to(`conversation:${msg.conversation_id}`).emit('message:reaction', payload);
+    // Personal rooms too, so reactions land even if a client missed the
+    // conversation-room join (same delivery belt as message:new).
+    const members = await db.conversationMember.findMany({
+      where: { conversation_id: msg.conversation_id }, select: { user_id: true },
     });
+    members.forEach((m) => socketIo.to(`user:${m.user_id}`).emit('message:reaction', payload));
   }
   return res.json({
     reacted: !same, messageId: id, type: same ? null : type,
-    reactions, myReactions: myRows.map((r) => r.type),
+    reactions, reactionUsers: reactors, myReactions: myRows.map((r) => r.type),
   });
 }));
 
