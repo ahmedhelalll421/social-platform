@@ -130,7 +130,10 @@ body {
   font-feature-settings: "cv11", "ss01";
   text-rendering: optimizeLegibility;
   -webkit-tap-highlight-color: transparent;
+  /* a stray wide element must never make the whole page scroll sideways */
+  overflow-x: clip;
 }
+img, video { max-width: 100%; }
 
 /* Subtle ambient wash so the canvas never feels flat (light mode) */
 body::before {

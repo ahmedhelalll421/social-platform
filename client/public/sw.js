@@ -21,8 +21,8 @@ self.addEventListener('push', (event) => {
   const isCall = data.type === 'incoming_call';
   const options = {
     body,
-    icon: '/vite.svg',
-    badge: '/vite.svg',
+    icon: '/favicon.svg',
+    badge: '/favicon.svg',
     tag: data.tag || 'social-notification',
     data: { url },
     // Incoming calls must actually ring: vibrate, stay until tapped,

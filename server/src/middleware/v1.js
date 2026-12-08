@@ -207,7 +207,7 @@ function sendError(res, status, code, message, extra = {}) {
 async function ownInsights(req, res) {
   const userId = req.userId;
   const [posts, followers, following, likesReceived, commentsMade] = await Promise.all([
-    prisma.post.count({ where: { user_id: userId, deleted_at: null } }),
+    prisma.post.count({ where: { user_id: userId, is_draft: false } }),
     prisma.follow.count({ where: { following_id: userId } }),
     prisma.follow.count({ where: { follower_id: userId } }),
     prisma.like.count({ where: { post: { user_id: userId } } }),

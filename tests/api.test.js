@@ -2518,11 +2518,13 @@ describe('session security — profile links, CSRF, reuse, revoke, password chan
     expect(good.body.website).toBe('https://example.com/profile');
   });
 
-  it('security headers are present and API responses are no-store', async () => {
+  it('security headers are present; authenticated API is no-store, public health may cache briefly', async () => {
     const res = await request(app).get('/api/health');
     expect(res.status).toBe(200);
     expect(res.headers['x-powered-by']).toBeFalsy();
-    expect(res.headers['cache-control']).toContain('no-store');
+    expect(res.headers['cache-control']).toContain('public');
+    const priv = await request(app).get('/api/users/me');
+    expect(priv.headers['cache-control']).toContain('no-store');
     expect(res.headers['referrer-policy']).toBe('no-referrer');
     expect(res.headers['content-security-policy']).toContain("frame-ancestors 'none'");
     expect(res.headers['content-security-policy']).toContain("object-src 'none'");

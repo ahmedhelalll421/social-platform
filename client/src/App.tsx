@@ -17,6 +17,7 @@ import Navbar from './components/Navbar'
 import { PhotoViewerProvider } from './components/PhotoViewer'
 import { ReelViewerProvider } from './components/ReelViewer'
 import TopProgressBar from './components/TopProgressBar'
+import ErrorBoundary from './components/ErrorBoundary'
 import { Spinner } from './components/ui'
 import Home from './pages/Home'
 import Login from './pages/Login'
@@ -142,6 +143,7 @@ function Shell() {
 
 export default function App() {
   return (
+    <ErrorBoundary>
     <ThemeProvider>
       <SiteProvider>
       <ToastProvider>
@@ -164,5 +166,6 @@ export default function App() {
       </ToastProvider>
       </SiteProvider>
     </ThemeProvider>
+    </ErrorBoundary>
   )
 }

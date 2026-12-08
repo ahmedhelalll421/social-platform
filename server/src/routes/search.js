@@ -27,19 +27,20 @@ router.use(requireAuth);
 const TYPES = ['users', 'posts', 'videos', 'groups', 'hashtags', 'sounds'];
 
 async function postJson(db, post, viewerId) {
-  const media = await db.media.findMany({ where: { post_id: post.id }, orderBy: { id: 'asc' } });
-  const tagRows = await db.postHashtag.findMany({
-    where: { post_id: post.id },
-    select: { hashtag: true },
-  });
+  const [media, tagRows, author, counts] = await Promise.all([
+    db.media.findMany({ where: { post_id: post.id }, orderBy: { id: 'asc' } }),
+    db.postHashtag.findMany({ where: { post_id: post.id }, select: { hashtag: true } }),
+    authorSummary(db, post.user_id),
+    postCounts(db, post.id),
+  ]);
   return {
     ...post,
     // Legacy wire format: is_draft is 0/1 — keep it that way.
     is_draft: post.is_draft ? 1 : 0,
-    author: await authorSummary(db, post.user_id),
+    author,
     media,
     hashtags: tagRows.map((r) => r.hashtag),
-    counts: await postCounts(db, post.id),
+    counts,
   };
 }
 
@@ -90,12 +91,9 @@ async function searchPosts(db, viewerId, q, limit, offset, videoOnly) {
     take: limit,
     skip: offset,
   });
-  const visible = [];
-  for (const p of rows) {
-    if (await canViewPost(db, p, viewerId)) visible.push(p);
-  }
-  const items = [];
-  for (const p of visible) items.push(await postJson(db, p, viewerId));
+  const checks = await Promise.all(rows.map((p) => canViewPost(db, p, viewerId)));
+  const visible = rows.filter((_, i) => checks[i]);
+  const items = await Promise.all(visible.map((p) => postJson(db, p, viewerId)));
   return { items, total: visible.length, approximateTotal: total };
 }
 
@@ -123,13 +121,12 @@ async function searchGroups(db, viewerId, q, limit, offset) {
     take: limit,
     skip: offset,
   });
-  const items = [];
-  for (const g of rows) {
+  const items = await Promise.all(rows.map(async (g) => {
     const memberCount = await db.groupMember.count({
       where: { group_id: g.id, status: 'active' },
     });
-    items.push({ ...g, memberCount, member_count: memberCount });
-  }
+    return { ...g, memberCount, member_count: memberCount };
+  }));
   return { items, total };
 }
 
@@ -159,6 +156,7 @@ async function searchSounds(db, q, limit, offset) {
       url: { contains: q, mode: 'insensitive' },
     },
     select: { url: true, post_id: true },
+    take: 500,
   });
   const byUrl = new Map();
   for (const r of rows) {
@@ -207,14 +205,15 @@ router.get('/', asyncHandler(async (req, res) => {
 
   if (!type) {
     const small = 5;
-    return res.json({
-      users: await searchUsers(db, q, small, 0),
-      posts: await searchPosts(db, req.user.id, q, small, 0, false),
-      videos: await searchPosts(db, req.user.id, q, small, 0, true),
-      groups: await searchGroups(db, req.user.id, q, small, 0),
-      hashtags: await searchHashtags(db, q, small, 0),
-      sounds: await searchSounds(db, q, small, 0),
-    });
+    const [users, posts, videos, groups, hashtags, sounds] = await Promise.all([
+      searchUsers(db, q, small, 0),
+      searchPosts(db, req.user.id, q, small, 0, false),
+      searchPosts(db, req.user.id, q, small, 0, true),
+      searchGroups(db, req.user.id, q, small, 0),
+      searchHashtags(db, q, small, 0),
+      searchSounds(db, q, small, 0),
+    ]);
+    return res.json({ users, posts, videos, groups, hashtags, sounds });
   }
   switch (type) {
     case 'users': {

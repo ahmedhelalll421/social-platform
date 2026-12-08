@@ -6,12 +6,13 @@ export const useTheme = () => useContext(Ctx)
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [dark, setDark] = useState(() => {
-    const saved = localStorage.getItem('social_theme')
+    let saved: string | null = null
+    try { saved = localStorage.getItem('social_theme') } catch { /* storage blocked */ }
     return saved ? saved === 'dark' : window.matchMedia?.('(prefers-color-scheme: dark)').matches
   })
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark)
-    localStorage.setItem('social_theme', dark ? 'dark' : 'light')
+    try { localStorage.setItem('social_theme', dark ? 'dark' : 'light') } catch { /* storage blocked */ }
   }, [dark])
   return <Ctx.Provider value={{ dark, toggle: () => setDark((d) => !d) }}>{children}</Ctx.Provider>
 }

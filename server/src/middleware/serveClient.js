@@ -113,7 +113,9 @@ function serveClient() {
         res.setHeader('Content-Length', body.length);
         res.setHeader(
           'Cache-Control',
-          isAsset ? 'public, max-age=31536000, immutable' : 'no-store'
+          isAsset ? 'public, max-age=31536000, immutable'
+            : urlPath === '/favicon.svg' ? 'public, max-age=86400'
+            : 'no-store'
         );
         return res.end(req.method === 'HEAD' ? undefined : body);
       }

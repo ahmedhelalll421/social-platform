@@ -1264,7 +1264,7 @@ export default function ReelStudio() {
                 <label className="label">Beauty / smooth{Math.round((meta.beauty || 0) * 100)}%</label>
                 <input type="range" min={0} max={1} step={0.05} value={meta.beauty || 0} className="w-full accent-rose-500"
                   onChange={(e) => setMeta((m) => ({ ...m, beauty: Number(e.target.value) }))} />
-                <label className="label">Zoom{(meta.zoom || 1).toFixed(1)}×</label>
+                <label className="label">Zoom {(meta.zoom || 1).toFixed(1)}×</label>
                 <input type="range" min={1} max={3} step={0.05} value={meta.zoom || 1} className="w-full accent-rose-500"
                   onChange={(e) => setMeta((m) => ({ ...m, zoom: Number(e.target.value) }))} />
               </div>

@@ -118,9 +118,9 @@ export default function DevelopersSection() {
             <code dir="ltr" className="min-w-0 flex-1 truncate rounded-lg bg-zinc-900 px-3 py-2 text-xs text-emerald-300">{revealed.value}</code>
             <button
               className="btn-primary shrink-0 px-3 py-2 text-sm"
-              onClick={() => { navigator.clipboard?.writeText(revealed.value); toast('Copied', 'success') }}
+              onClick={async () => { try { await navigator.clipboard.writeText(revealed.value); toast('Copied', 'success') } catch { toast('Copy failed — select the key and copy it manually.', 'error') } }}
             >Copy</button>
-            <button className="btn-ghost shrink-0 px-3 py-2 text-sm" onClick={() => setRevealed(null)}>✕</button>
+            <button aria-label="Dismiss" className="btn-ghost shrink-0 px-3 py-2 text-sm" onClick={() => setRevealed(null)}>✕</button>
           </div>
           <p className="mt-2 text-xs faint">Never share this key — anyone who has it can act as you within its scopes. If it leaks, rotate it immediately.</p>
         </div>

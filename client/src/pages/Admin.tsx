@@ -190,7 +190,7 @@ function BarChart({ title, data, color }: { title: string; data: { date: string;
           )
         })}
       </svg>
-      <p className="text-xs faint">Peak/day{fmtCount(peak)}{data.length ? (total / data.length).toFixed(1) : 0} — tap a bar</p>
+      <p className="text-xs faint">Peak/day {fmtCount(peak)} · avg {data.length ? (total / data.length).toFixed(1) : 0} — tap a bar</p>
     </div>
   )
 }
@@ -622,7 +622,7 @@ export default function Admin() {
       if (action === 'restore') await api.restoreUser(u.id)
       if (action === 'verify') await api.grantVerification(u.id)
       if (action === 'revoke') await api.revokeVerification(u.id)
-      toast(`User ${action}ed`, 'success')
+      toast(`User ${{ ban: 'banned', restore: 'restored', verify: 'verified', verify_email: 'email activated', suspend: 'suspended', revoke: 'verification revoked' }[action] ?? action}`, 'success')
       loadTab('users')
     } catch (e) { toast(e instanceof Error ? e.message : 'Action failed', 'error') }
   }
@@ -867,7 +867,7 @@ export default function Admin() {
                 <h3 className="mt-5 text-sm font-semibold">System health</h3>
                 <ul className="mt-2 space-y-1.5 text-sm">
                   <li className="flex items-center gap-2"><span className="h-2 w-2 rounded-full bg-emerald-500" /> API: {overview.health.api}</li>
-                  <li className="flex items-center gap-2"><span className={`h-2 w-2 rounded-full ${overview.health.db === 'ok' ? 'bg-emerald-500' : 'bg-rose-500'}`} /> Database{overview.health.db}</li>
+                  <li className="flex items-center gap-2"><span className={`h-2 w-2 rounded-full ${overview.health.db === 'ok' ? 'bg-emerald-500' : 'bg-rose-500'}`} /> Database: {overview.health.db}</li>
                   <li className="muted">Uptime{Math.floor(overview.health.uptime_seconds / 3600)}h {Math.floor((overview.health.uptime_seconds % 3600) / 60)}m</li>
                 </ul>
               </section>
@@ -993,7 +993,7 @@ export default function Admin() {
                     <div className="flex min-w-0 items-center gap-3">
                       <Avatar user={r.user} size={44} link />
                       <div className="min-w-0">
-                        <Link to={`/profile/${r.user?.username}`} className="block truncate font-semibold hover:underline hover:underline-offset-2">
+                        <Link to={r.user?.username ? `/profile/${r.user.username}` : '.'} className="block truncate font-semibold hover:underline hover:underline-offset-2">
                           <NameWithBadge user={r.user} />
                         </Link>
                         <p className="truncate text-xs muted">@{r.user?.username} · {r.user?.email} · {timeAgo(r.created_at)}</p>

@@ -39,7 +39,7 @@ export default function NotificationItem({ n, onRead }: { n: AppNotification; on
   const TypeIcon = ICONS[n.type] ?? IconBell
   const target = n.type === 'login_approval' || n.type === 'login_denied' ? '/settings#login-security'
     : n.type === 'report_new' ? '/admin?tab=reports'
-    : n.type === 'verification_request' || n.type === 'verification_trial_started' && n.actor_id !== n.user_id ? '/admin?tab=verification'
+    : (n.type === 'verification_request' || n.type === 'verification_trial_started') && n.actor_id !== n.user_id ? '/admin?tab=verification'
     : n.type.startsWith('verification_') ? '/settings#get-verified'
     : (n.entity_type === 'post' || n.entity_type === 'comment') && n.entity_id ? `/post/${n.entity_id}`
     : (n.entity_type === 'group' || n.entity_type === 'group_post') && n.entity_id ? `/groups/${n.entity_id}`

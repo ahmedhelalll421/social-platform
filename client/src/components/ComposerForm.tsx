@@ -242,7 +242,7 @@ export default function ComposerForm({
               <AudienceIcon size={13} /> {audience.label} ▾
             </button>
             {showAudience && (
-              <div className="menu left-0 top-full z-30 mt-1.5 w-72" onClick={(e) => e.stopPropagation()}>
+              <div className="menu left-0 top-full z-30 mt-1.5 w-[min(18rem,calc(100vw-3rem))]" onClick={(e) => e.stopPropagation()}>
                 {AUDIENCE.map(({ value, label, hint, Icon }) => (
                   <button key={value} type="button" onClick={() => { setVisibility(value); setShowAudience(false) }}
                     className={`menu-item ${visibility === value ? 'bg-brand-50/70 dark:bg-brand-500/10' : ''}`}>

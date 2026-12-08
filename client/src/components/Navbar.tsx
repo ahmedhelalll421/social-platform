@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, NavLink, useNavigate } from 'react-router-dom'
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { api } from '../lib/api'
 import { useAuth } from '../context/AuthContext'
 import { useTheme } from '../context/ThemeContext'
@@ -38,6 +38,8 @@ export default function Navbar() {
   const isAdmin = !!user && ['admin', 'super_admin'].includes(user.role ?? '')
   const [query, setQuery] = useState('')
   const navigate = useNavigate()
+  const location = useLocation()
+  const onSavedTab = location.pathname === `/profile/${user?.username}` && new URLSearchParams(location.search).get('tab') === 'saved'
   const { toast } = useToast()
 
   useEffect(() => {
@@ -117,14 +119,14 @@ export default function Navbar() {
           {NAV.map(({ to, label, Icon }) => {
             const href = to === '/bookmarks' && user ? `/profile/${user.username}?tab=saved` : to
             return (
-              <NavLink key={to} to={href} className={navItem}>
+              <NavLink key={to} to={href} className={({ isActive }) => navItem({ isActive: to === '/bookmarks' ? onSavedTab : isActive })}>
                 <Icon size={24} />
                 <span className="text-xl">{label}</span>
                 {to === '/notifications' && badge}
               </NavLink>
             )
           })}
-          <NavLink to={user ? `/profile/${user.username}` : '/login'} className={navItem}>
+          <NavLink to={user ? `/profile/${user.username}` : '/login'} className={({ isActive }) => navItem({ isActive: isActive && !onSavedTab })}>
             <Avatar user={user} size={24} />
             <span className="text-xl">Profile</span>
           </NavLink>

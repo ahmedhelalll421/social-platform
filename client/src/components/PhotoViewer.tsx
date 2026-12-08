@@ -608,7 +608,7 @@ function PhotoViewer({ opts, onClose, onCloseForNavigation, registerBackHandler 
         {multi && (
           <div className="no-scrollbar mb-3 flex justify-start gap-1.5 overflow-x-auto px-1 py-0.5 sm:justify-center">
             {photos.map((p, i) => (
-              <button key={i} onClick={() => goTo(i)} aria-label={`Photo ${i + 1}{i + 1}`}
+              <button key={i} onClick={() => goTo(i)} aria-label={`Photo ${i + 1} of ${photos.length}`}
                 className={`h-11 w-11 shrink-0 overflow-hidden rounded-lg transition-all duration-150 active:scale-95 ${i === index ? 'ring-2 ring-white' : 'opacity-55 ring-1 ring-white/25 hover:opacity-90'}`}>
                 <img src={p.src} alt="" loading="lazy" className="h-full w-full object-cover" draggable={false} />
               </button>

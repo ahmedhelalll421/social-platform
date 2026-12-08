@@ -113,7 +113,7 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
   }, [onClose])
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-zinc-950/55 backdrop-blur-sm p-0 sm:p-4 animate-fade-in" onClick={onClose}>
-      <div className={`w-full ${wide ? 'sm:max-w-2xl' : 'sm:max-w-md'} max-h-[92dvh] overflow-y-auto rounded-t-[1.75rem] sm:rounded-[1.75rem] bg-surface ring-1 ring-black/5 dark:bg-zinc-900 dark:ring-white/10 shadow-pop animate-slide-up`}
+      <div role="dialog" aria-modal="true" aria-label={title} className={`w-full ${wide ? 'sm:max-w-2xl' : 'sm:max-w-md'} max-h-[92dvh] overflow-y-auto rounded-t-[1.75rem] sm:rounded-[1.75rem] bg-surface ring-1 ring-black/5 dark:bg-zinc-900 dark:ring-white/10 shadow-pop animate-slide-up`}
         onClick={(e) => e.stopPropagation()}>
         <div className="sticky top-0 z-10 flex items-center justify-between border-b border-line/80 bg-surface/90 px-5 py-4 backdrop-blur-md dark:border-zinc-800 dark:bg-zinc-900/90">
           <h2 className="text-base font-bold tracking-tight">{title}</h2>

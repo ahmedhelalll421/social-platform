@@ -289,7 +289,7 @@ export default function Profile() {
               <IconShield size={13} /> {profile.role.replace('_', ' ')}
             </p>
           )}
-          {profile.bio && <p className="mt-2.5 whitespace-pre-wrap text-[15px] leading-relaxed">{profile.bio}</p>}
+          {profile.bio && <p className="mt-2.5 whitespace-pre-wrap break-words text-[15px] leading-relaxed">{profile.bio}</p>}
           <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 text-sm muted">
             {profile.location && <span className="inline-flex items-center gap-1.5"><IconPin size={16} strokeWidth={1.9} className="shrink-0 text-ink-3 dark:text-zinc-500" /> {profile.location}</span>}
             {safeWebsiteUrl(profile.website) && <a href={safeWebsiteUrl(profile.website)} target="_blank" rel="noreferrer" className="link inline-flex min-w-0 items-center gap-1.5"><IconLink size={16} strokeWidth={1.9} className="shrink-0" /><span className="truncate">{profile.website}</span></a>}
@@ -314,7 +314,7 @@ export default function Profile() {
             )}
           </div>
           <ul className="mt-4 space-y-3 text-[15px]">
-            {profile.bio && <li className="whitespace-pre-wrap leading-relaxed">{profile.bio}</li>}
+            {profile.bio && <li className="whitespace-pre-wrap break-words leading-relaxed">{profile.bio}</li>}
             {profile.work && <li className="flex items-center gap-3"><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-900/[0.04] text-ink-2 ring-1 ring-inset ring-zinc-900/[0.04] dark:bg-white/[0.06] dark:text-zinc-300 dark:ring-white/[0.06]"><IconBriefcase size={17} strokeWidth={1.9} /></span><span>Works at <strong className="font-semibold">{profile.work}</strong></span></li>}
             {profile.education && <li className="flex items-center gap-3"><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-900/[0.04] text-ink-2 ring-1 ring-inset ring-zinc-900/[0.04] dark:bg-white/[0.06] dark:text-zinc-300 dark:ring-white/[0.06]"><IconGraduation size={17} strokeWidth={1.9} /></span><span>Studied at <strong className="font-semibold">{profile.education}</strong></span></li>}
             {profile.location && <li className="flex items-center gap-3"><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-900/[0.04] text-ink-2 ring-1 ring-inset ring-zinc-900/[0.04] dark:bg-white/[0.06] dark:text-zinc-300 dark:ring-white/[0.06]"><IconPin size={17} strokeWidth={1.9} /></span><span>Lives in <strong className="font-semibold">{profile.location}</strong></span></li>}
@@ -346,7 +346,7 @@ export default function Profile() {
           ['saved', 'Saved', IconBookmark],
           ['liked', 'Liked', IconHeart],
         ] as [Tab, string, typeof IconGrid][]).map(([t, label, Icon]) => (
-          <button key={t} role="tab" aria-selected={tab === t} onClick={() => changeTab(t)}
+          <button key={t} role="tab" aria-label={label} aria-selected={tab === t} onClick={() => changeTab(t)}
             className={`relative flex min-h-12 flex-1 items-center justify-center gap-1.5 px-1 text-[13px] transition-colors hover:bg-zinc-900/[0.03] active:scale-[0.98] dark:hover:bg-white/[0.04] sm:gap-2 sm:text-sm ${tab === t ? 'font-extrabold text-ink dark:text-zinc-50' : 'font-semibold text-ink-3 dark:text-zinc-500'}`}>
             <Icon size={18} strokeWidth={tab === t ? 2.2 : 1.9} className={tab === t ? 'text-brand-600 dark:text-brand-400' : ''} />
             <span className="hidden min-[380px]:inline">{label}</span>

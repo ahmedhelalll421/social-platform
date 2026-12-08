@@ -78,17 +78,25 @@ function createApp() {
   app.use('/api', rejectSessionTokensInUrl);
   // Expired free-week verification trials lose the badge before any API
   // response is built (throttled to one sweep / 15s).
-  app.use('/api', async (_req, _res, next) => {
+  app.use('/api', (_req, _res, next) => {
+    // Fire-and-forget: the 60s interval also sweeps; no request should
+    // ever wait on trial expiry work.
     try {
       const { sweepVerificationTrialsThrottled } = require('./services/verificationTrial');
-      await sweepVerificationTrialsThrottled();
+      void sweepVerificationTrialsThrottled().catch(() => {});
     } catch (_) { /* never block the request on the sweeper */ }
     next();
   });
-  app.use('/api', (_req, res, next) => {
+  app.use('/api', (req, res, next) => {
     // Authenticated API responses must never be stored by shared/browser
     // caches. Public media under /uploads keeps its immutable caching.
-    res.setHeader('Cache-Control', 'no-store');
+    // The two truly public, non-personal GETs may cache briefly — every
+    // page load asks for site settings, and a 30s cache spares the DB.
+    if (req.method === 'GET' && (req.path === '/site-settings' || req.path === '/health')) {
+      res.setHeader('Cache-Control', 'public, max-age=30');
+    } else {
+      res.setHeader('Cache-Control', 'no-store');
+    }
     next();
   });
 

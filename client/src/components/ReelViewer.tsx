@@ -552,8 +552,8 @@ export function ReelCard({ post, active, muted, onToggleMute, onOpenComments, on
       {/* Bottom-left: author, caption, sound row (TikTok) */}
       <div className="absolute bottom-0 left-0 right-0 z-10 bg-gradient-to-t from-black/85 via-black/35 to-transparent pb-6 pl-4 pr-24 pt-20 text-white">
         <div className="flex items-center gap-2">
-          <Link to={`/profile/${post.author?.username}`} className="text-[15px] font-bold [text-shadow:0_1px_6px_rgb(0_0_0/0.5)]">
-            @{post.author?.username}
+          <Link to={post.author?.username ? `/profile/${post.author.username}` : '.'} className="text-[15px] font-bold [text-shadow:0_1px_6px_rgb(0_0_0/0.5)]">
+            @{post.author?.username ?? 'deleted'}
           </Link>
           {post.author?.is_verified && <VerifiedBadge size={15} />}
           {!isOwn && !following && (
@@ -577,7 +577,7 @@ export function ReelCard({ post, active, muted, onToggleMute, onOpenComments, on
           </Link>
         ) : (
           <p className="mt-2 flex items-center gap-1.5 text-xs text-white/90 [text-shadow:0_1px_6px_rgb(0_0_0/0.5)]">
-            <span aria-hidden>♪</span> Original sound — @{post.author?.username}
+            <span aria-hidden>♪</span> Original sound — @{post.author?.username ?? 'deleted'}
           </p>
         )}
       </div>
@@ -585,7 +585,7 @@ export function ReelCard({ post, active, muted, onToggleMute, onOpenComments, on
       {/* Right rail (TikTok): avatar+follow, like, comment, save, share, disc */}
       <div className="absolute bottom-16 right-3 z-10 flex flex-col items-center gap-4">
         <span className="relative mb-1">
-          <Link to={`/profile/${post.author?.username}`} aria-label={`@${post.author?.username}`}>
+          <Link to={post.author?.username ? `/profile/${post.author.username}` : '.'} aria-label={post.author?.username ? `@${post.author.username}` : 'Deleted user'}>
             <Avatar user={post.author} size={48} className="ring-2 ring-white" />
           </Link>
           {!isOwn && !following && (

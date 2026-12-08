@@ -248,7 +248,7 @@ export default function PostCard({ post: initial, onDeleted, onReposted, trackVi
   return (
     <article ref={articleRef} onClick={openPost} className="animate-fade-in cursor-pointer border-b border-line/80 px-4 py-3.5 transition-colors duration-150 hover:bg-zinc-900/[0.02] dark:border-zinc-800/80 dark:hover:bg-white/[0.025] sm:px-5">
       <div className="flex gap-3">
-        <Link to={`/profile/${post.author?.username}`} onClick={(e) => e.stopPropagation()} className="shrink-0 rounded-full transition-transform duration-150 hover:scale-[1.04] active:scale-95">
+        <Link to={post.author?.username ? `/profile/${post.author.username}` : '.'} onClick={(e) => e.stopPropagation()} className="shrink-0 rounded-full transition-transform duration-150 hover:scale-[1.04] active:scale-95">
           <Avatar user={post.author} size={42} />
         </Link>
         <div className="min-w-0 flex-1">
@@ -258,11 +258,11 @@ export default function PostCard({ post: initial, onDeleted, onReposted, trackVi
             </p>
           )}
           <div className="flex items-start justify-between gap-2">
-            <Link to={`/profile/${post.author?.username}`} onClick={(e) => e.stopPropagation()} className="min-w-0 flex-1 pr-1">
+            <Link to={post.author?.username ? `/profile/${post.author.username}` : '.'} onClick={(e) => e.stopPropagation()} className="min-w-0 flex-1 pr-1">
               <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[15px] leading-tight">
                 <span className="max-w-full truncate font-bold tracking-tight text-ink hover:underline dark:text-zinc-50">{displayName(post.author)}</span>
                 {post.author?.is_verified ? <VerifiedBadge size={16} /> : null}
-                <span className="min-w-0 truncate text-sm font-normal tabular-nums text-ink-3 dark:text-zinc-500">@{post.author?.username} · {timeAgo(post.created_at)}{post.location ? ` · ${post.location}` : ''}</span>
+                <span className="min-w-0 truncate text-sm font-normal tabular-nums text-ink-3 dark:text-zinc-500">@{post.author?.username ?? 'deleted'} · {timeAgo(post.created_at)}{post.location ? ` · ${post.location}` : ''}</span>
               </span>
             </Link>
             <div className="relative shrink-0">

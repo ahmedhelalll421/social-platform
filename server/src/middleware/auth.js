@@ -77,10 +77,13 @@ async function requireAuth(req, _res, next) {
     req.userId = user.id;
     req.sessionId = session.id;
     req.sessionFamilyId = session.family_id || `legacy-${session.id}`;
-    // Best-effort presence stamp; never blocks the request.
-    prisma.user
-      .update({ where: { id: user.id }, data: { last_seen_at: new Date() } })
-      .catch(() => {});
+    // Best-effort presence stamp, throttled to once a minute so every
+    // authenticated request is not also a write; never blocks.
+    if (!user.last_seen_at || Date.now() - new Date(user.last_seen_at).getTime() > 60_000) {
+      prisma.user
+        .update({ where: { id: user.id }, data: { last_seen_at: new Date() } })
+        .catch(() => {});
+    }
     return next();
   } catch (err) {
     if (err && err.status) return next(err);

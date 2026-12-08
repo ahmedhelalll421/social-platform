@@ -123,7 +123,7 @@ export default function StoryViewer({ stories, index, onClose, onNavigate, onVie
     const v = videoRef.current
     if (!v) return
     if (paused) v.pause()
-    else v.play().catch(() => {})
+    else v.play().catch(() => { v.muted = true; v.play().catch(() => {}) })
   }, [paused, index])
 
   if (!story) return null
@@ -259,7 +259,7 @@ export default function StoryViewer({ stories, index, onClose, onNavigate, onVie
           {expiresInLabel(story.expires_at, nowMs)}
         </p>
         {story.media_kind === 'video' ? (
-          <video key={story.id} ref={videoRef} src={mediaUrl(story.media_url)} autoPlay muted={false} playsInline className="h-full w-full object-contain" />
+          <video key={story.id} ref={videoRef} src={mediaUrl(story.media_url)} autoPlay playsInline className="h-full w-full object-contain" />
         ) : (
           <img key={story.id} src={mediaUrl(story.media_url)} alt={story.caption ?? ''} className="h-full w-full object-contain" draggable={false} />
         )}

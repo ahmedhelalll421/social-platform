@@ -452,7 +452,7 @@ export default function CommentThread({ postId, onCountChange, layout = 'inline'
         <div className="flex items-start gap-2.5">
           <Avatar user={c.author} size={depth === 0 ? 32 : 28} link />
           <div className={`min-w-0 flex-1 rounded-2xl rounded-tl-md bg-surface-2/70 px-3.5 py-2.5 ring-1 ring-inset transition-shadow dark:bg-zinc-800/70 ${isTarget || isEditing ? 'ring-brand-500/60 dark:ring-brand-400/50' : 'ring-zinc-900/[0.03] dark:ring-white/[0.04]'}`}>
-            <Link to={`/profile/${c.author?.username}`} className="text-sm font-semibold tracking-tight text-ink hover:underline dark:text-zinc-50"><NameWithBadge user={c.author} /></Link>
+            <Link to={c.author?.username ? `/profile/${c.author.username}` : '.'} className="text-sm font-semibold tracking-tight text-ink hover:underline dark:text-zinc-50"><NameWithBadge user={c.author} /></Link>
             {isEditing ? (
               <form
                 className="mt-1.5"
