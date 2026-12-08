@@ -187,6 +187,8 @@ export interface Post {
   is_following?: boolean
   /** Group posts are real posts: group_id set, plus pin/announcement flags. */
   group_id?: number | null
+  /** Group the post belongs to (profile cards label it). */
+  group?: { id: number; name: string } | null
   is_pinned?: boolean
   is_announcement?: boolean
   is_liked?: boolean

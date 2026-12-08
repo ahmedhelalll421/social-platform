@@ -11,7 +11,7 @@ import { FILTER_CSS, coverPoster } from '../lib/reelEdit'
 import { getPostState, setPostState, subscribePostState } from '../lib/postState'
 import {
   IconBookmark, IconBookmarkFilled, IconComment, IconDots, IconEye, IconEyeOff,
-  IconFlag, IconHeart, IconHeartFilled, IconPlay, IconRepeat, IconSparkles, IconTrash,
+  IconFlag, IconHeart, IconHeartFilled, IconPlay, IconRepeat, IconSparkles, IconTrash, IconUsers,
 } from './icons'
 const CommentThread = lazy(() => import('./CommentThread'))
 const ReportDialog = lazy(() => import('./ReportDialog'))
@@ -291,6 +291,11 @@ export default function PostCard({ post: initial, onDeleted, onReposted, trackVi
             </div>
           </div>
 
+          {post.group && (
+            <Link to={`/groups/${post.group.id}`} onClick={(e) => e.stopPropagation()} className="mt-0.5 inline-flex items-center gap-1 text-[13px] font-semibold text-brand-600 hover:underline dark:text-brand-400">
+              <IconUsers size={14} /> {post.group.name}
+            </Link>
+          )}
           {post.caption && <p className="mt-1 text-[15px] leading-relaxed whitespace-pre-wrap break-words text-ink/90 dark:text-zinc-100">{post.caption}</p>}
 
           {post.reposted && (

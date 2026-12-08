@@ -3863,3 +3863,64 @@ describe('admin site settings — all site controls enforced', () => {
     expect((await put(admin.token, { registration_open: 'yes' })).status).toBe(400);
   });
 });
+
+describe('profile posts — group visibility (super admin / shared group / others)', () => {
+  it('super admin sees all, shared-group member sees shared, outsider sees none of group posts; counts match', async () => {
+    const author = await register('gp_author', 'gp_author@test.local', 'GpAuthor123!');
+    const mate = await register('gp_mate', 'gp_mate@test.local', 'GpMate123!');
+    const outsider = await register('gp_out', 'gp_out@test.local', 'GpOut1234!');
+    const boss = await register('gp_boss', 'gp_boss@test.local', 'GpBoss123!');
+    await db.user.update({ where: { id: boss.id }, data: { role: 'super_admin' } });
+
+    await createTextPost(author.token, 'regular profile post');
+    const g = await request(app).post('/api/groups').set(auth(author.token))
+      .send({ name: 'GP Shared', description: 'x', privacy: 'private' });
+    expect(g.status).toBe(201);
+    const join = await request(app).post(`/api/groups/${g.body.id}/join`).set(auth(mate.token));
+    expect(join.status).toBe(201);
+    const approve = await request(app).post(`/api/groups/${g.body.id}/members/${mate.id}/approve`).set(auth(author.token));
+    expect(approve.status).toBe(200);
+    const gp = await request(app).post(`/api/groups/${g.body.id}/posts`).set(auth(author.token))
+      .send({ caption: 'group only post' });
+    expect(gp.status).toBe(201);
+    // Second group the mate is NOT in.
+    const g2 = await request(app).post('/api/groups').set(auth(author.token))
+      .send({ name: 'GP Secret', description: 'x', privacy: 'private' });
+    const gp2 = await request(app).post(`/api/groups/${g2.body.id}/posts`).set(auth(author.token))
+      .send({ caption: 'secret group post' });
+    expect(gp2.status).toBe(201);
+
+    const captions = async (token) => {
+      const r = await request(app).get(`/api/users/${author.id}/posts`).set(auth(token));
+      expect(r.status).toBe(200);
+      return r.body;
+    };
+    const asBoss = await captions(boss.token);
+    expect(asBoss.items.map((p) => p.caption).sort()).toEqual(['group only post', 'regular profile post', 'secret group post']);
+    expect(asBoss.items.find((p) => p.caption === 'group only post').group).toEqual({ id: g.body.id, name: 'GP Shared' });
+    const asMate = await captions(mate.token);
+    expect(asMate.items.map((p) => p.caption).sort()).toEqual(['group only post', 'regular profile post']);
+    const asOut = await captions(outsider.token);
+    expect(asOut.items.map((p) => p.caption)).toEqual(['regular profile post']);
+    const anon = await request(app).get(`/api/users/${author.id}/posts`);
+    expect(anon.body.items.map((p) => p.caption)).toEqual(['regular profile post']);
+
+    // Counts consistent with visible posts.
+    const countFor = async (token) => {
+      const r = await request(app).get('/api/users/gp_author').set(auth(token));
+      expect(r.status).toBe(200);
+      return r.body.counts.posts;
+    };
+    expect(await countFor(boss.token)).toBe(3);
+    expect(await countFor(mate.token)).toBe(2);
+    expect(await countFor(outsider.token)).toBe(1);
+
+    // Suspended author: admins still see posts, outsiders get 404.
+    await db.user.update({ where: { id: author.id }, data: { is_active: false } });
+    const bossAfter = await captions(boss.token);
+    expect(bossAfter.items.length).toBe(3);
+    const outAfter = await request(app).get(`/api/users/${author.id}/posts`).set(auth(outsider.token));
+    expect(outAfter.status).toBe(404);
+    await db.user.update({ where: { id: author.id }, data: { is_active: true } });
+  });
+});

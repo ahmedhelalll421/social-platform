@@ -4,7 +4,7 @@ const { z, validateBody, validateQuery, paginationSchema } = require('../middlew
 const { requireAuth, optionalAuth } = require('../middleware/auth');
 const { upload, checkImageMagic, enforceKindLimits, persistUploads, publicUrlFor } = require('../middleware/upload');
 const { writeAudit } = require('../middleware/audit');
-const { publicUser, authorSummary, userCounts, isBlockedBetween, follows } = require('../utils/users');
+const { publicUser, authorSummary, userCounts, isBlockedBetween, follows, profilePostsWhere } = require('../utils/users');
 const { notify } = require('../utils/notify');
 const { getSocketIo } = require('../services/notifications');
 
@@ -63,6 +63,9 @@ async function postSummary(row, viewerId, depth = 0) {
     }),
   ]);
   const author = await getUserById(row.user_id);
+  const group = row.group_id
+    ? await prisma.group.findUnique({ where: { id: row.group_id }, select: { id: true, name: true } })
+    : null;
   let liked = false;
   let saved = false;
   let myReaction = null;
@@ -95,6 +98,7 @@ async function postSummary(row, viewerId, depth = 0) {
     like_count: likes,
     comment_count: comments,
     author: authorSummary(author),
+    group,
     reactions: reactions.reduce((acc, r) => ({ ...acc, [r.type]: r._count._all }), {}),
     my_reaction: myReaction,
     liked,
@@ -452,7 +456,7 @@ router.get('/:username', optionalAuth, async (req, res, next) => {
           select: { id: true },
         }))
       : false;
-    const canSeePosts = !target.is_private || isFollowing || viewerId === target.id;
+    const canSeePosts = !target.is_private || isFollowing || viewerId === target.id || (req.user && req.user.role === 'super_admin');
     // Active-story state for the Instagram-style profile ring. Respects
     // the same audience rules as the story feed: private accounts and
     // close-friends-only stories are visible to followers (and self).
@@ -482,7 +486,7 @@ router.get('/:username', optionalAuth, async (req, res, next) => {
     }
     res.json({
       ...publicUser(target),
-      counts: await userCounts(target.id),
+      counts: await userCounts(target.id, req.user || null, target, isFollowing),
       is_following: isFollowing,
       follow_request_pending: pendingRequest,
       is_private: !!target.is_private,
@@ -500,21 +504,21 @@ router.get('/:id/posts', optionalAuth, validateQuery(paginationSchema), async (r
     const id = parseInt(req.params.id, 10);
     if (!Number.isInteger(id)) throw badRequest('Invalid user id');
     const target = await getUserById(id);
-    if (!target || target.deleted_at || !target.is_active) throw notFound('User not found');
+    const viewerIsAdmin = req.user && ['moderator', 'admin', 'super_admin'].includes(req.user.role);
+    // Suspended users' content stays visible to admins (and self) only.
+    if (!target || target.deleted_at || (!target.is_active && !viewerIsAdmin && req.userId !== target.id)) throw notFound('User not found');
     const viewerId = req.userId || null;
     if (viewerId && (await isBlockedBetween(viewerId, target.id))) throw notFound('User not found');
     const isSelf = viewerId === target.id;
+    const isSuperAdmin = !!(req.user && req.user.role === 'super_admin');
     const isFollowing = viewerId ? await follows(viewerId, target.id) : false;
-    if (target.is_private && !isSelf && !isFollowing) {
+    if (target.is_private && !isSelf && !isFollowing && !isSuperAdmin) {
       return res.json({ items: [], page: 1, limit: req.query.limit, total: 0, hasMore: false, private: true });
     }
     const { page, limit, offset } = parsePagination(req.query);
-    // Group posts live in their group, not on the author's public profile.
-    const where = { user_id: id, is_draft: false, group_id: null, ...(isSelf ? {} : { moderation_hidden: false }) };
-    if (!isSelf) {
-      where.OR = [{ visibility: 'public' }];
-      if (isFollowing) where.OR.push({ visibility: 'followers' });
-    }
+    // Super admin sees all posts incl. group posts; shared-group members
+    // see posts from shared groups; others only regular profile posts.
+    const where = await profilePostsWhere(req.user || null, target, isFollowing);
     const [total, rows] = await Promise.all([
       prisma.post.count({ where }),
       prisma.post.findMany({
