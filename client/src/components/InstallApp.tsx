@@ -1,5 +1,7 @@
 import { useState } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 import { useInstall } from '../lib/install'
+import { isSocialApp } from '../lib/appShell'
 import { Modal } from './ui'
 import { IconDownload, IconShare, IconX } from './icons'
 
@@ -73,6 +75,51 @@ export function InstallBanner() {
   )
 }
 
+const GET_APP_DISMISS_KEY = 'get-app-banner-dismissed-at'
+
+/**
+ * Smart app banner (like global apps): mobile web only, promotes the
+ * /download page. Hidden inside the native app, in the installed PWA,
+ * on desktop, on /download itself, and for 14 days after dismissal.
+ * Shown only where InstallBanner does not already appear, so the two
+ * never stack.
+ */
+export function GetAppBanner() {
+  const { standalone, canPrompt, iosSafari } = useInstall()
+  const location = useLocation()
+  const [dismissed, setDismissed] = useState(() => {
+    try {
+      const at = Number(localStorage.getItem(GET_APP_DISMISS_KEY) || 0)
+      return Date.now() - at < DISMISS_DAYS * 24 * 60 * 60 * 1000
+    } catch { return false }
+  })
+
+  const isMobile = typeof navigator !== 'undefined' &&
+    /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+  if (standalone || isSocialApp || dismissed || !isMobile ||
+      canPrompt || iosSafari || location.pathname === '/download') return null
+
+  const dismiss = () => {
+    try { localStorage.setItem(GET_APP_DISMISS_KEY, String(Date.now())) } catch { /* private mode */ }
+    setDismissed(true)
+  }
+
+  return (
+    <div className="fixed inset-x-3 bottom-24 z-40 mx-auto flex max-w-md items-center gap-3 rounded-2xl border border-line bg-surface/95 p-3 shadow-pop backdrop-blur-xl animate-fade-in dark:border-zinc-800 dark:bg-zinc-900/95 lg:bottom-6">
+      <img src="/icons/icon-192.png" alt="" className="h-11 w-11 shrink-0 rounded-xl" />
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-bold leading-tight">Get the Social app</p>
+        <p className="text-xs muted">Free on Android and iPhone.</p>
+      </div>
+      <Link to="/download" className="btn-primary shrink-0 !px-4 !py-2 !text-sm">Get app</Link>
+      <button onClick={dismiss} aria-label="Dismiss get app banner"
+        className="shrink-0 rounded-full p-1.5 text-ink-3 transition-colors hover:bg-surface-2 hover:text-ink dark:hover:bg-zinc-800">
+        <IconX size={16} />
+      </button>
+    </div>
+  )
+}
+
 /** Settings section: permanent install entry point. */
 export function InstallAppSection() {
   const { standalone, canPrompt, iosSafari, promptInstall } = useInstall()
@@ -118,6 +165,11 @@ export function InstallAppSection() {
           {result && <p className="mt-2 text-sm muted">{result}</p>}
         </>
       )}
+      <p className="mt-4 border-t border-line pt-4 text-sm muted dark:border-zinc-800">
+        Prefer the Android app file?{' '}
+        <Link to="/download" className="link font-semibold">Download the app</Link>
+        {' '}— free, with install steps for Android and iPhone.
+      </p>
       {showIos && <IosInstructions onClose={() => setShowIos(false)} />}
     </section>
   )

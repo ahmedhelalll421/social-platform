@@ -17,7 +17,7 @@ import Navbar from './components/Navbar'
 import { PhotoViewerProvider } from './components/PhotoViewer'
 import { ReelViewerProvider } from './components/ReelViewer'
 import TopProgressBar from './components/TopProgressBar'
-import { InstallBanner } from './components/InstallApp'
+import { GetAppBanner, InstallBanner } from './components/InstallApp'
 import SwipeNav from './components/SwipeNav'
 import ErrorBoundary from './components/ErrorBoundary'
 import { Spinner } from './components/ui'
@@ -48,6 +48,7 @@ const ReelStudio = lazy(() => import('./pages/ReelStudio'))
 const SoundPage = lazy(() => import('./pages/SoundPage'))
 const ReelPage = lazy(() => import('./pages/ReelPage'))
 const PeopleSuggestions = lazy(() => import('./pages/PeopleSuggestions'))
+const Download = lazy(() => import('./pages/Download'))
 
 function Protected({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth()
@@ -70,7 +71,7 @@ function Shell() {
   const location = useLocation()
   const isAdmin = !!user && ['admin', 'super_admin'].includes(user.role ?? '')
   const maintenanceBlocked = site.maintenance_mode && !isAdmin
-    && !['/login', '/privacy', '/terms'].includes(location.pathname)
+    && !['/login', '/privacy', '/terms', '/download'].includes(location.pathname)
   if (maintenanceBlocked && !loading) {
     return (
       <div className="flex min-h-dvh items-center justify-center px-4">
@@ -102,6 +103,7 @@ function Shell() {
           <Route path="/verify-email" element={<VerifyEmail />} />
           <Route path="/privacy" element={<PrivacyPolicy />} />
           <Route path="/terms" element={<TermsOfService />} />
+          <Route path="/download" element={<Download />} />
           <Route path="/" element={<Protected><Home /></Protected>} />
           <Route path="/reels" element={<Protected><Reels /></Protected>} />
           <Route path="/reel/:id" element={<Protected><ReelPage /></Protected>} />
@@ -134,6 +136,8 @@ function Shell() {
         <footer className="py-8 text-center text-xs muted">
           {site.site_name} — {site.site_tagline}
           <span className="mt-2 block">
+            <a href="/download" className="link">Get the app</a>
+            {' · '}
             <a href="/privacy" className="link">Privacy Policy</a>
             {' · '}
             <a href="/terms" className="link">Terms of Service</a>
@@ -158,6 +162,7 @@ export default function App() {
                 <ReelViewerProvider>
                   <Shell />
                   <LoginApprovalModal />
+              <GetAppBanner />
                 </ReelViewerProvider>
               </PhotoViewerProvider>
             </BrowserRouter>
