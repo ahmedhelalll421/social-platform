@@ -8,6 +8,7 @@ import { useToast } from '../context/ToastContext'
 import { EmptyState, Modal, Spinner, normalizePage, timeAgo } from '../components/ui'
 import GetVerified from '../components/GetVerified'
 import DevelopersSection from '../components/DevelopersSection'
+import { InstallAppSection } from '../components/InstallApp'
 import {
   IconBell, IconDownload, IconEye, IconFileText, IconKey, IconLock,
   IconSearch, IconSettings, IconShield, IconSparkles, IconTrash,
@@ -160,6 +161,8 @@ export default function Settings() {
       </div>)}
 
       {show('developers api key app webhook') && <DevelopersSection />}
+
+      {show('install app android iphone pwa home screen download') && <InstallAppSection />}
 
             {show('privacy messages comments mentions tags stories online status') && (
 <section className="card p-5 sm:p-6">
@@ -493,7 +496,7 @@ export default function Settings() {
       </section>)}
 
 
-      {q && !['verified','developers','privacy','recommendations','notifications','push','two-factor','password','login','sessions','history','legal','data','danger'].some((k) => show(k)) && (
+      {q && !['verified','developers','install','privacy','recommendations','notifications','push','two-factor','password','login','sessions','history','legal','data','danger'].some((k) => show(k)) && (
         <p className="card p-6 text-center text-sm muted">No settings match “{query}”.</p>
       )}
 

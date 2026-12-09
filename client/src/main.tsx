@@ -36,3 +36,12 @@ async function checkForNewBundle() {
 }
 window.addEventListener('focus', checkForNewBundle)
 document.addEventListener('visibilitychange', checkForNewBundle)
+
+// PWA service worker (app shell + offline + push). Production only, so
+// dev/HMR is never served from cache. Registration is idempotent; the
+// push flow in lib/push.ts reuses the same registration.
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => { /* unsupported/private mode */ })
+  })
+}

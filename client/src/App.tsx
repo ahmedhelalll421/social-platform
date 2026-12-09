@@ -17,6 +17,7 @@ import Navbar from './components/Navbar'
 import { PhotoViewerProvider } from './components/PhotoViewer'
 import { ReelViewerProvider } from './components/ReelViewer'
 import TopProgressBar from './components/TopProgressBar'
+import { InstallBanner } from './components/InstallApp'
 import ErrorBoundary from './components/ErrorBoundary'
 import { Spinner } from './components/ui'
 import Home from './pages/Home'
@@ -158,6 +159,7 @@ export default function App() {
                 </ReelViewerProvider>
               </PhotoViewerProvider>
             </BrowserRouter>
+            <InstallBanner />
             <IncomingCallBanner />
             <OutgoingCallBanner />
             <CallModal />

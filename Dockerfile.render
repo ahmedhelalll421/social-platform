@@ -16,7 +16,12 @@ WORKDIR /app/client
 COPY client/package.json client/package-lock.json ./
 RUN npm ci
 COPY client/ ./
-RUN npm run build
+# PWA icons/splash are binary PNGs; the GitHub snapshot push is UTF-8-only,
+# so they are generated here at image build time from the committed script
+# (same output as the locally committed PNGs) before Vite copies public/.
+RUN apk add --no-cache python3 py3-pillow font-dejavu
+COPY scripts/generate-pwa-icons.py /app/scripts/generate-pwa-icons.py
+RUN python3 /app/scripts/generate-pwa-icons.py && npm run build
 
 # ---- Stage 2: server dependencies ----------------------------------------
 # Full `npm ci` (not --omit=dev): the Prisma CLI is a devDependency and
