@@ -218,6 +218,7 @@ function register(ioOrSocket, socketOrIo, ctx) {
       if (io) {
         const payload = { conversationId, userId, readAt: now.toISOString() };
         io.to(`conversation:${conversationId}`).emit('message:read', payload);
+        io.to(`user:${userId}`).emit('message:read', payload);
         const members = await d.conversationMember.findMany({
           where: { conversation_id: conversationId, user_id: { not: userId } },
           select: { user_id: true },

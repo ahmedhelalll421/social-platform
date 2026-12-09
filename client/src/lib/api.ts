@@ -550,6 +550,7 @@ export const api = {
   deleteMessage: (id: number) => request(`/api/messages/${id}`, { method: 'DELETE' }),
   reactMessage: (id: number, type: string) => request(`/api/messages/${id}/react`, { method: 'POST', body: { type } }),
   markRead: (id: number) => request(`/api/conversations/${id}/read`, { method: 'POST' }),
+  messagesUnreadCount: () => request<{ unreadCount?: number; count?: number }>('/api/conversations/unread-count'),
   pinConversation: (id: number) => request(`/api/conversations/${id}/pin`, { method: 'POST' }),
   archiveConversation: (id: number) => request(`/api/conversations/${id}/archive`, { method: 'POST' }),
   muteConversation: (id: number) => request(`/api/conversations/${id}/mute`, { method: 'POST' }),

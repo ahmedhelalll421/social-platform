@@ -34,6 +34,7 @@ export default function Navbar() {
   const { dark, toggle } = useTheme()
   const { site } = useSite()
   const [unread, setUnread] = useState(0)
+  const [msgUnread, setMsgUnread] = useState(0)
   const [adminPending, setAdminPending] = useState(0)
   const isAdmin = !!user && ['admin', 'super_admin'].includes(user.role ?? '')
   const [query, setQuery] = useState('')
@@ -48,12 +49,15 @@ export default function Navbar() {
       const n = typeof d === 'number' ? d : (d.unreadCount ?? d.count ?? d.unread ?? 0)
       setUnread(n)
     }).catch(() => {})
+    const loadMsg = () => api.messagesUnreadCount()
+      .then((d) => setMsgUnread(d.unreadCount ?? d.count ?? 0)).catch(() => {})
     const loadAdmin = () => {
       if (!isAdmin) return
       api.adminVerificationPendingCount()
         .then((d) => setAdminPending(d.pending || 0)).catch(() => {})
     }
     load()
+    loadMsg()
     loadAdmin()
     const off1 = onSocket('notification:count', (p) => {
       if (typeof p.unreadCount === 'number') setUnread(p.unreadCount)
@@ -64,9 +68,31 @@ export default function Navbar() {
       load()
       if (typeof n.type === 'string' && n.type.startsWith('verification_')) loadAdmin()
     })
-    const t = window.setInterval(() => { load(); loadAdmin() }, 60000)
-    return () => { off1(); off2(); window.clearInterval(t) }
+    // Messages nav indicator: live on incoming messages, cleared on read.
+    const off3 = onSocket('message:new', (raw) => {
+      const m = raw as { sender_id?: number }
+      if (m.sender_id && m.sender_id !== user.id) {
+        setMsgUnread((n) => n + 1)
+        // Reconcile with the server (covers reading it right away in an
+        // open conversation, where mark-read fires moments later).
+        window.setTimeout(loadMsg, 1200)
+      }
+    })
+    const off4 = onSocket('message:read', (p) => {
+      if (p.userId === user.id) loadMsg()
+    })
+    const t = window.setInterval(() => { load(); loadMsg(); loadAdmin() }, 60000)
+    return () => { off1(); off2(); off3(); off4(); window.clearInterval(t) }
   }, [user, toast, isAdmin])
+
+  // Entering/leaving Messages can change the count (mark-read on open).
+  useEffect(() => {
+    if (!user) return
+    const t = window.setTimeout(() => {
+      api.messagesUnreadCount().then((d) => setMsgUnread(d.unreadCount ?? d.count ?? 0)).catch(() => {})
+    }, 600)
+    return () => window.clearTimeout(t)
+  }, [user, location.pathname])
 
   const search = (e: React.FormEvent) => {
     e.preventDefault()
@@ -118,11 +144,22 @@ export default function Navbar() {
         <nav className="mt-4 flex flex-col gap-0.5">
           {NAV.map(({ to, label, Icon }) => {
             const href = to === '/bookmarks' && user ? `/profile/${user.username}?tab=saved` : to
+            const hasUnreadMsg = to === '/messages' && msgUnread > 0
             return (
-              <NavLink key={to} to={href} className={({ isActive }) => navItem({ isActive: to === '/bookmarks' ? onSavedTab : isActive })}>
-                <Icon size={24} />
+              <NavLink key={to} to={href}
+                aria-label={hasUnreadMsg ? `${label}, ${msgUnread} unread` : label}
+                className={({ isActive }) => `${navItem({ isActive: to === '/bookmarks' ? onSavedTab : isActive })} ${hasUnreadMsg && !isActive ? '!font-bold !text-brand-600 dark:!text-brand-400' : ''}`}>
+                <span className="relative shrink-0">
+                  <Icon size={24} />
+                  {hasUnreadMsg && <span className="absolute -right-1 -top-1 h-2.5 w-2.5 animate-pop-in rounded-full bg-brand-500 ring-2 ring-surface dark:ring-zinc-950" />}
+                </span>
                 <span className="text-xl">{label}</span>
                 {to === '/notifications' && badge}
+                {hasUnreadMsg && (
+                  <span className="badge-count ml-auto animate-pop-in">
+                    {msgUnread > 99 ? '99+' : msgUnread}
+                  </span>
+                )}
               </NavLink>
             )
           })}
@@ -235,16 +272,23 @@ export default function Navbar() {
           </span>
           <span className="-mt-2 text-[11px] font-medium text-ink-3 dark:text-zinc-500">Create</span>
         </Link>
-        {MOBILE_TABS.slice(2).map(({ to, label, Icon }) => (
-          <NavLink key={to} to={to} aria-label={label}
-            className={({ isActive }) => `relative flex flex-1 flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-medium transition-all duration-150 active:scale-95 ${isActive ? 'font-bold text-brand-600 dark:text-brand-400' : 'text-ink-3 dark:text-zinc-500'}`}>
+        {MOBILE_TABS.slice(2).map(({ to, label, Icon }) => {
+          const hasUnreadMsg = to === '/messages' && msgUnread > 0
+          return (
+          <NavLink key={to} to={to} aria-label={hasUnreadMsg ? `${label}, ${msgUnread} unread` : label}
+            className={({ isActive }) => `relative flex flex-1 flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-medium transition-all duration-150 active:scale-95 ${isActive || hasUnreadMsg ? 'font-bold text-brand-600 dark:text-brand-400' : 'text-ink-3 dark:text-zinc-500'}`}>
             {({ isActive }) => (
               <>
-                <span className={`relative flex items-center justify-center rounded-full px-3.5 py-1 transition-colors duration-150 ${isActive ? 'bg-brand-500/10 ring-1 ring-inset ring-brand-500/15' : ''}`}>
+                <span className={`relative flex items-center justify-center rounded-full px-3.5 py-1 transition-colors duration-150 ${isActive ? 'bg-brand-500/10 ring-1 ring-inset ring-brand-500/15' : hasUnreadMsg ? 'bg-brand-500/10' : ''}`}>
                   <Icon size={23} />
                   {to === '/notifications' && unread > 0 && (
                     <span className="badge-count absolute -right-1.5 -top-1.5 !h-4 !min-w-4 px-1 !text-[10px] animate-pop-in">
                       {unread > 99 ? '99+' : unread}
+                    </span>
+                  )}
+                  {hasUnreadMsg && (
+                    <span className="badge-count absolute -right-1.5 -top-1.5 !h-4 !min-w-4 px-1 !text-[10px] animate-pop-in">
+                      {msgUnread > 99 ? '99+' : msgUnread}
                     </span>
                   )}
                 </span>
@@ -252,7 +296,8 @@ export default function Navbar() {
               </>
             )}
           </NavLink>
-        ))}
+          )
+        })}
       </nav>
     </>
   )

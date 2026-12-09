@@ -27,11 +27,18 @@ router.use(requireAuth);
 const TYPES = ['users', 'posts', 'videos', 'groups', 'hashtags', 'sounds'];
 
 async function postJson(db, post, viewerId) {
-  const [media, tagRows, author, counts] = await Promise.all([
+  const [media, tagRows, author, counts, reactionRows, myLike, myReaction] = await Promise.all([
     db.media.findMany({ where: { post_id: post.id }, orderBy: { id: 'asc' } }),
     db.postHashtag.findMany({ where: { post_id: post.id }, select: { hashtag: true } }),
     authorSummary(db, post.user_id),
     postCounts(db, post.id),
+    db.reaction.groupBy({ by: ['type'], where: { post_id: post.id }, _count: { _all: true } }),
+    viewerId
+      ? db.like.findUnique({ where: { user_id_post_id: { user_id: viewerId, post_id: post.id } }, select: { id: true } })
+      : Promise.resolve(null),
+    viewerId
+      ? db.reaction.findFirst({ where: { user_id: viewerId, post_id: post.id }, select: { type: true } })
+      : Promise.resolve(null),
   ]);
   return {
     ...post,
@@ -41,6 +48,17 @@ async function postJson(db, post, viewerId) {
     media,
     hashtags: tagRows.map((r) => r.hashtag),
     counts,
+    // Flat count fields the client Post type reads (Explore hover overlay,
+    // search tiles, photo viewer). Without these the UI fell back to 0
+    // even though `counts` carried the real numbers.
+    like_count: counts.likes,
+    comment_count: counts.comments,
+    share_count: counts.shares,
+    view_count: post.view_count ?? counts.views,
+    reactions: reactionRows.reduce((acc, r) => ({ ...acc, [r.type]: r._count._all }), {}),
+    is_liked: !!myLike,
+    liked: !!myLike,
+    my_reaction: myReaction ? myReaction.type : null,
   };
 }
 
@@ -290,7 +308,7 @@ async function exploreHandler(req, res) {
     author: { is_active: true, is_banned: false, deleted_at: null },
   };
   const total = await db.post.count({ where });
-  // Engagement (likes + comments + shares) cannot be ordered by in Prisma,
+  // Engagement (likes + comments + shares + views) cannot be ordered by in Prisma,
   // so score the 500 most recent public posts in memory (same cap as
   // the videos feed) and order there.
   const rows = await db.post.findMany({
@@ -300,7 +318,7 @@ async function exploreHandler(req, res) {
     take: 500,
   });
   const scored = rows
-    .map((p) => ({ p, engagement: p._count.likes + p._count.comments + p._count.shares }))
+    .map((p) => ({ p, engagement: p._count.likes + p._count.comments + p._count.shares + (p.view_count || 0) }))
     .sort((a, b) => b.engagement - a.engagement || new Date(b.p.created_at) - new Date(a.p.created_at));
   const visible = [];
   for (const { p } of scored) {

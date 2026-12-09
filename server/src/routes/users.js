@@ -590,6 +590,42 @@ router.delete('/:id/follow', requireAuth, async (req, res, next) => {
 });
 
 // ---------------------------------------------------------------- followers / following
+/** Viewer-relative follow state for a page of users (batched, no N+1):
+ *  is_following = viewer follows them, follows_me = they follow viewer,
+ *  follow_requested = viewer's pending request to a private account. */
+async function followStates(viewerId, ids) {
+  const empty = { following: new Set(), followers: new Set(), requested: new Set() };
+  if (!viewerId || !ids.length) return empty;
+  const [mine, theirs, pending] = await Promise.all([
+    prisma.follow.findMany({
+      where: { follower_id: viewerId, following_id: { in: ids } },
+      select: { following_id: true },
+    }),
+    prisma.follow.findMany({
+      where: { following_id: viewerId, follower_id: { in: ids } },
+      select: { follower_id: true },
+    }),
+    prisma.followRequest.findMany({
+      where: { requester_id: viewerId, target_id: { in: ids }, status: 'pending' },
+      select: { target_id: true },
+    }),
+  ]);
+  return {
+    following: new Set(mine.map((r) => r.following_id)),
+    followers: new Set(theirs.map((r) => r.follower_id)),
+    requested: new Set(pending.map((r) => r.target_id)),
+  };
+}
+
+function withFollowState(user, states) {
+  return {
+    ...publicUser(user),
+    is_following: states.following.has(user.id),
+    follows_me: states.followers.has(user.id),
+    follow_requested: states.requested.has(user.id),
+  };
+}
+
 router.get('/:id/followers', optionalAuth, async (req, res, next) => {
   try {
     const id = parseInt(req.params.id, 10);
@@ -607,13 +643,8 @@ router.get('/:id/followers', optionalAuth, async (req, res, next) => {
         skip: pg.offset,
       }),
     ]);
-    const items = [];
-    for (const f of rows) {
-      items.push({
-        ...publicUser(f.follower),
-        is_following: req.userId ? await follows(req.userId, f.follower.id) : false,
-      });
-    }
+    const states = await followStates(req.userId, rows.map((f) => f.follower.id));
+    const items = rows.map((f) => withFollowState(f.follower, states));
     res.json(pageResponse(items, total, pg));
   } catch (err) {
     next(err);
@@ -637,13 +668,8 @@ router.get('/:id/following', optionalAuth, async (req, res, next) => {
         skip: pg.offset,
       }),
     ]);
-    const items = [];
-    for (const f of rows) {
-      items.push({
-        ...publicUser(f.following),
-        is_following: req.userId ? await follows(req.userId, f.following.id) : false,
-      });
-    }
+    const states = await followStates(req.userId, rows.map((f) => f.following.id));
+    const items = rows.map((f) => withFollowState(f.following, states));
     res.json(pageResponse(items, total, pg));
   } catch (err) {
     next(err);

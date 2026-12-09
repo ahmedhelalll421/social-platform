@@ -179,6 +179,22 @@ async function messageJson(db, msg, viewerId) {
   };
 }
 
+// GET /conversations/unread-count — total unread messages across all of
+// the viewer's conversations (drives the Messages nav dot/badge).
+// Must be registered before GET /:id.
+router.get('/unread-count', asyncHandler(async (req, res) => {
+  const db = getDb();
+  const unread = await db.message.count({
+    where: {
+      sender_id: { not: req.user.id },
+      deleted_at: null,
+      reads: { none: { user_id: req.user.id } },
+      conversation: { members: { some: { user_id: req.user.id } } },
+    },
+  });
+  return res.json({ unreadCount: unread, unread_count: unread, count: unread });
+}));
+
 // GET /conversations — ?archived=true|false, ?muted=...
 router.get('/', asyncHandler(async (req, res) => {
   const db = getDb();
@@ -562,6 +578,8 @@ router.post('/:id/read', asyncHandler(async (req, res) => {
   if (socketIo) {
     const payload = { conversationId: id, userId: req.user.id, readAt: now.toISOString() };
     socketIo.to(`conversation:${id}`).emit('message:read', payload);
+    // Reader's own other tabs/devices clear their Messages nav badge live.
+    socketIo.to(`user:${req.user.id}`).emit('message:read', payload);
     const others = await db.conversationMember.findMany({
       where: { conversation_id: id, user_id: { not: req.user.id } },
       select: { user_id: true },

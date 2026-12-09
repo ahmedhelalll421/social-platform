@@ -232,6 +232,42 @@ describe('auth → posts → follow flow', () => {
     expect(res.body.items.some((u) => u.id === bobId)).toBe(true);
   });
 
+  it('followers/following lists carry viewer-relative follow state (Follow back / Following / Follow)', async () => {
+    const nina = await register('nina', 'nina@test.local', 'Nina1234!');
+    const oskar = await register('oskar', 'oskar@test.local', 'Oskar123!');
+    const pia = await register('pia', 'pia@test.local', 'Pia12345!');
+    // Oskar follows Nina; Nina follows Pia. Nina does not follow Oskar back.
+    await request(app).post(`/api/users/${nina.id}/follow`).set(auth(oskar.token));
+    await request(app).post(`/api/users/${pia.id}/follow`).set(auth(nina.token));
+
+    const followers = await request(app)
+      .get(`/api/users/${nina.id}/followers`)
+      .set(auth(nina.token));
+    const oskarRow = followers.body.items.find((u) => u.id === oskar.id);
+    expect(oskarRow).toMatchObject({ is_following: false, follows_me: true, follow_requested: false });
+
+    const following = await request(app)
+      .get(`/api/users/${nina.id}/following`)
+      .set(auth(nina.token));
+    const piaRow = following.body.items.find((u) => u.id === pia.id);
+    expect(piaRow).toMatchObject({ is_following: true, follows_me: false });
+
+    // A third viewer with no relation sees plain "Follow" state.
+    const asPia = await request(app)
+      .get(`/api/users/${nina.id}/followers`)
+      .set(auth(pia.token));
+    expect(asPia.body.items.find((u) => u.id === oskar.id))
+      .toMatchObject({ is_following: false, follows_me: false });
+
+    // Follow back from the list flips the state.
+    await request(app).post(`/api/users/${oskar.id}/follow`).set(auth(nina.token));
+    const after = await request(app)
+      .get(`/api/users/${nina.id}/followers`)
+      .set(auth(nina.token));
+    expect(after.body.items.find((u) => u.id === oskar.id))
+      .toMatchObject({ is_following: true, follows_me: true });
+  });
+
   it('health endpoint works', async () => {
     const res = await request(app).get('/api/health');
     expect(res.status).toBe(200);
@@ -1248,6 +1284,12 @@ describe('messages — direct dedup, send/edit/delete/react, read, non-member 40
       .get(`/api/conversations/${convId}`)
       .set(auth(judyToken));
     expect(conv.body.unreadCount).toBe(1);
+    // Nav badge endpoint: total unread across conversations.
+    const navUnread = await request(app)
+      .get('/api/conversations/unread-count')
+      .set(auth(judyToken));
+    expect(navUnread.status).toBe(200);
+    expect(navUnread.body.unreadCount).toBe(1);
     const react = await request(app)
       .post(`/api/messages/${msgId}/react`)
       .set(auth(judyToken))
@@ -1291,6 +1333,10 @@ describe('messages — direct dedup, send/edit/delete/react, read, non-member 40
       .get(`/api/conversations/${convId}`)
       .set(auth(judyToken));
     expect(conv2.body.unreadCount).toBe(0);
+    const navCleared = await request(app)
+      .get('/api/conversations/unread-count')
+      .set(auth(judyToken));
+    expect(navCleared.body.unreadCount).toBe(0);
     // Delete (soft): body is nulled for the reader.
     const del = await request(app).delete(`/api/messages/${msgId}`).set(auth(ivanToken));
     expect(del.status).toBe(200);
@@ -1647,6 +1693,25 @@ describe('search — users, posts, hashtags', () => {
     expect(
       (await request(app).get('/api/search?type=nope&q=x').set(auth(bobToken))).status
     ).toBe(400);
+  });
+
+  it('explore tiles carry real flat like/comment/view counts for the hover overlay', async () => {
+    const p = await createTextPost(aliceToken, 'explore counts tile');
+    await request(app).post(`/api/posts/${p.id}/like`).set(auth(bobToken));
+    await request(app)
+      .post(`/api/posts/${p.id}/comments`)
+      .set(auth(bobToken))
+      .send({ body: 'first!' });
+    await db.post.update({ where: { id: p.id }, data: { view_count: 1234 } });
+    const explore = await request(app).get('/api/explore?limit=50').set(auth(bobToken));
+    expect(explore.status).toBe(200);
+    const tile = explore.body.items.find((x) => x.id === p.id);
+    expect(tile).toBeTruthy();
+    expect(tile.like_count).toBe(1);
+    expect(tile.comment_count).toBe(1);
+    expect(tile.view_count).toBe(1234);
+    expect(tile.counts).toMatchObject({ likes: 1, comments: 1 });
+    expect(tile.is_liked).toBe(true);
   });
 });
 

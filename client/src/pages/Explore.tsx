@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, mediaUrl } from '../lib/api'
 import type { Post } from '../lib/types'
-import { EmptyState, ErrorState, Spinner, normalizePage } from '../components/ui'
+import { EmptyState, ErrorState, Spinner, fmtCount, normalizePage } from '../components/ui'
 import { usePhotoViewer } from '../components/PhotoViewer'
 import { useReelViewer } from '../components/ReelViewer'
-import { IconComment, IconFilm, IconHeart, IconTrending } from '../components/icons'
+import { IconComment, IconEye, IconFilm, IconHeart, IconTrending } from '../components/icons'
 import { useToast } from '../context/ToastContext'
 
 export default function Explore() {
@@ -67,6 +67,17 @@ export default function Explore() {
               const vid = p.media?.find((m) => m.kind === 'video')
               const src = img ? mediaUrl(img.url) : vid ? mediaUrl(vid.thumbnail_url) : undefined
               const postImages = (p.media ?? []).filter((m) => m.kind === 'image')
+              // Real engagement behind the Explore ranking (server counts).
+              const likeTotal = (p.like_count || 0) + Object.values(p.reactions ?? {}).reduce((n, c) => n + c, 0)
+              const commentTotal = p.comment_count || 0
+              const viewTotal = p.view_count || 0
+              const countsRow = (
+                <>
+                  <span className="inline-flex items-center gap-1.5" title="Likes"><IconHeart size={16} /> {fmtCount(likeTotal)}</span>
+                  <span className="inline-flex items-center gap-1.5" title="Comments"><IconComment size={16} /> {fmtCount(commentTotal)}</span>
+                  <span className="inline-flex items-center gap-1.5" title="Views"><IconEye size={17} /> {fmtCount(viewTotal)}</span>
+                </>
+              )
               return (
                 <Link key={p.id} to={`/post/${p.id}`}
                   onClick={vid ? (e) => {
@@ -86,7 +97,7 @@ export default function Explore() {
                       createdAt: p.created_at,
                       postId: p.id,
                       liked: !!p.is_liked || !!p.my_reaction,
-                      likeCount: (p.like_count || 0) + Object.values(p.reactions ?? {}).reduce((n, c) => n + c, 0),
+                      likeCount: likeTotal,
                       commentCount: p.comment_count,
                       reactions: p.reactions,
                     })
@@ -94,9 +105,16 @@ export default function Explore() {
                   className="group press relative aspect-square overflow-hidden rounded-2xl bg-surface-2 shadow-card ring-1 ring-black/[0.04] dark:bg-zinc-800 dark:ring-white/[0.06]">
                   {src ? <img src={src} alt={p.caption ?? ''} loading="lazy" className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-105" />
                     : <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-brand-50 to-accent-500/10 p-4 dark:from-brand-500/10 dark:to-accent-500/5"><span className="line-clamp-4 text-sm font-medium leading-relaxed text-ink-2 dark:text-zinc-300">{p.caption}</span></div>}
-                  {vid && <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-1 text-[11px] font-semibold text-white ring-1 ring-inset ring-white/20 backdrop-blur-md"><IconFilm size={12} /> Video</span>}
-                  <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/25 to-transparent px-3 pb-2.5 pt-8 text-xs font-semibold tabular-nums text-white opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100">
-                    <span className="inline-flex items-center gap-1"><IconHeart size={13} /> {p.like_count || 0}</span><span className="mx-1.5 opacity-60">·</span><span className="inline-flex items-center gap-1"><IconComment size={13} /> {p.comment_count || 0}</span>
+                  {vid && <span className="absolute right-2 top-2 z-10 inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-1 text-[11px] font-semibold text-white ring-1 ring-inset ring-white/20 backdrop-blur-md"><IconFilm size={12} /> Video</span>}
+                  {/* Instagram-Explore hover overlay: real likes/comments/views. */}
+                  <span aria-label={`${likeTotal} likes, ${commentTotal} comments, ${viewTotal} views`}
+                    className="absolute inset-0 flex items-center justify-center gap-4 bg-black/45 text-[15px] font-bold tabular-nums text-white opacity-0 backdrop-blur-[1px] transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100 sm:gap-5">
+                    {countsRow}
+                  </span>
+                  {/* Touch devices have no hover: keep the counts visible. */}
+                  <span aria-hidden="true"
+                    className="absolute bottom-2 left-2 flex items-center gap-2.5 rounded-full bg-black/55 px-2.5 py-1 text-[11px] font-semibold tabular-nums text-white ring-1 ring-inset ring-white/20 backdrop-blur-md [@media(hover:hover)]:hidden">
+                    {countsRow}
                   </span>
                 </Link>
               )

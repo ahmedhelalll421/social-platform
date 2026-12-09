@@ -463,7 +463,19 @@ export default function Profile() {
         </Modal>
       )}
       {editing && <EditProfileModal profile={profile} onClose={() => setEditing(false)} onPhotoSaved={(patch) => setProfile((prev) => (prev ? { ...prev, ...patch } : prev))} onSaved={async (u) => { setProfile(u); setEditing(false); await refreshUser() }} />}
-      {followersOpen && <FollowListModal userId={profile.id} kind={followersOpen} onClose={() => setFollowersOpen(null)} />}
+      {followersOpen && (
+        <FollowListModal userId={profile.id} kind={followersOpen} onClose={() => setFollowersOpen(null)}
+          onFollowingDelta={(d) => {
+            // Following/unfollowing from the modal changes MY following
+            // count, visible when this is my own profile.
+            if (!me || me.id !== profile.id) return
+            setProfile((cur) => {
+              if (!cur) return cur
+              const c = getCounts(cur)
+              return { ...cur, counts: { ...c, following: Math.max(0, c.following + d) } }
+            })
+          }} />
+      )}
       {storyView && (
         <StoryViewer
           stories={storyView.stories}
@@ -785,26 +797,100 @@ function EditProfileModal({ profile, onClose, onSaved, onPhotoSaved }: { profile
   )
 }
 
-function FollowListModal({ userId, kind, onClose }: { userId: number; kind: 'followers' | 'following'; onClose: () => void }) {
+function FollowListModal({ userId, kind, onClose, onFollowingDelta }: {
+  userId: number
+  kind: 'followers' | 'following'
+  onClose: () => void
+  onFollowingDelta?: (delta: number) => void
+}) {
   const [users, setUsers] = useState<User[]>([])
   const [loading, setLoading] = useState(true)
+  const [confirmId, setConfirmId] = useState<number | null>(null)
+  const [busyId, setBusyId] = useState<number | null>(null)
+  const { user: me } = useAuth()
+  const { toast } = useToast()
   useEffect(() => {
     const fn = kind === 'followers' ? api.followers : api.following
     fn(userId).then((d) => setUsers(normalizePage<User>(d).items)).catch(() => {}).finally(() => setLoading(false))
   }, [userId, kind])
+
+  const patch = (id: number, p: Partial<User>) =>
+    setUsers((cur) => cur.map((x) => (x.id === id ? { ...x, ...p } : x)))
+
+  const toggle = async (u: User) => {
+    if (busyId) return
+    // Following -> first tap arms an inline "Unfollow?" confirmation.
+    if (u.is_following && confirmId !== u.id) {
+      setConfirmId(u.id)
+      window.setTimeout(() => setConfirmId((c) => (c === u.id ? null : c)), 3000)
+      return
+    }
+    setConfirmId(null)
+    setBusyId(u.id)
+    const wasFollowing = !!u.is_following
+    const wasRequested = !!u.follow_requested
+    // Optimistic: follow / follow-back / unfollow / cancel request.
+    patch(u.id, { is_following: !wasFollowing && !wasRequested, follow_requested: false })
+    if (!wasRequested) onFollowingDelta?.(wasFollowing ? -1 : 1)
+    try {
+      if (wasFollowing || wasRequested) {
+        await api.unfollow(u.id)
+      } else {
+        const res = await api.follow(u.id) as { status?: string }
+        if (res?.status === 'requested') {
+          patch(u.id, { is_following: false, follow_requested: true })
+          onFollowingDelta?.(-1)
+        }
+      }
+    } catch (e) {
+      patch(u.id, { is_following: wasFollowing, follow_requested: wasRequested })
+      if (!wasRequested) onFollowingDelta?.(wasFollowing ? 1 : -1)
+      toast(e instanceof Error ? e.message : 'Follow failed', 'error')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
   return (
     <Modal title={kind === 'followers' ? 'Followers' : 'Following'} onClose={onClose}>
       {loading ? <Spinner /> : users.length === 0 ? <EmptyState title="Nobody here yet" /> : (
         <ul className="space-y-1">
-          {users.map((u) => (
-            <li key={u.id} className="flex items-center justify-between gap-3 rounded-2xl px-2 py-2 transition-colors hover:bg-surface-2/70 dark:hover:bg-zinc-800/60">
-              <div className="flex min-w-0 items-center gap-3">
-                <Avatar user={u} size={40} link onClick={onClose} />
-                <Link to={`/profile/${u.username}`} onClick={onClose} className="truncate text-sm font-semibold hover:underline hover:underline-offset-2"><NameWithBadge user={u} /></Link>
-              </div>
-              <Link to={`/profile/${u.username}`} onClick={onClose} className="btn-secondary shrink-0 !px-3.5 !py-1.5 !text-xs">View</Link>
-            </li>
-          ))}
+          {users.map((u) => {
+            const isMe = !!me && me.id === u.id
+            const confirming = confirmId === u.id
+            const label = confirming ? 'Unfollow?'
+              : u.is_following ? 'Following'
+              : u.follow_requested ? 'Requested'
+              : u.follows_me ? 'Follow back'
+              : 'Follow'
+            return (
+              <li key={u.id} className="flex items-center justify-between gap-3 rounded-2xl px-2 py-2 transition-colors hover:bg-surface-2/70 dark:hover:bg-zinc-800/60">
+                <div className="flex min-w-0 items-center gap-3">
+                  <Avatar user={u} size={40} link onClick={onClose} />
+                  <span className="min-w-0">
+                    <Link to={`/profile/${u.username}`} onClick={onClose} className="block truncate text-sm font-semibold hover:underline hover:underline-offset-2"><NameWithBadge user={u} /></Link>
+                    <span className="block truncate text-xs muted">@{u.username}{u.follows_me && !isMe ? ' · Follows you' : ''}</span>
+                  </span>
+                </div>
+                {isMe ? (
+                  <span className="shrink-0 px-2 text-xs font-semibold muted">You</span>
+                ) : (
+                  <button type="button" onClick={() => toggle(u)} disabled={busyId === u.id}
+                    aria-pressed={!!u.is_following}
+                    aria-label={`${label} ${u.username}`}
+                    className={`shrink-0 rounded-full px-4 py-1.5 text-xs font-bold transition-all active:scale-[0.97] disabled:opacity-60 ${
+                      confirming
+                        ? 'bg-rose-600 text-white hover:bg-rose-700'
+                        : u.is_following || u.follow_requested
+                          ? 'border border-zinc-300 text-ink hover:border-rose-300 hover:bg-rose-50 hover:text-rose-600 dark:border-zinc-700 dark:text-zinc-100 dark:hover:border-rose-800 dark:hover:bg-rose-950/40 dark:hover:text-rose-400'
+                          : 'bg-brand-600 text-white shadow-brand hover:bg-brand-700'
+                    }`}>
+                    {label}
+                  </button>
+                )}
+              </li>
+            )
+          })}
         </ul>
       )}
     </Modal>

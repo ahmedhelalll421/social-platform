@@ -30,6 +30,8 @@ export interface User {
   posts_count?: number
   counts?: { followers: number; following: number; posts: number }
   is_following?: boolean
+  /** They follow the viewer (drives "Follow back"). */
+  follows_me?: boolean
   follow_requested?: boolean
   created_at?: string
   last_seen_at?: string | null
