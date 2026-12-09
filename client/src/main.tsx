@@ -3,9 +3,13 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App'
 import { stripSensitiveUrlParams } from './lib/api'
+import { initAppShell } from './lib/appShell'
 
 // A copied link must never carry a session credential into the app.
 stripSensitiveUrlParams()
+
+// Android app only (UA-gated): iOS-like font/emoji + native bar theming.
+initAppShell()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

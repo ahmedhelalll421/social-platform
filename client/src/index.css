@@ -327,3 +327,38 @@ body::before {
     background: linear-gradient(to right, transparent, rgb(39 39 42), transparent);
   }
 }
+
+/* ---------- Android app shell (html.social-app, UA-gated) ---------- */
+/* iPhone-like typography inside the app only: Inter tuned toward SF Pro
+   metrics (tighter tracking), Twemoji color font for emoji. Apple SF /
+   Apple Color Emoji are Apple-licensed and cannot be bundled; Twemoji
+   (SIL OFL 1.1) is the closest legal match. Browsers never see this. */
+html.social-app body {
+  font-family: "Inter Variable", "Inter", "Twemoji", ui-sans-serif, system-ui,
+    -apple-system, "Segoe UI", Roboto, "Noto Color Emoji", sans-serif;
+  letter-spacing: -0.011em;
+}
+html.social-app h1, html.social-app h2, html.social-app h3 {
+  letter-spacing: -0.02em;
+}
+html.social-app input, html.social-app textarea, html.social-app select,
+html.social-app button {
+  font-family: inherit;
+  letter-spacing: inherit;
+}
+/* The native wrapper pads for the status/navigation bars; also honour
+   CSS safe areas so the header never sits under the status bar. */
+html.social-app header {
+  padding-top: env(safe-area-inset-top);
+}
+/* Swipe tab transition (components/SwipeNav.tsx) */
+@keyframes swipe-in-next {
+  from { opacity: 0.4; transform: translateX(48px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes swipe-in-prev {
+  from { opacity: 0.4; transform: translateX(-48px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+#app-main.swipe-in-next { animation: swipe-in-next 0.28s cubic-bezier(0.22, 1, 0.36, 1); }
+#app-main.swipe-in-prev { animation: swipe-in-prev 0.28s cubic-bezier(0.22, 1, 0.36, 1); }

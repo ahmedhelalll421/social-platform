@@ -18,6 +18,7 @@ import { PhotoViewerProvider } from './components/PhotoViewer'
 import { ReelViewerProvider } from './components/ReelViewer'
 import TopProgressBar from './components/TopProgressBar'
 import { InstallBanner } from './components/InstallApp'
+import SwipeNav from './components/SwipeNav'
 import ErrorBoundary from './components/ErrorBoundary'
 import { Spinner } from './components/ui'
 import Home from './pages/Home'
@@ -90,7 +91,8 @@ function Shell() {
         </div>
       )}
       {user && <Navbar />}
-      <main className={user ? 'pb-28 lg:pb-0 lg:pl-[272px]' : ''}>
+      {user && <SwipeNav />}
+      <main id="app-main" className={user ? 'pb-28 lg:pb-0 lg:pl-[272px]' : ''}>
         <Suspense fallback={<div className="pt-10"><Spinner label="Loading…" /></div>}>
         <Routes>
           <Route path="/login" element={<PublicOnly><Login /></PublicOnly>} />
