@@ -200,6 +200,7 @@ export interface Post {
   saved?: boolean
   my_reaction?: string | null
   reactions?: Record<string, number>
+  reaction_count?: number
   media?: MediaItem[]
   sound_id?: number | null
   sound?: Sound | null

@@ -9,6 +9,7 @@ import { usePhotoViewer } from './PhotoViewer'
 import { useReelViewer } from './ReelViewer'
 import { FILTER_CSS, coverPoster } from '../lib/reelEdit'
 import { getPostState, setPostState, subscribePostState } from '../lib/postState'
+import { onSocket, joinPostComments, leavePostComments } from '../lib/socket'
 import {
   IconBookmark, IconBookmarkFilled, IconComment, IconDots, IconEye, IconEyeOff,
   IconFlag, IconHeart, IconHeartFilled, IconPlay, IconRepeat, IconSparkles, IconTrash, IconUsers,
@@ -66,7 +67,43 @@ export default function PostCard({ post: initial, onDeleted, onReposted, trackVi
     if (id !== initial.id) return
     setPost((p) => ({ ...p, ...st }))
   }), [initial.id])
+  const articleRef = useRef<HTMLElement | null>(null)
   const [showComments, setShowComments] = useState(false)
+  // Live authoritative counts: join the post room while the card is on
+  // screen (refcounted; the comments thread joins the same room).
+  const countsAtRef = useRef(0)
+  useEffect(() => onSocket('post:counts', (p) => {
+    if (p.postId !== initial.id) return
+    if (p.at && p.at < countsAtRef.current) return
+    if (p.at) countsAtRef.current = p.at
+    setPost((prev) => ({
+      ...prev,
+      like_count: p.like_count,
+      comment_count: p.comment_count,
+      share_count: p.share_count,
+      save_count: p.save_count,
+      ...(typeof p.reaction_count === 'number' ? { reaction_count: p.reaction_count } : {}),
+      ...(p.reactions ? { reactions: p.reactions } : {}),
+    }))
+    setPostState(initial.id, {
+      like_count: p.like_count, comment_count: p.comment_count,
+      share_count: p.share_count, save_count: p.save_count,
+      ...(typeof p.reaction_count === 'number' ? { reaction_count: p.reaction_count } : {}),
+      ...(p.reactions ? { reactions: p.reactions } : {}),
+    })
+  }), [initial.id])
+  useEffect(() => {
+    const el = articleRef.current
+    if (!el || typeof IntersectionObserver === 'undefined') return
+    let joined = false
+    const io = new IntersectionObserver((entries) => {
+      const visible = entries.some((e) => e.isIntersecting)
+      if (visible && !joined) { joined = true; joinPostComments(initial.id) }
+      else if (!visible && joined) { joined = false; leavePostComments(initial.id) }
+    }, { threshold: 0.1 })
+    io.observe(el)
+    return () => { io.disconnect(); if (joined) leavePostComments(initial.id) }
+  }, [initial.id])
   const [showReact, setShowReact] = useState(false)
   const [showAllEmojis, setShowAllEmojis] = useState(false)
   const [showShare, setShowShare] = useState(false)
@@ -94,7 +131,6 @@ export default function PostCard({ post: initial, onDeleted, onReposted, trackVi
     else if (rect.right > window.innerWidth - margin) shift = window.innerWidth - margin - rect.right
     setReactShift(shift)
   }, [showReact, showAllEmojis])
-  const articleRef = useRef<HTMLElement | null>(null)
   const viewedRef = useRef(false)
   const isOwner = user?.id === post.user_id
 
@@ -129,8 +165,11 @@ export default function PostCard({ post: initial, onDeleted, onReposted, trackVi
     setPost((p) => ({ ...p, is_liked: liked, like_count: nextCount }))
     setPostState(post.id, { is_liked: liked, like_count: nextCount })
     try {
-      if (liked) await api.likePost(post.id)
-      else await api.unlikePost(post.id)
+      const res = (liked ? await api.likePost(post.id) : await api.unlikePost(post.id)) as { like_count?: number }
+      if (typeof res?.like_count === 'number') {
+        setPost((p) => ({ ...p, like_count: res.like_count }))
+        setPostState(post.id, { like_count: res.like_count })
+      }
     } catch (e) {
       setPost((p) => ({ ...p, is_liked: !liked, like_count: post.like_count || 0 }))
       setPostState(post.id, { is_liked: !liked, like_count: post.like_count || 0 })
@@ -154,10 +193,20 @@ export default function PostCard({ post: initial, onDeleted, onReposted, trackVi
       if (prev.my_reaction !== type) next[type] = (next[type] ?? 0) + 1
       return { ...p, my_reaction: type, reactions: next }
     })
+    setPostState(post.id, { my_reaction: type })
     try {
       const res = await api.reactPost(post.id, type)
-      setPost((p) => ({ ...p, my_reaction: res.my_reaction, reactions: res.reactions ?? {} }))
-      setPostState(post.id, { my_reaction: res.my_reaction })
+      const reactionCount = res.reaction_count
+        ?? Object.values(res.reactions ?? {}).reduce((n, c) => n + c, 0)
+      setPost((p) => ({
+        ...p, my_reaction: res.my_reaction, reactions: res.reactions ?? {},
+        reaction_count: reactionCount,
+        ...(typeof res.like_count === 'number' ? { like_count: res.like_count } : {}),
+      }))
+      setPostState(post.id, {
+        my_reaction: res.my_reaction, reactions: res.reactions ?? {}, reaction_count: reactionCount,
+        ...(typeof res.like_count === 'number' ? { like_count: res.like_count } : {}),
+      })
     } catch (e) {
       setPost((p) => ({ ...p, my_reaction: prev.my_reaction, reactions: prev.reactions }))
       toast(e instanceof Error ? e.message : 'Reaction failed', 'error')
@@ -173,8 +222,17 @@ export default function PostCard({ post: initial, onDeleted, onReposted, trackVi
     })
     try {
       const res = await api.unreactPost(post.id)
-      setPost((p) => ({ ...p, my_reaction: res.my_reaction, reactions: res.reactions ?? {} }))
-      setPostState(post.id, { my_reaction: res.my_reaction })
+      const reactionCount = res.reaction_count
+        ?? Object.values(res.reactions ?? {}).reduce((n, c) => n + c, 0)
+      setPost((p) => ({
+        ...p, my_reaction: res.my_reaction, reactions: res.reactions ?? {},
+        reaction_count: reactionCount,
+        ...(typeof res.like_count === 'number' ? { like_count: res.like_count } : {}),
+      }))
+      setPostState(post.id, {
+        my_reaction: res.my_reaction, reactions: res.reactions ?? {}, reaction_count: reactionCount,
+        ...(typeof res.like_count === 'number' ? { like_count: res.like_count } : {}),
+      })
     } catch (e) {
       setPost((p) => ({ ...p, my_reaction: prev.my_reaction, reactions: prev.reactions }))
       toast(e instanceof Error ? e.message : 'Could not remove reaction', 'error')

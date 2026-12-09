@@ -441,8 +441,8 @@ export const api = {
   deletePost: (id: number) => request(`/api/posts/${id}`, { method: 'DELETE' }),
   likePost: (id: number) => request(`/api/posts/${id}/like`, { method: 'POST' }),
   unlikePost: (id: number) => request(`/api/posts/${id}/like`, { method: 'DELETE' }),
-  reactPost: (id: number, type: string) => request<{ my_reaction: string | null; reactions: Record<string, number> }>(`/api/posts/${id}/react`, { method: 'POST', body: { type } }),
-  unreactPost: (id: number) => request<{ my_reaction: string | null; reactions: Record<string, number> }>(`/api/posts/${id}/react`, { method: 'DELETE' }),
+  reactPost: (id: number, type: string) => request<{ my_reaction: string | null; reactions: Record<string, number>; reaction_count?: number; like_count?: number }>(`/api/posts/${id}/react`, { method: 'POST', body: { type } }),
+  unreactPost: (id: number) => request<{ my_reaction: string | null; reactions: Record<string, number>; reaction_count?: number; like_count?: number }>(`/api/posts/${id}/react`, { method: 'DELETE' }),
   comments: (id: number, page = 1, limit = 50) => request<Page<Comment>>(`/api/posts/${id}/comments${q({ page, limit })}`),
   addComment: (id: number, body: string, parentId?: number) =>
     request<Comment>(`/api/posts/${id}/comments`, { method: 'POST', body: { body, parent_id: parentId } }),
@@ -570,7 +570,10 @@ export const api = {
 
   // ---- Search / Explore ----
   search: (query: string, type?: string, page = 1) =>
-    request<Page<unknown>>(`/api/search${q({ q: query, type, page })}`),
+    request<Page<unknown>>(`/api/search${q({ q: query, type, page })}`)
+      .then((d) => (d && Array.isArray(d.items)
+        ? { ...d, items: d.items.map((x) => (x && typeof x === 'object' && 'caption' in x && 'media' in x ? normalizePost(x as Post) : x)) }
+        : d)),
   trending: () => request<{ hashtags?: { tag: string; count: number }[]; [k: string]: unknown }>('/api/search/trending'),
   explore: (page = 1) => request<Page<Post>>(`/api/explore${q({ page })}`).then((d) => normalizePagePosts(d) as Page<Post>),
   hashtag: (tag: string, page = 1) => request<Page<Post>>(`/api/hashtags/${encodeURIComponent(tag)}${q({ page })}`).then((d) => normalizePagePosts(d) as Page<Post>),
@@ -723,8 +726,10 @@ export function normalizePost<T extends Post>(p: T): T {
     is_saved: p.is_saved ?? p.saved ?? known?.is_saved ?? false,
     is_following: p.is_following ?? known?.is_following ?? false,
     my_reaction: p.my_reaction ?? known?.my_reaction ?? null,
+    reactions: p.reactions ?? known?.reactions ?? {},
+    reaction_count: p.reaction_count
+      ?? (p.reactions ? Object.values(p.reactions).reduce((n, c) => n + c, 0) : known?.reaction_count ?? 0),
     my_repost: p.my_repost ?? false,
-    reactions: p.reactions ?? {},
     reposted: p.reposted ? normalizePost(p.reposted) : p.reposted ?? null,
   }
 }

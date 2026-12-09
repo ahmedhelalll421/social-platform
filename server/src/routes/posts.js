@@ -88,6 +88,7 @@ async function serializePost(row, viewerId, depth = 0) {
     author: authorSummary(author),
     media,
     reactions,
+    reaction_count: Object.values(reactions).reduce((n, c) => n + c, 0),
     liked: false,
     is_liked: false,
     saved: false,
@@ -234,6 +235,7 @@ async function serializePosts(rows, viewerId) {
     author: authorSummary(authorById.get(row.user_id) || null),
     media: mediaByPost.get(row.id) || [],
     reactions: reactionsByPost.get(row.id) || {},
+    reaction_count: Object.values(reactionsByPost.get(row.id) || {}).reduce((n, c) => n + c, 0),
     liked: likedSet.has(row.id),
     is_liked: likedSet.has(row.id),
     saved: savedSet.has(row.id),
@@ -780,7 +782,13 @@ router.post(
         });
       }
       require('../services/developerApi').emitWebhookEvent('reaction.created', [req.userId, post.user_id], { post_id: post.id, author_id: req.userId, type });
-      res.json({ my_reaction: type, reactions: await getReactions(post.id) });
+      const counts = await emitCounts(post.id, req.userId, 'reaction');
+      res.json({
+        my_reaction: type,
+        reactions: counts ? counts.reactions : await getReactions(post.id),
+        reaction_count: counts ? counts.reaction_count : undefined,
+        like_count: counts ? counts.like_count : undefined,
+      });
     } catch (err) {
       next(err);
     }
@@ -793,7 +801,13 @@ router.delete('/:id/react', requireAuth, async (req, res, next) => {
     const post = await getPost(parseInt(req.params.id, 10));
     await requirePostVisible(req, post);
     await prisma.reaction.deleteMany({ where: { user_id: req.userId, post_id: post.id } });
-    res.json({ my_reaction: null, reactions: await getReactions(post.id) });
+    const counts = await emitCounts(post.id, req.userId, 'reaction');
+    res.json({
+      my_reaction: null,
+      reactions: counts ? counts.reactions : await getReactions(post.id),
+      reaction_count: counts ? counts.reaction_count : undefined,
+      like_count: counts ? counts.like_count : undefined,
+    });
   } catch (err) {
     next(err);
   }
@@ -825,14 +839,23 @@ function emitToPost(postId, event, payload) {
 /** Live engagement counts for everyone viewing this post/reel. */
 async function emitCounts(postId, actorId, kind) {
   try {
-    const [like_count, comment_count, share_count, save_count] = await Promise.all([
+    const [like_count, comment_count, share_count, save_count, reactions] = await Promise.all([
       prisma.like.count({ where: { post_id: postId } }),
       prisma.comment.count({ where: { post_id: postId } }),
       prisma.share.count({ where: { post_id: postId } }),
       prisma.savedPost.count({ where: { post_id: postId } }),
+      getReactions(postId),
     ]);
-    emitToPost(postId, 'post:counts', { postId, like_count, comment_count, share_count, save_count, actorId, kind });
-    return { like_count, comment_count, share_count, save_count };
+    const reaction_count = Object.values(reactions).reduce((n, c) => n + c, 0);
+    // Absolute counts (never deltas): applying an event twice, or an
+    // optimistic update plus this event, can never double-count.
+    // `at` lets clients drop an out-of-order older event.
+    const payload = {
+      postId, like_count, comment_count, share_count, save_count,
+      reactions, reaction_count, actorId, kind, at: Date.now(),
+    };
+    emitToPost(postId, 'post:counts', payload);
+    return payload;
   } catch { /* live update is best-effort */ return null; }
 }
 

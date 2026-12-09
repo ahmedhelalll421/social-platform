@@ -120,6 +120,10 @@ export function ReelCard({ post, active, muted, onToggleMute, onOpenComments, on
   const [liked, setLiked] = useState(knownState?.is_liked ?? !!post.is_liked)
   const [myReaction, setMyReaction] = useState<string | null>(knownState?.my_reaction ?? post.my_reaction ?? null)
   const [likeCount, setLikeCount] = useState(knownState?.like_count ?? post.like_count ?? 0)
+  const [reactionCount, setReactionCount] = useState(
+    knownState?.reaction_count ?? post.reaction_count
+    ?? Object.values(post.reactions ?? {}).reduce((n, c) => n + c, 0),
+  )
   const [commentCount, setCommentCount] = useState(knownState?.comment_count ?? post.comment_count ?? 0)
   const [shareCount, setShareCount] = useState(knownState?.share_count ?? post.share_count ?? 0)
   const [saved, setSaved] = useState(knownState?.is_saved ?? !!post.is_saved)
@@ -261,15 +265,23 @@ export function ReelCard({ post, active, muted, onToggleMute, onOpenComments, on
     return () => leavePostComments(post.id)
   }, [active, post.id])
 
+  const countsAtRef = useRef(0)
   useEffect(() => onSocket('post:counts', (p) => {
     if (p.postId !== post.id) return
+    // Absolute counts, applied idempotently; drop out-of-order older
+    // events so a stale emit can't rewind a newer optimistic/response count.
+    if (p.at && p.at < countsAtRef.current) return
+    if (p.at) countsAtRef.current = p.at
     setLikeCount(p.like_count)
     setCommentCount(p.comment_count)
     setShareCount(p.share_count)
     setSaveCount(p.save_count)
+    if (typeof p.reaction_count === 'number') setReactionCount(p.reaction_count)
     setPostState(post.id, {
       like_count: p.like_count, comment_count: p.comment_count,
       share_count: p.share_count, save_count: p.save_count,
+      ...(typeof p.reaction_count === 'number' ? { reaction_count: p.reaction_count } : {}),
+      ...(p.reactions ? { reactions: p.reactions } : {}),
     })
   }), [post.id])
 
@@ -286,21 +298,7 @@ export function ReelCard({ post, active, muted, onToggleMute, onOpenComments, on
     if (st.is_saved !== undefined) setSaved(st.is_saved)
     if (st.is_following !== undefined) setFollowing(st.is_following)
     if (st.like_count !== undefined) setLikeCount(st.like_count)
-    if (st.save_count !== undefined) setSaveCount(st.save_count)
-    if (st.share_count !== undefined) setShareCount(st.share_count)
-    if (st.comment_count !== undefined) setCommentCount(st.comment_count)
-  }), [post.id])
-
-  // Stay in sync with the shared store: toggles on other surfaces (feed
-  // card, another viewer session) and fresh fetches (tab switch reuses
-  // this component by key, so useState initializers do not re-run).
-  useEffect(() => subscribePostState((id, st) => {
-    if (id !== post.id) return
-    if (st.is_liked !== undefined) setLiked(st.is_liked)
-    if (st.my_reaction !== undefined) setMyReaction(st.my_reaction)
-    if (st.is_saved !== undefined) setSaved(st.is_saved)
-    if (st.is_following !== undefined) setFollowing(st.is_following)
-    if (st.like_count !== undefined) setLikeCount(st.like_count)
+    if (st.reaction_count !== undefined) setReactionCount(st.reaction_count)
     if (st.save_count !== undefined) setSaveCount(st.save_count)
     if (st.share_count !== undefined) setShareCount(st.share_count)
     if (st.comment_count !== undefined) setCommentCount(st.comment_count)
@@ -320,13 +318,22 @@ export function ReelCard({ post, active, muted, onToggleMute, onOpenComments, on
     // removes the reaction (same as the feed card), it does not add a like.
     if (!forceLike && !liked && myReaction) {
       const prevReaction = myReaction
+      const prevReactionCount = reactionCount
+      const nextReactionCount = Math.max(0, reactionCount - 1)
       setMyReaction(null)
-      setPostState(post.id, { my_reaction: null })
+      setReactionCount(nextReactionCount)
+      setPostState(post.id, { my_reaction: null, reaction_count: nextReactionCount })
       try {
-        await api.unreactPost(post.id)
+        const res = await api.unreactPost(post.id)
+        if (typeof res.reaction_count === 'number') {
+          setReactionCount(res.reaction_count)
+          setPostState(post.id, { reaction_count: res.reaction_count, reactions: res.reactions })
+        }
+        if (typeof res.like_count === 'number') setLikeCount(res.like_count)
       } catch (e) {
         setMyReaction(prevReaction)
-        setPostState(post.id, { my_reaction: prevReaction })
+        setReactionCount(prevReactionCount)
+        setPostState(post.id, { my_reaction: prevReaction, reaction_count: prevReactionCount })
         toast(e instanceof Error ? e.message : 'Like failed', 'error')
       }
       return
@@ -348,7 +355,7 @@ export function ReelCard({ post, active, muted, onToggleMute, onOpenComments, on
       setPostState(post.id, { is_liked: !next, like_count: likeCount })
       toast(e instanceof Error ? e.message : 'Like failed', 'error')
     }
-  }, [liked, myReaction, likeCount, post.id, toast])
+  }, [liked, myReaction, likeCount, reactionCount, post.id, toast])
 
   const toggleSave = async () => {
     const next = !saved
@@ -595,7 +602,7 @@ export function ReelCard({ post, active, muted, onToggleMute, onOpenComments, on
             </button>
           )}
         </span>
-        <RailButton ariaLabel="Like" count={likeCount} onClick={() => toggleLike()}>
+        <RailButton ariaLabel="Like" count={likeCount + reactionCount} onClick={() => toggleLike()}>
           <span key={String(heartRed)} className="animate-reaction-pop">
             {heartRed
               ? <IconHeartFilled size={30} className="text-rose-500 drop-shadow-[0_2px_10px_rgb(244_63_94/0.55)]" />

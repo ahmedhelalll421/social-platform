@@ -4101,3 +4101,87 @@ describe('chat realtime — no room join needed (personal-room delivery)', () =>
     }
   }, 30000);
 });
+
+describe('regression — reel heart + counters (9 Dec 2026)', () => {
+  it('liked + reacted reel keeps is_liked/my_reaction and exact counts on refetch', async () => {
+    const author = await register('heart_a', 'heart_a@test.local', 'HeartA123!');
+    const viewer = await register('heart_b', 'heart_b@test.local', 'HeartB123!');
+    const reel = await createVideoPost(author.token, 'heart regression reel');
+
+    // Plain like, then refetch the reels feed: heart must stay red.
+    const like = await request(app).post(`/api/posts/${reel.id}/like`).set(auth(viewer.token));
+    expect(like.body).toMatchObject({ liked: true, like_count: 1 });
+    let fy = await request(app).get('/api/videos/foryou').set(auth(viewer.token));
+    let item = fy.body.items.find((v) => v.id === reel.id);
+    expect(item.is_liked).toBe(true);
+    expect(item.like_count).toBe(1);
+    expect(item.my_reaction).toBeNull();
+    expect(item.reaction_count).toBe(0);
+
+    // Reaction from the feed: reels payload must carry it (white-heart bug).
+    const react = await request(app).post(`/api/posts/${reel.id}/react`)
+      .set(auth(viewer.token)).send({ type: 'love' });
+    expect(react.body).toMatchObject({ my_reaction: 'love', reaction_count: 1, like_count: 1 });
+    expect(react.body.reactions).toEqual({ love: 1 });
+    fy = await request(app).get('/api/videos/foryou').set(auth(viewer.token));
+    item = fy.body.items.find((v) => v.id === reel.id);
+    expect(item.is_liked).toBe(true);
+    expect(item.my_reaction).toBe('love');
+    expect(item.reactions).toEqual({ love: 1 });
+    expect(item.reaction_count).toBe(1);
+
+    // Change reaction: replaces, total stays 1 (never counts as 2 people).
+    const change = await request(app).post(`/api/posts/${reel.id}/react`)
+      .set(auth(viewer.token)).send({ type: 'haha' });
+    expect(change.body.reactions).toEqual({ haha: 1 });
+    expect(change.body.reaction_count).toBe(1);
+
+    // Remove reaction: exact zero, like untouched.
+    const un = await request(app).delete(`/api/posts/${reel.id}/react`).set(auth(viewer.token));
+    expect(un.body).toMatchObject({ my_reaction: null, reaction_count: 0, like_count: 1 });
+    expect(un.body.reactions).toEqual({});
+
+    // Unlike: exact zero on refetch.
+    const unlike = await request(app).delete(`/api/posts/${reel.id}/like`).set(auth(viewer.token));
+    expect(unlike.body).toMatchObject({ liked: false, like_count: 0 });
+    fy = await request(app).get('/api/videos/foryou').set(auth(viewer.token));
+    item = fy.body.items.find((v) => v.id === reel.id);
+    expect(item.is_liked).toBe(false);
+    expect(item.like_count).toBe(0);
+  });
+
+  it('post:counts socket events carry absolute counts incl. reactions', async () => {
+    const { initSocket } = await import('../server/src/socket.js');
+    const server = http.createServer(app);
+    initSocket(server);
+    await new Promise((r) => server.listen(0, r));
+    const port = server.address().port;
+    const author = await register('cnt_a', 'cnt_a@test.local', 'CntA12345!');
+    const viewer = await register('cnt_b', 'cnt_b@test.local', 'CntB12345!');
+    const post = await createTextPost(author.token, 'counts socket post');
+    const waitFor = (socket, event, timeoutMs = 8000) => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`timed out waiting for ${event}`)), timeoutMs);
+      socket.once(event, (payload) => { clearTimeout(timer); resolve(payload); });
+    });
+    const s = ioClient(`http://127.0.0.1:${port}`, { auth: { token: viewer.token }, transports: ['websocket'] });
+    try {
+      await waitFor(s, 'connect');
+      s.emit('post:join', { postId: post.id });
+      await new Promise((r) => setTimeout(r, 300));
+      const likeP = waitFor(s, 'post:counts');
+      await request(app).post(`/api/posts/${post.id}/like`).set(auth(viewer.token));
+      const likeEvt = await likeP;
+      expect(likeEvt).toMatchObject({ postId: post.id, like_count: 1, reaction_count: 0 });
+      const reactP = waitFor(s, 'post:counts');
+      await request(app).post(`/api/posts/${post.id}/react`).set(auth(viewer.token)).send({ type: 'love' });
+      const reactEvt = await reactP;
+      // Absolute values: re-applying this event cannot double-count.
+      expect(reactEvt).toMatchObject({ postId: post.id, like_count: 1, reaction_count: 1 });
+      expect(reactEvt.reactions).toEqual({ love: 1 });
+      expect(typeof reactEvt.at).toBe('number');
+    } finally {
+      s.disconnect();
+      await new Promise((r) => server.close(r));
+    }
+  }, 30000);
+});

@@ -34,6 +34,12 @@ async function videoPostRow(db, post, viewerId, stats, followsAuthor, viewerStat
     save_count: state.saveCount ?? counts.saves ?? 0,
     liked: !!state.liked,
     is_liked: !!state.liked,
+    // Reaction state must ride along: a reel reacted to (love/haha/…)
+    // from the feed showed a white heart here because my_reaction was
+    // missing and the client could only see the plain-like flag.
+    my_reaction: state.myReaction || null,
+    reactions: state.reactions || {},
+    reaction_count: state.reactionCount || 0,
     saved: !!state.saved,
     is_saved: !!state.saved,
     is_following: !!followsAuthor,
@@ -48,21 +54,35 @@ async function viewerStates(db, viewerId, ids) {
   const group = (delegate) => delegate.groupBy({
     by: ['post_id'], where: { post_id: { in: ids } }, _count: { post_id: true },
   });
-  const [myLikes, mySaves, saveCounts, likeCounts, commentCounts, shareCounts] = await Promise.all([
+  const [myLikes, mySaves, myReactions, reactionRows, saveCounts, likeCounts, commentCounts, shareCounts] = await Promise.all([
     db.like.findMany({ where: { user_id: viewerId, post_id: { in: ids } }, select: { post_id: true } }),
     db.savedPost.findMany({ where: { user_id: viewerId, post_id: { in: ids } }, select: { post_id: true } }),
+    db.reaction.findMany({ where: { user_id: viewerId, post_id: { in: ids } }, select: { post_id: true, type: true } }),
+    db.reaction.groupBy({ by: ['post_id', 'type'], where: { post_id: { in: ids } }, _count: { _all: true } }),
     group(db.savedPost), group(db.like), group(db.comment), group(db.share),
   ]);
   const liked = new Set(myLikes.map((r) => r.post_id));
   const saved = new Set(mySaves.map((r) => r.post_id));
+  const myReactionBy = new Map(myReactions.map((r) => [r.post_id, r.type]));
+  const reactionsBy = new Map();
+  for (const r of reactionRows) {
+    if (!reactionsBy.has(r.post_id)) reactionsBy.set(r.post_id, {});
+    reactionsBy.get(r.post_id)[r.type] = r._count._all;
+  }
   const toMap = (rows) => new Map(rows.map((r) => [r.post_id, r._count.post_id]));
   const saves = toMap(saveCounts); const likes = toMap(likeCounts);
   const comments = toMap(commentCounts); const shares = toMap(shareCounts);
-  return new Map(ids.map((id) => [id, {
-    liked: liked.has(id), saved: saved.has(id), saveCount: saves.get(id) || 0,
-    likeCount: likes.get(id) || 0, commentCount: comments.get(id) || 0,
-    shareCount: shares.get(id) || 0,
-  }]));
+  return new Map(ids.map((id) => {
+    const reactions = reactionsBy.get(id) || {};
+    return [id, {
+      liked: liked.has(id), saved: saved.has(id), saveCount: saves.get(id) || 0,
+      likeCount: likes.get(id) || 0, commentCount: comments.get(id) || 0,
+      shareCount: shares.get(id) || 0,
+      myReaction: myReactionBy.get(id) || null,
+      reactions,
+      reactionCount: Object.values(reactions).reduce((n, c) => n + c, 0),
+    }];
+  }));
 }
 
 async function visibleVideoPosts(db, viewerId, opts = {}) {

@@ -49,7 +49,7 @@ async function requireVisibleTarget(req, target) {
 
 /** Serialize a post row for list endpoints (saved/liked). */
 async function postSummary(row, viewerId, depth = 0) {
-  const [media, likes, comments, reactions] = await Promise.all([
+  const [media, likes, comments, reactions, shares, saves] = await Promise.all([
     prisma.media.findMany({
       where: { post_id: row.id },
       select: { id: true, kind: true, url: true, mime: true, thumbnail_url: true },
@@ -61,6 +61,8 @@ async function postSummary(row, viewerId, depth = 0) {
       where: { post_id: row.id },
       _count: { _all: true },
     }),
+    prisma.share.count({ where: { post_id: row.id } }),
+    prisma.savedPost.count({ where: { post_id: row.id } }),
   ]);
   const author = await getUserById(row.user_id);
   const group = row.group_id
@@ -70,17 +72,22 @@ async function postSummary(row, viewerId, depth = 0) {
   let saved = false;
   let myReaction = null;
   let myRepost = false;
+  let following = false;
   if (viewerId) {
-    const [l, s, r, mine] = await Promise.all([
+    const [l, s, r, mine, f] = await Promise.all([
       prisma.like.findUnique({ where: { user_id_post_id: { user_id: viewerId, post_id: row.id } }, select: { id: true } }),
       prisma.savedPost.findUnique({ where: { user_id_post_id: { user_id: viewerId, post_id: row.id } }, select: { id: true } }),
       prisma.reaction.findFirst({ where: { user_id: viewerId, post_id: row.id }, select: { type: true } }),
       prisma.post.findFirst({ where: { user_id: viewerId, repost_of_id: row.id }, select: { id: true } }),
+      viewerId !== row.user_id
+        ? prisma.follow.findUnique({ where: { follower_id_following_id: { follower_id: viewerId, following_id: row.user_id } }, select: { id: true } })
+        : Promise.resolve(null),
     ]);
     liked = !!l;
     saved = !!s;
     myReaction = r ? r.type : null;
     myRepost = !!mine;
+    following = !!f;
   }
   // Repost: nest the original post (one level — reposts always target the
   // original, never another repost).
@@ -97,10 +104,14 @@ async function postSummary(row, viewerId, depth = 0) {
     media,
     like_count: likes,
     comment_count: comments,
+    share_count: shares,
+    save_count: saves,
     author: authorSummary(author),
     group,
     reactions: reactions.reduce((acc, r) => ({ ...acc, [r.type]: r._count._all }), {}),
+    reaction_count: reactions.reduce((n, r) => n + r._count._all, 0),
     my_reaction: myReaction,
+    is_following: following,
     liked,
     is_liked: liked,
     saved,

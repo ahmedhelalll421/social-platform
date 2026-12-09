@@ -20,6 +20,8 @@ export interface PostViewerState {
   is_following?: boolean
   my_reaction?: string | null
   like_count?: number
+  reaction_count?: number
+  reactions?: Record<string, number>
   save_count?: number
   share_count?: number
   comment_count?: number
@@ -62,6 +64,14 @@ export function rememberPostState(p: Post) {
   if ('is_following' in raw) patch.is_following = !!p.is_following
   if ('my_reaction' in raw) patch.my_reaction = p.my_reaction ?? null
   if (typeof p.like_count === 'number') patch.like_count = p.like_count
+  if (p.reactions && typeof p.reactions === 'object') {
+    patch.reactions = p.reactions
+    patch.reaction_count = typeof p.reaction_count === 'number'
+      ? p.reaction_count
+      : Object.values(p.reactions).reduce((n, c) => n + c, 0)
+  } else if (typeof p.reaction_count === 'number') {
+    patch.reaction_count = p.reaction_count
+  }
   if (typeof p.save_count === 'number') patch.save_count = p.save_count
   if (typeof p.share_count === 'number') patch.share_count = p.share_count
   if (typeof p.comment_count === 'number') patch.comment_count = p.comment_count

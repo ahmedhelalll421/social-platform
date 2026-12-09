@@ -206,17 +206,25 @@ router.get('/:id', asyncHandler(async (req, res) => {
   }
   const pagePosts = visible.slice(offset, offset + limit);
   const pageIds = pagePosts.map((p) => p.id);
-  const [myLikes, mySaves, myFollows] = await Promise.all([
+  const [myLikes, mySaves, myFollows, myReactions, reactionRows] = await Promise.all([
     prisma.like.findMany({ where: { user_id: req.user.id, post_id: { in: pageIds } }, select: { post_id: true } }),
     prisma.savedPost.findMany({ where: { user_id: req.user.id, post_id: { in: pageIds } }, select: { post_id: true } }),
     prisma.follow.findMany({
       where: { follower_id: req.user.id, following_id: { in: [...new Set(pagePosts.map((p) => p.user_id))] } },
       select: { following_id: true },
     }),
+    prisma.reaction.findMany({ where: { user_id: req.user.id, post_id: { in: pageIds } }, select: { post_id: true, type: true } }),
+    prisma.reaction.groupBy({ by: ['post_id', 'type'], where: { post_id: { in: pageIds } }, _count: { _all: true } }),
   ]);
   const likedIds = new Set(myLikes.map((r) => r.post_id));
   const savedIds = new Set(mySaves.map((r) => r.post_id));
   const followingIds = new Set(myFollows.map((r) => r.following_id));
+  const myReactionBy = new Map(myReactions.map((r) => [r.post_id, r.type]));
+  const reactionsBy = new Map();
+  for (const r of reactionRows) {
+    if (!reactionsBy.has(r.post_id)) reactionsBy.set(r.post_id, {});
+    reactionsBy.get(r.post_id)[r.type] = r._count._all;
+  }
   const reels = [];
   for (const p of pagePosts) {
     const [author, media, likes, comments, shares, saves] = await Promise.all([
@@ -241,6 +249,9 @@ router.get('/:id', asyncHandler(async (req, res) => {
       // Viewer state: without these the reel heart/bookmark/follow reset
       // to white when a reel is opened from its sound page.
       liked: likedIds.has(p.id), is_liked: likedIds.has(p.id),
+      my_reaction: myReactionBy.get(p.id) || null,
+      reactions: reactionsBy.get(p.id) || {},
+      reaction_count: Object.values(reactionsBy.get(p.id) || {}).reduce((n, c) => n + c, 0),
       saved: savedIds.has(p.id), is_saved: savedIds.has(p.id),
       is_following: followingIds.has(p.user_id),
       author: authorSummary(author), media, created_at: p.created_at,

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { api, ApiError, displayName, mediaUrl, UploadTimeoutError } from '../lib/api'
+import { api, ApiError, displayName, mediaUrl, normalizePost, UploadTimeoutError } from '../lib/api'
 import type { Conversation, GifItem, Message, Post, User } from '../lib/types'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
@@ -65,7 +65,7 @@ export default function ChatWindow({ conversation }: { conversation: Conversatio
     const media = shared.media?.[0]
     const isReel = !!shared.is_reel
     const open = () => {
-      if (isReel) openReelViewer({ posts: [shared as Post], index: 0 })
+      if (isReel) openReelViewer({ posts: [normalizePost(shared as Post)], index: 0 })
       else navigate(`/post/${shared.id}`)
     }
     return (

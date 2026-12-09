@@ -33,7 +33,7 @@ async function sharedPostJson(db, postId, viewerId) {
   if (!post || !(await canViewPost(db, post, viewerId))) {
     return { id: postId, unavailable: true };
   }
-  const [author, media, likeCount, commentCount, shareCount, saveCount, liked, saved, reaction, following] =
+  const [author, media, likeCount, commentCount, shareCount, saveCount, liked, saved, reaction, following, reactionRows] =
     await Promise.all([
       authorSummary(db, post.user_id),
       db.media.findMany({
@@ -55,7 +55,9 @@ async function sharedPostJson(db, postId, viewerId) {
         ? db.reaction.findFirst({ where: { user_id: viewerId, post_id: post.id }, select: { type: true } })
         : null,
       viewerId && viewerId !== post.user_id ? follows(db, viewerId, post.user_id) : false,
+      db.reaction.groupBy({ by: ['type'], where: { post_id: post.id }, _count: { _all: true } }),
     ]);
+  const reactions = reactionRows.reduce((acc, r) => ({ ...acc, [r.type]: r._count._all }), {});
   const isReel = media.some((m) => m.kind === 'video');
   return {
     id: post.id,
@@ -77,6 +79,8 @@ async function sharedPostJson(db, postId, viewerId) {
     saved: !!saved,
     is_following: !!following,
     my_reaction: reaction ? reaction.type : null,
+    reactions,
+    reaction_count: Object.values(reactions).reduce((n, c) => n + c, 0),
     allow_comments: post.allow_comments !== false,
     edit_meta: parseEditMeta(post),
     sound: null,

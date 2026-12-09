@@ -27,7 +27,7 @@ router.use(requireAuth);
 const TYPES = ['users', 'posts', 'videos', 'groups', 'hashtags', 'sounds'];
 
 async function postJson(db, post, viewerId) {
-  const [media, tagRows, author, counts, reactionRows, myLike, myReaction] = await Promise.all([
+  const [media, tagRows, author, counts, reactionRows, myLike, myReaction, mySave, myFollow] = await Promise.all([
     db.media.findMany({ where: { post_id: post.id }, orderBy: { id: 'asc' } }),
     db.postHashtag.findMany({ where: { post_id: post.id }, select: { hashtag: true } }),
     authorSummary(db, post.user_id),
@@ -38,6 +38,12 @@ async function postJson(db, post, viewerId) {
       : Promise.resolve(null),
     viewerId
       ? db.reaction.findFirst({ where: { user_id: viewerId, post_id: post.id }, select: { type: true } })
+      : Promise.resolve(null),
+    viewerId
+      ? db.savedPost.findUnique({ where: { user_id_post_id: { user_id: viewerId, post_id: post.id } }, select: { id: true } })
+      : Promise.resolve(null),
+    viewerId && viewerId !== post.user_id
+      ? db.follow.findUnique({ where: { follower_id_following_id: { follower_id: viewerId, following_id: post.user_id } }, select: { id: true } }).catch(() => null)
       : Promise.resolve(null),
   ]);
   return {
@@ -56,8 +62,12 @@ async function postJson(db, post, viewerId) {
     share_count: counts.shares,
     view_count: post.view_count ?? counts.views,
     reactions: reactionRows.reduce((acc, r) => ({ ...acc, [r.type]: r._count._all }), {}),
+    reaction_count: reactionRows.reduce((n, r) => n + r._count._all, 0),
     is_liked: !!myLike,
     liked: !!myLike,
+    is_saved: !!mySave,
+    saved: !!mySave,
+    is_following: !!myFollow,
     my_reaction: myReaction ? myReaction.type : null,
   };
 }
@@ -70,7 +80,7 @@ async function postJsons(db, posts, viewerId) {
   const groupCount = (model) => model.groupBy({
     by: ['post_id'], where: { post_id: { in: ids } }, _count: { _all: true },
   });
-  const [media, tagRows, authors, likeCounts, commentCounts, shareCounts, viewCounts, reactionRows, myLikes, myReactions] =
+  const [media, tagRows, authors, likeCounts, commentCounts, shareCounts, viewCounts, reactionRows, myLikes, myReactions, mySaves, myFollows] =
     await Promise.all([
       db.media.findMany({ where: { post_id: { in: ids } }, orderBy: { id: 'asc' } }),
       db.postHashtag.findMany({ where: { post_id: { in: ids } }, select: { post_id: true, hashtag: true } }),
@@ -88,6 +98,12 @@ async function postJsons(db, posts, viewerId) {
       viewerId
         ? db.reaction.findMany({ where: { user_id: viewerId, post_id: { in: ids } }, select: { post_id: true, type: true } })
         : Promise.resolve([]),
+      viewerId
+        ? db.savedPost.findMany({ where: { user_id: viewerId, post_id: { in: ids } }, select: { post_id: true } })
+        : Promise.resolve([]),
+      viewerId
+        ? db.follow.findMany({ where: { follower_id: viewerId, following_id: { in: authorIds } }, select: { following_id: true } })
+        : Promise.resolve([]),
     ]);
   const byPost = (rows) => {
     const m = new Map();
@@ -103,6 +119,8 @@ async function postJsons(db, posts, viewerId) {
   const likes = countMap(likeCounts); const comments = countMap(commentCounts);
   const shares = countMap(shareCounts); const views = countMap(viewCounts);
   const myLikeSet = new Set(myLikes.map((x) => x.post_id));
+  const mySaveSet = new Set(mySaves.map((x) => x.post_id));
+  const myFollowSet = new Set(myFollows.map((x) => x.following_id));
   const myReactionBy = new Map(myReactions.map((x) => [x.post_id, x.type]));
   return posts.map((post) => {
     const { _count, ...rest } = post;
@@ -124,8 +142,12 @@ async function postJsons(db, posts, viewerId) {
       share_count: counts.shares,
       view_count: post.view_count ?? counts.views,
       reactions: (reactionsBy.get(post.id) || []).reduce((acc, r) => ({ ...acc, [r.type]: r._count._all }), {}),
+      reaction_count: (reactionsBy.get(post.id) || []).reduce((n, r) => n + r._count._all, 0),
       is_liked: myLikeSet.has(post.id),
       liked: myLikeSet.has(post.id),
+      is_saved: mySaveSet.has(post.id),
+      saved: mySaveSet.has(post.id),
+      is_following: viewerId && viewerId !== post.user_id ? myFollowSet.has(post.user_id) : false,
       my_reaction: myReactionBy.get(post.id) || null,
     };
   });
