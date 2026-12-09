@@ -172,6 +172,75 @@ async function canViewPost(db, post, viewerId) {
   return post.user_id === viewerId || (await follows(db, viewerId, post.user_id));
 }
 
+/**
+ * Batched canViewPost: same rules, ~5 queries for any list size
+ * (explore previously ran canViewPost — up to 4 queries — for each of
+ * its 500 candidate rows, sequentially). Returns boolean[] aligned
+ * with `posts`.
+ */
+async function canViewPosts(db, posts, viewerId) {
+  const prisma = db && db.post ? db : getDb();
+  const authorIds = [...new Set(posts.map((x) => x && x.user_id).filter(Boolean))];
+  const groupIds = [...new Set(posts.map((x) => x && x.group_id).filter(Boolean))];
+  const [authors, groups, memberships, followRows, blockRows] = await Promise.all([
+    authorIds.length
+      ? prisma.user.findMany({ where: { id: { in: authorIds } }, select: { id: true, is_private: true } })
+      : Promise.resolve([]),
+    groupIds.length
+      ? prisma.group.findMany({ where: { id: { in: groupIds } }, select: { id: true, privacy: true, owner_id: true } })
+      : Promise.resolve([]),
+    viewerId && groupIds.length
+      ? prisma.groupMember.findMany({
+        where: { group_id: { in: groupIds }, user_id: viewerId, status: 'active' },
+        select: { group_id: true },
+      })
+      : Promise.resolve([]),
+    viewerId && authorIds.length
+      ? prisma.follow.findMany({
+        where: { follower_id: viewerId, following_id: { in: authorIds } },
+        select: { following_id: true },
+      })
+      : Promise.resolve([]),
+    viewerId && authorIds.length
+      ? prisma.block.findMany({
+        where: {
+          OR: [
+            { blocker_id: viewerId, blocked_id: { in: authorIds } },
+            { blocked_id: viewerId, blocker_id: { in: authorIds } },
+          ],
+        },
+        select: { blocker_id: true, blocked_id: true },
+      })
+      : Promise.resolve([]),
+  ]);
+  const authorById = new Map(authors.map((a) => [a.id, a]));
+  const groupById = new Map(groups.map((g) => [g.id, g]));
+  const memberOf = new Set(memberships.map((m) => m.group_id));
+  const following = new Set(followRows.map((f) => f.following_id));
+  const blockedWith = new Set(blockRows.map((b) => (b.blocker_id === viewerId ? b.blocked_id : b.blocker_id)));
+  return posts.map((post) => {
+    if (!post) return false;
+    if (post.is_draft && post.user_id !== viewerId) return false;
+    if (post.moderation_hidden && post.user_id !== viewerId) return false;
+    if (post.group_id) {
+      const group = groupById.get(post.group_id);
+      if (!group) return false;
+      if (group.privacy === 'public') return true;
+      if (!viewerId) return false;
+      if (group.owner_id === viewerId) return true;
+      return memberOf.has(post.group_id);
+    }
+    if (viewerId && viewerId !== post.user_id && blockedWith.has(post.user_id)) return false;
+    if (post.user_id !== viewerId) {
+      const author = authorById.get(post.user_id);
+      if (author && author.is_private && !following.has(post.user_id)) return false;
+    }
+    if (post.visibility === 'public') return true;
+    if (post.visibility === 'private') return post.user_id === viewerId;
+    return post.user_id === viewerId || following.has(post.user_id);
+  });
+}
+
 async function postCounts(db, postId) {
   const prisma = db && db.like ? db : getDb();
   const [likes, comments, shares, views] = await Promise.all([
@@ -323,6 +392,7 @@ module.exports = {
   isBlocked,
   follows,
   canViewPost,
+  canViewPosts,
   postCounts,
   authorSummary,
   uploadSingle,

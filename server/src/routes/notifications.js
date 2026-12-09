@@ -8,7 +8,7 @@ const {
   getDb, fail, asyncHandler, pagination, paginated, parseId,
   requireAuth,
 } = require('../services/_shims');
-const { getSocketIo, emitUnreadCount, fetchNotificationActor } = require('../services/notifications');
+const { getSocketIo, emitUnreadCount, fetchNotificationActor, fetchNotificationActors } = require('../services/notifications');
 
 // Push the fresh unread count to every tab/device of this user so badges
 // stay correct after a mark-read anywhere.
@@ -32,21 +32,44 @@ async function notificationJson(db, n) {
   };
 }
 
-// GET /notifications — newest first.
+// GET /notifications — newest first. Supports ?cursor=<lastId> keyset
+// pagination (stable + O(limit) at any depth, unlike OFFSET which scans
+// and discards); ?page keeps working for existing clients. Response
+// always carries next_cursor (null when the list is exhausted).
 router.get('/', asyncHandler(async (req, res) => {
   const prisma = getDb();
   const { page, limit, offset } = pagination(req);
   const unreadOnly = req.query.unread === 'true';
-  const where = { user_id: req.user.id, ...(unreadOnly ? { is_read: false } : {}) };
-  const total = await prisma.notification.count({ where });
+  const cursor = parseInt(req.query.cursor, 10);
+  const useCursor = Number.isInteger(cursor) && cursor > 0;
+  const where = {
+    user_id: req.user.id,
+    ...(unreadOnly ? { is_read: false } : {}),
+    ...(useCursor ? { id: { lt: cursor } } : {}),
+  };
+  const total = await prisma.notification.count({
+    where: { user_id: req.user.id, ...(unreadOnly ? { is_read: false } : {}) },
+  });
   const rows = await prisma.notification.findMany({
     where,
     orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
-    take: limit,
-    skip: offset,
+    take: limit + 1,
+    ...(useCursor ? {} : { skip: offset }),
   });
-  const items = await Promise.all(rows.map((n) => notificationJson(prisma, n)));
-  return paginated(res, items, total, page, limit);
+  const hasMore = rows.length > limit;
+  const pageRows = hasMore ? rows.slice(0, limit) : rows;
+  const actors = await fetchNotificationActors(prisma, pageRows.map((n) => n.actor_id));
+  const items = pageRows.map((n) => ({
+    ...n,
+    is_read: n.is_read ? 1 : 0,
+    actor: actors.get(n.actor_id || null),
+    isRead: !!n.is_read,
+  }));
+  return res.json({
+    items, total, page, limit,
+    hasMore,
+    next_cursor: hasMore && pageRows.length ? pageRows[pageRows.length - 1].id : null,
+  });
 }));
 
 // GET /notifications/preferences — notification prefs from user_settings.

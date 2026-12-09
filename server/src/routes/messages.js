@@ -179,6 +179,193 @@ async function messageJson(db, msg, viewerId) {
   };
 }
 
+/**
+ * Batched messageJson for a page of messages (~8 queries total vs
+ * ~6/message). Call/shared-post payloads stay per-message (rare kinds,
+ * own visibility rules); everything else is grouped.
+ */
+async function messageJsons(db, msgs, viewerId) {
+  if (!msgs.length) return [];
+  const ids = msgs.map((m) => m.id);
+  const senderIds = [...new Set(msgs.map((m) => m.sender_id))];
+  const replyIds = [...new Set(msgs.map((m) => m.reply_to_id).filter(Boolean))];
+  const [grouped, myRows, readByRows, reactionRows, senders, replyTargets] = await Promise.all([
+    db.messageReaction.groupBy({
+      by: ['message_id', 'type'], where: { message_id: { in: ids } }, _count: { _all: true },
+    }),
+    db.messageReaction.findMany({
+      where: { message_id: { in: ids }, user_id: viewerId }, select: { message_id: true, type: true },
+    }),
+    db.messageRead.findMany({
+      where: { message_id: { in: ids } }, select: { message_id: true, user_id: true, read_at: true },
+    }),
+    db.messageReaction.findMany({
+      where: { message_id: { in: ids } }, select: { message_id: true, user_id: true, type: true },
+      orderBy: { id: 'asc' },
+    }),
+    db.user.findMany({
+      where: { id: { in: senderIds } },
+      select: { id: true, username: true, display_name: true, avatar_url: true, is_verified: true },
+    }).catch(() => []),
+    replyIds.length
+      ? db.message.findMany({
+        where: { id: { in: replyIds } },
+        select: { id: true, body: true, media_kind: true, sender_id: true, deleted_at: true },
+      })
+      : Promise.resolve([]),
+  ]);
+  // Reaction-user summaries may need authors not in senderIds: one more
+  // batched lookup only when required.
+  const userById = new Map(senders.map((u) => [u.id, u]));
+  const missingAuthors = [...new Set([
+    ...reactionRows.map((r) => r.user_id),
+    ...replyTargets.map((t) => t.sender_id),
+  ])].filter((id) => !userById.has(id));
+  if (missingAuthors.length) {
+    const extra = await db.user.findMany({
+      where: { id: { in: missingAuthors } },
+      select: { id: true, username: true, display_name: true, avatar_url: true, is_verified: true },
+    });
+    for (const u of extra) userById.set(u.id, u);
+  }
+  const byMsg = (rows) => {
+    const m = new Map();
+    for (const r of rows) {
+      if (!m.has(r.message_id)) m.set(r.message_id, []);
+      m.get(r.message_id).push(r);
+    }
+    return m;
+  };
+  const groupedBy = byMsg(grouped); const myBy = byMsg(myRows);
+  const readByMsg = byMsg(readByRows); const reactionsBy = byMsg(reactionRows);
+  const replyById = new Map(replyTargets.map((t) => [t.id, t]));
+  const out = [];
+  for (const msg of msgs) {
+    let call = null;
+    if (msg.kind === 'call' && msg.call_id) {
+      const row = await db.call.findUnique({ where: { id: msg.call_id } });
+      if (row) call = await require('../services/calls').serializeCall(db, row, viewerId);
+    }
+    let replyTo = null;
+    if (msg.reply_to_id && replyById.has(msg.reply_to_id)) {
+      const target = replyById.get(msg.reply_to_id);
+      replyTo = {
+        id: target.id,
+        body: target.deleted_at ? null : target.body,
+        media_kind: target.media_kind,
+        sender: userById.get(target.sender_id) || null,
+      };
+    }
+    const sharedPost = msg.kind === 'post_share' && msg.shared_post_id && !msg.deleted_at
+      ? await sharedPostJson(db, msg.shared_post_id, viewerId)
+      : null;
+    const g = groupedBy.get(msg.id) || [];
+    out.push({
+      kind: msg.kind || 'text',
+      call,
+      replyTo,
+      shared_post: sharedPost,
+      ...msg,
+      sender: userById.get(msg.sender_id) || null,
+      reactions: g.map((r) => ({ type: r.type, c: r._count._all, count: r._count._all })),
+      reactionUsers: g.length
+        ? (reactionsBy.get(msg.id) || []).map((r) => ({
+          user_id: r.user_id, type: r.type, user: userById.get(r.user_id) || null,
+        }))
+        : [],
+      myReactions: (myBy.get(msg.id) || []).map((r) => r.type),
+      readBy: (readByMsg.get(msg.id) || []).map((r) => ({ user_id: r.user_id, read_at: r.read_at })),
+      deleted: !!msg.deleted_at,
+      body: msg.deleted_at ? null : msg.body,
+      mediaUrl: msg.deleted_at ? null : msg.media_url,
+    });
+  }
+  return out;
+}
+
+/**
+ * Batched conversationJson for the conversations list: members, last
+ * message, unread counts, presence visibility + cross-instance online
+ * set in ~7 queries for the whole page (was ~6/conversation,
+ * sequentially).
+ */
+async function conversationJsons(db, convs, viewerId) {
+  if (!convs.length) return [];
+  const convIds = convs.map((c) => c.id);
+  const [memberRows, lastRows, unreadRows] = await Promise.all([
+    db.conversationMember.findMany({
+      where: { conversation_id: { in: convIds } },
+      include: {
+        user: { select: { username: true, display_name: true, avatar_url: true, is_verified: true, last_seen_at: true } },
+      },
+      orderBy: { id: 'asc' },
+    }),
+    // Latest non-deleted message per conversation via DISTINCT ON
+    // semantics (Prisma distinct + orderBy).
+    db.message.findMany({
+      where: { conversation_id: { in: convIds }, deleted_at: null },
+      orderBy: [{ conversation_id: 'asc' }, { created_at: 'desc' }, { id: 'desc' }],
+      distinct: ['conversation_id'],
+    }),
+    db.message.groupBy({
+      by: ['conversation_id'],
+      where: {
+        conversation_id: { in: convIds },
+        sender_id: { not: viewerId },
+        deleted_at: null,
+        reads: { none: { user_id: viewerId } },
+      },
+      _count: { _all: true },
+    }),
+  ]);
+  const membersByConv = new Map();
+  for (const m of memberRows) {
+    if (!membersByConv.has(m.conversation_id)) membersByConv.set(m.conversation_id, []);
+    membersByConv.get(m.conversation_id).push(m);
+  }
+  const allMemberIds = [...new Set(memberRows.map((m) => m.user_id))];
+  const [visible, online] = await Promise.all([
+    presence.visibilityFor(db, allMemberIds),
+    presence.onlineSet(allMemberIds),
+  ]);
+  const lastByConv = new Map(lastRows.map((m) => [m.conversation_id, m]));
+  const unreadByConv = new Map(unreadRows.map((r) => [r.conversation_id, r._count._all]));
+  const lastJsonByConv = new Map();
+  const lastMsgs = convs.map((c) => lastByConv.get(c.id)).filter(Boolean);
+  const lastJsons = await messageJsons(db, lastMsgs, viewerId);
+  lastMsgs.forEach((m, i) => lastJsonByConv.set(m.conversation_id, lastJsons[i]));
+  return convs.map((conv) => {
+    const members = membersByConv.get(conv.id) || [];
+    const me = members.find((m) => m.user_id === viewerId) || {};
+    const memberJson = members.map((m) => {
+      const p = presence.presenceFor(
+        { id: m.user_id, last_seen_at: m.user.last_seen_at }, viewerId, visible(m.user_id), online.has(m.user_id)
+      );
+      return {
+        userId: m.user_id, username: m.user.username, displayName: m.user.display_name,
+        avatarUrl: m.user.avatar_url, isVerified: !!m.user.is_verified, role: m.role,
+        online: p.online, lastSeenAt: p.last_seen_at,
+        id: m.user_id, display_name: m.user.display_name,
+        avatar_url: m.user.avatar_url, is_verified: !!m.user.is_verified,
+        last_seen_at: p.last_seen_at,
+      };
+    });
+    const lastMessage = lastJsonByConv.get(conv.id) || null;
+    const unread = unreadByConv.get(conv.id) || 0;
+    return {
+      ...conv,
+      members: memberJson,
+      other_user: conv.type === 'direct' ? (memberJson.find((m) => m.id !== viewerId) || null) : null,
+      lastMessage,
+      last_message: lastMessage,
+      unreadCount: unread,
+      unread_count: unread,
+      muted: !!me.muted, archived: !!me.archived, pinned: !!me.pinned,
+      lastReadAt: me.last_read_at || null,
+    };
+  });
+}
+
 // GET /conversations/unread-count — total unread messages across all of
 // the viewer's conversations (drives the Messages nav dot/badge).
 // Must be registered before GET /:id.
@@ -209,10 +396,7 @@ router.get('/', asyncHandler(async (req, res) => {
     take: limit,
     skip: offset,
   });
-  const items = [];
-  for (const mr of memberRows) {
-    items.push(await conversationJson(db, mr.conversation, req.user.id));
-  }
+  const items = await conversationJsons(db, memberRows.map((mr) => mr.conversation), req.user.id);
   return paginated(res, items, total, page, limit);
 }));
 
@@ -352,8 +536,7 @@ router.get('/:id/messages', asyncHandler(async (req, res) => {
         skip: descOffset,
       })
     : [];
-  const items = [];
-  for (const m of rows) items.push(await messageJson(db, m, req.user.id));
+  const items = await messageJsons(db, rows, req.user.id);
   return paginated(res, items, total, page, limit);
 }));
 

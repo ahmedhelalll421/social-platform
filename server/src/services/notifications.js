@@ -69,6 +69,25 @@ async function fetchNotificationActor(prisma, actorId) {
   return resolveNotificationActor(actorId, user);
 }
 
+/** Batched fetchNotificationActor for a page: 1 query, Map actorId->actor. */
+async function fetchNotificationActors(prisma, actorIds) {
+  const ids = [...new Set(actorIds.filter(Boolean))];
+  const users = ids.length
+    ? await prisma.user.findMany({
+      where: { id: { in: ids } },
+      select: {
+        id: true, username: true, display_name: true, avatar_url: true,
+        is_verified: true, deleted_at: true,
+      },
+    }).catch(() => [])
+    : [];
+  const byId = new Map(users.map((u) => [u.id, u]));
+  const out = new Map();
+  for (const id of ids) out.set(id, resolveNotificationActor(id, byId.get(id) || null));
+  out.set(null, resolveNotificationActor(null, null));
+  return out;
+}
+
 // Push is fire-and-forget and lazily required so a missing VAPID config
 // (or a test env without the table) can never break notification creation.
 function pushUrlFor(entityType, entityId, type) {
@@ -260,6 +279,7 @@ module.exports = {
   DELETED_ACTOR,
   resolveNotificationActor,
   fetchNotificationActor,
+  fetchNotificationActors,
   createNotification,
   getUnreadCount,
   preferenceAllows,

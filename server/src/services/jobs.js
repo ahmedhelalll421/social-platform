@@ -9,6 +9,10 @@
 //   - 'transcode-media'     — {mediaId}   -> services/transcode.js
 //   - 'transcode-story'     — {storyId}   -> services/transcode.js
 //   - 'transcode-message'   — {messageId} -> services/transcode.js
+//   - 'send-email'          — {to, subject, text} -> services/mail.js
+//                             (SMTP latency/retries off the request path;
+//                             verification codes stay valid 15 min, well
+//                             beyond queue delay + retry backoff)
 //
 // When REDIS_URL is unset the queue is unavailable and enqueueJob() falls
 // back to running the work inline (direct function call, fire-and-forget
@@ -65,6 +69,10 @@ function runInline(type, data) {
         entityId: data.entityId,
         body: data.body,
       })).catch((e) => console.error('[jobs] inline notification-fanout failed:', e.message));
+    } else if (type === 'send-email') {
+      const { sendMailDirect } = require('./mail');
+      Promise.resolve(sendMailDirect(data))
+        .catch((e) => console.error('[jobs] inline send-email failed:', e.message));
     } else if (type === 'story-expiry') {
       // expireStories is async (Prisma edition).
       const { getDb } = require('./_shims');
@@ -121,12 +129,21 @@ function enqueueTranscodeMessage(messageId) {
 function enqueueNotificationFanout(payload) {
   return enqueueJob('notification-fanout', payload);
 }
+function enqueueEmail(payload) {
+  return enqueueJob('send-email', payload);
+}
 function enqueueStoryExpiry() {
   return enqueueJob('story-expiry', {});
 }
 
 async function processJob(job) {
   const { name, data } = job;
+  if (name === 'send-email') {
+    const { sendMailDirect } = require('./mail');
+    const result = await sendMailDirect(data);
+    if (!result.sent && !result.stub) throw new Error(result.error || 'email send failed');
+    return result;
+  }
   if (name === 'story-expiry') {
     const { getDb } = require('./_shims');
     const { expireStories } = require('./storyJanitor');
@@ -218,6 +235,7 @@ module.exports = {
   enqueueTranscodeStory,
   enqueueTranscodeMessage,
   enqueueNotificationFanout,
+  enqueueEmail,
   enqueueStoryExpiry,
   startJobWorker,
   stopJobWorker,

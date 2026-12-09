@@ -1,7 +1,10 @@
 // Presence registry — who is online right now (Messenger green dot).
-// In-memory, multi-tab safe: a user is online while at least one of
-// their sockets is connected. Single-instance only (same limitation as
-// the rest of the socket layer until a Redis adapter is added).
+// Multi-tab safe: a user is online while at least one of their sockets
+// is connected. Local sockets are tracked in memory; when REDIS_URL is
+// set every register/unregister is also written through to a Redis set
+// (presence:user:<id>, 2 min TTL refreshed on connect) so onlineSet()
+// sees users connected to OTHER instances. isOnline() stays synchronous
+// and local (hot socket paths); list endpoints use onlineSet().
 // Privacy: user_settings.show_online_status=false hides both the green
 // dot and last-seen from everyone else.
 'use strict';
@@ -11,12 +14,43 @@ const { getDb } = require('./_shims');
 // userId -> Set<socketId>
 const socketsByUser = new Map();
 
+function redisPresence(op, userId, socketId) {
+  if (process.env.NODE_ENV === 'test') return;
+  try {
+    const { getRedisClient } = require('./redis');
+    const c = getRedisClient();
+    if (!c) return;
+    const key = `presence:user:${Number(userId)}`;
+    if (op === 'add') c.sadd(key, socketId).then(() => c.expire(key, 120)).catch(() => {});
+    else c.srem(key, socketId).catch(() => {});
+  } catch (_) { /* presence must never break sockets */ }
+}
+
+/** Set of online userIds among `userIds`, across all instances. */
+async function onlineSet(userIds) {
+  const ids = [...new Set(userIds.map(Number))];
+  const online = new Set(ids.filter((id) => isOnline(id)));
+  if (process.env.NODE_ENV === 'test') return online;
+  try {
+    const { getRedisClient } = require('./redis');
+    const c = getRedisClient();
+    if (c && ids.length) {
+      const pipe = c.pipeline();
+      for (const id of ids) pipe.scard(`presence:user:${id}`);
+      const results = await pipe.exec();
+      results.forEach(([err, count], i) => { if (!err && count > 0) online.add(ids[i]); });
+    }
+  } catch (_) { /* fall back to local view */ }
+  return online;
+}
+
 function register(userId, socketId) {
   const id = Number(userId);
   if (!socketsByUser.has(id)) socketsByUser.set(id, new Set());
   const set = socketsByUser.get(id);
   const wasOffline = set.size === 0;
   set.add(socketId);
+  redisPresence('add', id, socketId);
   return wasOffline; // true => transitioned offline -> online
 }
 
@@ -25,6 +59,7 @@ function unregister(userId, socketId) {
   const set = socketsByUser.get(id);
   if (!set) return false;
   set.delete(socketId);
+  redisPresence('rem', id, socketId);
   if (set.size === 0) {
     socketsByUser.delete(id);
     return true; // transitioned online -> offline
@@ -56,8 +91,8 @@ async function visibilityFor(db, userIds) {
  * Hidden users always look offline with no last-seen; you always see
  * your own true state.
  */
-function presenceFor(user, viewerId, visible) {
-  const online = isOnline(user.id);
+function presenceFor(user, viewerId, visible, onlineOverride) {
+  const online = onlineOverride !== undefined ? !!onlineOverride : isOnline(user.id);
   if (Number(viewerId) !== Number(user.id) && !visible) {
     return { online: false, last_seen_at: null };
   }
@@ -99,10 +134,23 @@ async function broadcastPresence(io, userId, online) {
       ...followers.map((f) => f.follower_id),
       ...partners.map((p) => p.user_id),
     ]);
-    for (const targetId of targets) io.to(`user:${targetId}`).emit('presence', payload);
+    // Fan-out cap: a celebrity with millions of followers must not turn
+    // one connect into millions of emits. Conversation partners are
+    // always included first; followers beyond the cap simply see the
+    // dot on next list load (onlineSet), not live.
+    const CAP = parseInt(process.env.PRESENCE_BROADCAST_CAP || '5000', 10);
+    const ordered = [...partners.map((x) => x.user_id), ...followers.map((f) => f.follower_id)];
+    let sent = 0;
+    for (const targetId of ordered) {
+      if (sent >= CAP) break;
+      if (!targets.has(targetId)) continue;
+      targets.delete(targetId);
+      io.to(`user:${targetId}`).emit('presence', payload);
+      sent += 1;
+    }
   } catch (e) {
     console.error('[presence] broadcast failed:', e.message);
   }
 }
 
-module.exports = { register, unregister, isOnline, visibilityFor, presenceFor, broadcastPresence };
+module.exports = { register, unregister, isOnline, onlineSet, visibilityFor, presenceFor, broadcastPresence };

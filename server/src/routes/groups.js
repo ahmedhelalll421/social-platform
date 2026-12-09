@@ -13,7 +13,7 @@ const { createNotification } = require('../services/notifications');
 // Group posts ARE real posts (Post rows with group_id) — the engagement
 // stack (reactions, comments, shares, saves, views) comes from the posts
 // router instead of a parallel mini-implementation.
-const { serializePost, createPostRecord, getPost } = require('./posts');
+const { serializePost, serializePosts, createPostRecord, getPost, getPosts } = require('./posts');
 const { upload, checkImageMagic, enforceKindLimits, persistUploads } = require('../middleware/upload');
 
 const router = express.Router();
@@ -416,7 +416,7 @@ router.get('/:id/posts', asyncHandler(async (req, res) => {
     skip: offset,
   });
   const items = [];
-  for (const p of rows) items.push(await serializePost(await getPost(p.id), req.user.id));
+  items.push(...await serializePosts((await getPosts(rows.map((p) => p.id))).filter(Boolean), req.user.id));
   return paginated(res, items, total, page, limit);
 }));
 
@@ -523,7 +523,7 @@ router.get('/:id/announcements', asyncHandler(async (req, res) => {
     skip: offset,
   });
   const items = [];
-  for (const p of rows) items.push(await serializePost(await getPost(p.id), req.user.id));
+  items.push(...await serializePosts((await getPosts(rows.map((p) => p.id))).filter(Boolean), req.user.id));
   return paginated(res, items, total, page, limit);
 }));
 

@@ -55,7 +55,7 @@ async function verifySmtpConnection() {
   return true;
 }
 
-async function sendMail({ to, subject, text }) {
+async function sendMailDirect({ to, subject, text }) {
   const tx = getTransporter();
   if (!tx) {
     if (process.env.NODE_ENV === 'production') {
@@ -113,4 +113,25 @@ async function sendLoginDeniedEmail(user, details = {}) {
   });
 }
 
-module.exports = { sendMail, sendVerificationCodeEmail, sendPasswordResetEmail, sendLoginApprovalEmail, sendLoginDeniedEmail, isMailConfigured, verifySmtpConnection };
+/**
+ * Public send: queued via BullMQ when Redis is configured (SMTP latency
+ * and retries leave the request path; signup/reset stay fast at scale),
+ * inline otherwise. Returns {queued:true,...} or the direct result.
+ * Honesty preserved: when SMTP is unconfigured in production we do NOT
+ * queue a doomed job — the direct path reports smtp-not-configured.
+ * Tests always take the direct path (mail stub log capture).
+ */
+async function sendMail(payload) {
+  if (process.env.NODE_ENV !== 'test' && process.env.REDIS_URL && isMailConfigured()) {
+    try {
+      const { enqueueEmail } = require('./jobs');
+      const r = await enqueueEmail(payload);
+      if (r.queued) return { stub: false, sent: true, queued: true };
+    } catch (e) {
+      console.error('[mail] enqueue failed, sending inline:', e.message);
+    }
+  }
+  return sendMailDirect(payload);
+}
+
+module.exports = { sendMail, sendMailDirect, sendVerificationCodeEmail, sendPasswordResetEmail, sendLoginApprovalEmail, sendLoginDeniedEmail, isMailConfigured, verifySmtpConnection };

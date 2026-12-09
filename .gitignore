@@ -39,3 +39,10 @@ node_modules
 # Neon agent skills installed by neon init (tooling, not app code)
 .agents/
 skills-lock.json
+
+# Android signing + releases — NEVER commit
+.android-signing/
+releases/
+android-twa/
+*.keystore
+*.jks

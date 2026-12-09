@@ -15,15 +15,60 @@ let ioInstance = null;
 function disconnectSessionSockets({ userId, familyIds = null, exceptFamilyId = null } = {}) {
   if (!ioInstance || !userId) return 0;
   const families = familyIds ? new Set(familyIds) : null;
+  const matches = (data) => {
+    if (!families && !exceptFamilyId) return true;
+    const fam = data && data.sessionFamilyId;
+    if (families && !families.has(fam)) return false;
+    if (exceptFamilyId && fam === exceptFamilyId) return false;
+    return true;
+  };
+  // Local sockets: synchronous (unchanged behaviour, return count).
   let disconnected = 0;
   for (const socket of ioInstance.sockets.sockets.values()) {
     if (socket.userId !== userId) continue;
-    if (families && !families.has(socket.sessionFamilyId)) continue;
-    if (exceptFamilyId && socket.sessionFamilyId === exceptFamilyId) continue;
+    if (!matches(socket)) continue;
     socket.disconnect(true);
     disconnected += 1;
   }
+  // Other instances (Redis adapter): fetchSockets() spans the cluster;
+  // sessionFamilyId rides in socket.data so remote sockets can be
+  // filtered the same way. Fire-and-forget — callers never awaited this.
+  if (ioInstance.adapter && ioInstance.adapter.constructor.name !== 'Adapter') {
+    ioInstance.in(`user:${userId}`).fetchSockets()
+      .then((sockets) => {
+        for (const remote of sockets) {
+          if (matches(remote.data)) remote.disconnect(true);
+        }
+      })
+      .catch((e) => console.error('[socket] cross-instance disconnect failed:', e.message));
+  }
   return disconnected;
+}
+
+/**
+ * Horizontal scaling: when REDIS_URL is set, attach the Socket.IO Redis
+ * adapter so rooms/emits span every app instance behind the load
+ * balancer. Without Redis the default in-memory adapter is used
+ * (single instance, unchanged behaviour). Never throws at boot.
+ */
+function attachRedisAdapter(io) {
+  if (!process.env.REDIS_URL || process.env.NODE_ENV === 'test') {
+    console.log('[socket] REDIS_URL not set — in-memory adapter (single instance only)');
+    return false;
+  }
+  try {
+    const { createAdapter } = require('@socket.io/redis-adapter');
+    const { createQueueConnection } = require('./services/redis');
+    const pubClient = createQueueConnection();
+    const subClient = pubClient.duplicate();
+    subClient.on('error', (e) => console.error('[socket] redis sub error:', e.message));
+    io.adapter(createAdapter(pubClient, subClient));
+    console.log('[socket] Redis adapter attached — multi-instance realtime enabled');
+    return true;
+  } catch (e) {
+    console.error('[socket] Redis adapter failed, staying in-memory:', e.message);
+    return false;
+  }
 }
 
 /**
@@ -43,6 +88,7 @@ function initSocket(server) {
     },
   });
   ioInstance = io;
+  attachRedisAdapter(io);
 
   io.use(async (socket, next) => {
     const query = socket.handshake.query || {};
@@ -57,6 +103,9 @@ function initSocket(server) {
       socket.user = user;
       socket.sessionId = session.id;
       socket.sessionFamilyId = session.family_id || `legacy-${session.id}`;
+      // socket.data is what fetchSockets() exposes across instances.
+      socket.data.userId = user.id;
+      socket.data.sessionFamilyId = socket.sessionFamilyId;
       return next();
     } catch (err) {
       return next(new Error('Invalid, expired or revoked token'));

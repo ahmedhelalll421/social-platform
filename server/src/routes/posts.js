@@ -134,6 +134,117 @@ async function serializePost(row, viewerId, depth = 0) {
   return out;
 }
 
+/** Batched getPost for a page of ids (1 query), order preserved. */
+async function getPosts(ids) {
+  if (!ids.length) return [];
+  const rows = await prisma.post.findMany({
+    where: { id: { in: ids } },
+    include: { _count: { select: { likes: true, comments: true, shares: true } } },
+  });
+  const byId = new Map(rows.map((r) => {
+    const { _count, ...rest } = r;
+    return [r.id, { ...rest, like_count: _count.likes, comment_count: _count.comments, share_count: _count.shares }];
+  }));
+  return ids.map((id) => byId.get(id) || null);
+}
+
+/**
+ * Batched serializePost for list endpoints (feed, groups, profile…).
+ * serializePost costs ~9 queries PER post (author, media, reactions,
+ * sound+creator+usage, viewer like/save/reaction/repost/follow) — a
+ * 20-post feed page was ~180 queries. This does the same work in ~10
+ * queries total regardless of page size. Output shape is identical.
+ * Rows must already carry like_count/comment_count/share_count
+ * (getPost/getPosts/feed include provide them).
+ */
+async function serializePosts(rows, viewerId) {
+  const posts = rows.filter(Boolean);
+  if (!posts.length) return [];
+  const ids = posts.map((r) => r.id);
+  const authorIds = [...new Set(posts.map((r) => r.user_id))];
+  const repostIds = [...new Set(posts.map((r) => r.repost_of_id).filter(Boolean))];
+  const [authors, media, reactionRows, sounds, liked, saved, myReactions, myReposts, following] =
+    await Promise.all([
+      prisma.user.findMany({
+        where: { id: { in: authorIds } },
+        select: { id: true, username: true, display_name: true, avatar_url: true, is_verified: true },
+      }),
+      prisma.media.findMany({
+        where: { post_id: { in: ids } },
+        select: { id: true, post_id: true, kind: true, url: true, mime: true, size: true, width: true, height: true, duration: true, thumbnail_url: true },
+        orderBy: { id: 'asc' },
+      }),
+      prisma.reaction.groupBy({
+        by: ['post_id', 'type'], where: { post_id: { in: ids } }, _count: { _all: true },
+      }),
+      soundsSvc.soundsForPosts(posts),
+      viewerId
+        ? prisma.like.findMany({ where: { user_id: viewerId, post_id: { in: ids } }, select: { post_id: true } })
+        : Promise.resolve([]),
+      viewerId
+        ? prisma.savedPost.findMany({ where: { user_id: viewerId, post_id: { in: ids } }, select: { post_id: true } })
+        : Promise.resolve([]),
+      viewerId
+        ? prisma.reaction.findMany({ where: { user_id: viewerId, post_id: { in: ids } }, select: { post_id: true, type: true } })
+        : Promise.resolve([]),
+      viewerId
+        ? prisma.post.findMany({ where: { user_id: viewerId, repost_of_id: { in: ids } }, select: { repost_of_id: true } })
+        : Promise.resolve([]),
+      viewerId
+        ? prisma.follow.findMany({ where: { follower_id: viewerId, following_id: { in: authorIds } }, select: { following_id: true } })
+        : Promise.resolve([]),
+    ]);
+  const authorById = new Map(authors.map((a) => [a.id, a]));
+  const mediaByPost = new Map();
+  for (const m of media) {
+    const { post_id, ...rest } = m;
+    if (!mediaByPost.has(post_id)) mediaByPost.set(post_id, []);
+    mediaByPost.get(post_id).push(rest);
+  }
+  const reactionsByPost = new Map();
+  for (const r of reactionRows) {
+    if (!reactionsByPost.has(r.post_id)) reactionsByPost.set(r.post_id, {});
+    reactionsByPost.get(r.post_id)[r.type] = r._count._all;
+  }
+  const likedSet = new Set(liked.map((x) => x.post_id));
+  const savedSet = new Set(saved.map((x) => x.post_id));
+  const myReactionByPost = new Map(myReactions.map((x) => [x.post_id, x.type]));
+  const myRepostSet = new Set(myReposts.map((x) => x.repost_of_id));
+  const followingSet = new Set(following.map((x) => x.following_id));
+
+  // Nested originals for reposts, themselves batch-serialized (1 level).
+  let repostedById = new Map();
+  if (repostIds.length) {
+    const origRows = (await getPosts(repostIds)).filter(Boolean);
+    const visible = [];
+    for (const orig of origRows) {
+      // canView is per-post (group/private rules); reposts are a small
+      // subset of any page, so this stays bounded.
+      if (await canView(orig, viewerId)) visible.push(orig);
+    }
+    const serialized = await serializePosts(visible, viewerId);
+    repostedById = new Map(serialized.map((x) => [x.id, x]));
+  }
+
+  return posts.map((row) => ({
+    ...row,
+    edit_meta: soundsSvc.parseEditMeta(row),
+    sound: sounds.get(row.id) || null,
+    is_draft: !!row.is_draft,
+    author: authorSummary(authorById.get(row.user_id) || null),
+    media: mediaByPost.get(row.id) || [],
+    reactions: reactionsByPost.get(row.id) || {},
+    liked: likedSet.has(row.id),
+    is_liked: likedSet.has(row.id),
+    saved: savedSet.has(row.id),
+    is_saved: savedSet.has(row.id),
+    is_following: viewerId && viewerId !== row.user_id ? followingSet.has(row.user_id) : false,
+    my_reaction: myReactionByPost.get(row.id) || null,
+    reposted: row.repost_of_id ? (repostedById.get(row.repost_of_id) || null) : null,
+    my_repost: myRepostSet.has(row.id),
+  }));
+}
+
 /** Visibility: can `viewerId` see this post? */
 async function canView(post, viewerId) {
   if (!post) return false;
@@ -504,17 +615,16 @@ router.get('/feed', optionalAuth, validateQuery(feedQuerySchema), async (req, re
       pageRows = page.map((r) => r.post);
       recommendations = new Map(page.map((r) => [r.post.id, { score: r.score, reasons: r.reasons }]));
     }
-    const items = await Promise.all(
-      pageRows.map(async (p) => {
+    const items = await serializePosts(
+      pageRows.map((p) => {
         const { _count, hashtags, ...rest } = p;
-        const item = await serializePost(
-          { ...rest, like_count: _count.likes, comment_count: _count.comments, share_count: _count.shares },
-          viewerId
-        );
-        if (item && recommendations.has(p.id)) item.recommendation = recommendations.get(p.id);
-        return item;
-      })
+        return { ...rest, like_count: _count.likes, comment_count: _count.comments, share_count: _count.shares };
+      }),
+      viewerId
     );
+    for (const item of items) {
+      if (item && recommendations.has(item.id)) item.recommendation = recommendations.get(item.id);
+    }
     res.json({ ...pageResponse(items, total, pg), tab });
   } catch (err) {
     next(err);
@@ -1136,6 +1246,8 @@ module.exports.commentsRouter = commentsRouter;
 // so the groups routes serialize/create through these helpers instead of
 // duplicating the whole engagement stack.
 module.exports.serializePost = serializePost;
+module.exports.serializePosts = serializePosts;
+module.exports.getPosts = getPosts;
 module.exports.createPostRecord = createPostRecord;
 module.exports.canView = canView;
 module.exports.getPost = getPost;

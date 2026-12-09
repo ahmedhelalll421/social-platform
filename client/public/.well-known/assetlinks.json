@@ -1,1 +1,1 @@
-[{"relation":["delegate_permission/common.handle_all_urls"],"target":{"namespace":"android_app","package_name":"REPLACE_WITH_PACKAGE_NAME","sha256_cert_fingerprints":["REPLACE_WITH_SIGNING_CERT_SHA256_FINGERPRINT"]}}]
+[{"relation":["delegate_permission/common.handle_all_urls"],"target":{"namespace":"android_app","package_name":"com.ahmedhelal.social","sha256_cert_fingerprints":["14:F9:92:CE:42:DF:BA:DD:89:AC:55:19:F1:FC:E5:6C:11:29:A5:27:17:56:80:13:E9:93:5A:AB:7D:C7:2C:DE"]}}]

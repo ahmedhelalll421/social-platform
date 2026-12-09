@@ -86,6 +86,42 @@ async function serializeSound(sound, usageCount, extra = {}) {
   };
 }
 
+/** Batched soundForPost for a page of posts: 3 queries total, not 3/post. */
+async function soundsForPosts(posts) {
+  const out = new Map();
+  const soundIds = [...new Set(posts.map((x) => x.sound_id).filter(Boolean))];
+  if (!soundIds.length) return out;
+  const sounds = await prisma.sound.findMany({ where: { id: { in: soundIds } } });
+  const creatorIds = [...new Set(sounds.map((x) => x.creator_id).filter(Boolean))];
+  const [creators, usageRows] = await Promise.all([
+    creatorIds.length
+      ? prisma.user.findMany({
+        where: { id: { in: creatorIds } },
+        select: { id: true, username: true, display_name: true, avatar_url: true, is_verified: true },
+      })
+      : Promise.resolve([]),
+    prisma.post.groupBy({
+      by: ['sound_id'], where: { sound_id: { in: soundIds }, is_draft: false }, _count: { _all: true },
+    }),
+  ]);
+  const creatorById = new Map(creators.map((c) => [c.id, c]));
+  const usageById = new Map(usageRows.map((r) => [r.sound_id, r._count._all]));
+  const byId = new Map();
+  for (const sound of sounds) {
+    byId.set(sound.id, await serializeSound(
+      { ...sound, creator: creatorById.get(sound.creator_id) || null },
+      usageById.get(sound.id) || 0
+    ));
+  }
+  for (const post of posts) {
+    const base = post.sound_id ? byId.get(post.sound_id) : null;
+    out.set(post.id, base
+      ? { ...base, is_original_for_post: base.source_post_id === post.id }
+      : null);
+  }
+  return out;
+}
+
 /** Sound identity block embedded in a post/reel payload (or null). */
 async function soundForPost(post) {
   if (!post || !post.sound_id) return null;
@@ -232,6 +268,7 @@ module.exports = {
   coverUrlFor,
   serializeSound,
   soundForPost,
+  soundsForPosts,
   ensureOriginalSound,
   sanitizeEditMeta,
   parseEditMeta,

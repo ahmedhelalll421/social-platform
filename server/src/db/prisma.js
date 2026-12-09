@@ -30,13 +30,47 @@ if (!process.env.PRISMA_QUERY_ENGINE_LIBRARY && fs.existsSync(QUERY_ENGINE_LIB))
   process.env.PRISMA_QUERY_ENGINE_LIBRARY = QUERY_ENGINE_LIB;
 }
 
+/**
+ * Connection pooling (millions-of-users readiness):
+ *  - Point DATABASE_URL at Neon's POOLED endpoint (host contains
+ *    "-pooler") in production; PgBouncer then multiplexes many app
+ *    instances onto few Postgres connections. Migrations must use the
+ *    DIRECT endpoint — set DIRECT_URL for `prisma migrate deploy`
+ *    (see docs/SCALING.md); the runtime client never migrates.
+ *  - connection_limit is per instance: total DB connections ≈
+ *    instances × DB_CONNECTION_LIMIT. Default 10 suits a small paid
+ *    instance; raise with instance size, keep the product under the
+ *    Neon plan's connection ceiling.
+ *  - pgbouncer=true is auto-added for -pooler hosts (Prisma needs it:
+ *    disables prepared statements PgBouncer transaction mode can't do).
+ * Existing params in DATABASE_URL always win.
+ */
+function pooledDatabaseUrl(raw) {
+  if (!raw) return raw;
+  try {
+    const url = new URL(raw);
+    if (!url.searchParams.has('connection_limit')) {
+      url.searchParams.set('connection_limit', process.env.DB_CONNECTION_LIMIT || '10');
+    }
+    if (!url.searchParams.has('pool_timeout')) {
+      url.searchParams.set('pool_timeout', process.env.DB_POOL_TIMEOUT || '20');
+    }
+    if (url.hostname.includes('-pooler') && !url.searchParams.has('pgbouncer')) {
+      url.searchParams.set('pgbouncer', 'true');
+    }
+    return url.toString();
+  } catch (_) {
+    return raw; // never break boot over URL parsing
+  }
+}
+
 const prisma =
   globalThis.__socialPrisma ||
   new PrismaClient({
-    log:
-      process.env.NODE_ENV === 'development'
-        ? [{ emit: 'event', level: 'error' }]
-        : [{ emit: 'event', level: 'error' }],
+    ...(process.env.DATABASE_URL
+      ? { datasources: { db: { url: pooledDatabaseUrl(process.env.DATABASE_URL) } } }
+      : {}),
+    log: [{ emit: 'event', level: 'error' }],
   });
 
 if (process.env.NODE_ENV !== 'production') {

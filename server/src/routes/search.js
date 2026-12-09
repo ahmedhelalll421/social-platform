@@ -16,7 +16,7 @@
 const express = require('express');
 const {
   getDb, fail, asyncHandler, pagination, paginated,
-  requireAuth, canViewPost, authorSummary, postCounts,
+  requireAuth, canViewPost, canViewPosts, authorSummary, postCounts,
 } = require('../services/_shims');
 
 const { cacheGet, cacheSet, trendingSearchKey } = require('../services/cache');
@@ -60,6 +60,75 @@ async function postJson(db, post, viewerId) {
     liked: !!myLike,
     my_reaction: myReaction ? myReaction.type : null,
   };
+}
+
+/** Batched postJson for list endpoints: ~9 queries per page, not ~7/post. */
+async function postJsons(db, posts, viewerId) {
+  if (!posts.length) return [];
+  const ids = posts.map((x) => x.id);
+  const authorIds = [...new Set(posts.map((x) => x.user_id))];
+  const groupCount = (model) => model.groupBy({
+    by: ['post_id'], where: { post_id: { in: ids } }, _count: { _all: true },
+  });
+  const [media, tagRows, authors, likeCounts, commentCounts, shareCounts, viewCounts, reactionRows, myLikes, myReactions] =
+    await Promise.all([
+      db.media.findMany({ where: { post_id: { in: ids } }, orderBy: { id: 'asc' } }),
+      db.postHashtag.findMany({ where: { post_id: { in: ids } }, select: { post_id: true, hashtag: true } }),
+      db.user.findMany({
+        where: { id: { in: authorIds } },
+        select: { id: true, username: true, display_name: true, avatar_url: true, is_verified: true },
+      }),
+      groupCount(db.like), groupCount(db.comment), groupCount(db.share), groupCount(db.postView),
+      db.reaction.groupBy({
+        by: ['post_id', 'type'], where: { post_id: { in: ids } }, _count: { _all: true },
+      }),
+      viewerId
+        ? db.like.findMany({ where: { user_id: viewerId, post_id: { in: ids } }, select: { post_id: true } })
+        : Promise.resolve([]),
+      viewerId
+        ? db.reaction.findMany({ where: { user_id: viewerId, post_id: { in: ids } }, select: { post_id: true, type: true } })
+        : Promise.resolve([]),
+    ]);
+  const byPost = (rows) => {
+    const m = new Map();
+    for (const r of rows) {
+      if (!m.has(r.post_id)) m.set(r.post_id, []);
+      m.get(r.post_id).push(r);
+    }
+    return m;
+  };
+  const countMap = (rows) => new Map(rows.map((r) => [r.post_id, r._count._all]));
+  const mediaBy = byPost(media); const tagsBy = byPost(tagRows); const reactionsBy = byPost(reactionRows);
+  const authorById = new Map(authors.map((a) => [a.id, a]));
+  const likes = countMap(likeCounts); const comments = countMap(commentCounts);
+  const shares = countMap(shareCounts); const views = countMap(viewCounts);
+  const myLikeSet = new Set(myLikes.map((x) => x.post_id));
+  const myReactionBy = new Map(myReactions.map((x) => [x.post_id, x.type]));
+  return posts.map((post) => {
+    const { _count, ...rest } = post;
+    const counts = {
+      likes: likes.get(post.id) || 0,
+      comments: comments.get(post.id) || 0,
+      shares: shares.get(post.id) || 0,
+      views: views.get(post.id) || 0,
+    };
+    return {
+      ...rest,
+      is_draft: post.is_draft ? 1 : 0,
+      author: authorById.get(post.user_id) || null,
+      media: mediaBy.get(post.id) || [],
+      hashtags: (tagsBy.get(post.id) || []).map((r) => r.hashtag),
+      counts,
+      like_count: counts.likes,
+      comment_count: counts.comments,
+      share_count: counts.shares,
+      view_count: post.view_count ?? counts.views,
+      reactions: (reactionsBy.get(post.id) || []).reduce((acc, r) => ({ ...acc, [r.type]: r._count._all }), {}),
+      is_liked: myLikeSet.has(post.id),
+      liked: myLikeSet.has(post.id),
+      my_reaction: myReactionBy.get(post.id) || null,
+    };
+  });
 }
 
 async function searchUsers(db, q, limit, offset) {
@@ -109,9 +178,9 @@ async function searchPosts(db, viewerId, q, limit, offset, videoOnly) {
     take: limit,
     skip: offset,
   });
-  const checks = await Promise.all(rows.map((p) => canViewPost(db, p, viewerId)));
+  const checks = await canViewPosts(db, rows, viewerId);
   const visible = rows.filter((_, i) => checks[i]);
-  const items = await Promise.all(visible.map((p) => postJson(db, p, viewerId)));
+  const items = await postJsons(db, visible, viewerId);
   return { items, total: visible.length, approximateTotal: total };
 }
 
@@ -139,12 +208,18 @@ async function searchGroups(db, viewerId, q, limit, offset) {
     take: limit,
     skip: offset,
   });
-  const items = await Promise.all(rows.map(async (g) => {
-    const memberCount = await db.groupMember.count({
-      where: { group_id: g.id, status: 'active' },
-    });
+  const memberRows = rows.length
+    ? await db.groupMember.groupBy({
+      by: ['group_id'],
+      where: { group_id: { in: rows.map((g) => g.id) }, status: 'active' },
+      _count: { _all: true },
+    })
+    : [];
+  const memberByGroup = new Map(memberRows.map((r) => [r.group_id, r._count._all]));
+  const items = rows.map((g) => {
+    const memberCount = memberByGroup.get(g.id) || 0;
     return { ...g, memberCount, member_count: memberCount };
-  }));
+  });
   return { items, total };
 }
 
@@ -320,14 +395,9 @@ async function exploreHandler(req, res) {
   const scored = rows
     .map((p) => ({ p, engagement: p._count.likes + p._count.comments + p._count.shares + (p.view_count || 0) }))
     .sort((a, b) => b.engagement - a.engagement || new Date(b.p.created_at) - new Date(a.p.created_at));
-  const visible = [];
-  for (const { p } of scored) {
-    if (await canViewPost(db, p, req.user.id)) visible.push(p);
-  }
-  const items = [];
-  for (const p of visible.slice(offset, offset + limit)) {
-    items.push(await postJson(db, p, req.user.id));
-  }
+  const checks = await canViewPosts(db, scored.map(({ p }) => p), req.user.id);
+  const visible = scored.filter((_, i) => checks[i]).map(({ p }) => p);
+  const items = await postJsons(db, visible.slice(offset, offset + limit), req.user.id);
   return paginated(res, items, total, page, limit);
 }
 router.get('/explore', asyncHandler(exploreHandler));
@@ -347,12 +417,10 @@ async function hashtagHandler(req, res) {
     take: limit,
     skip: offset,
   });
-  const visible = [];
-  for (const r of rows) {
-    if (r.post && (await canViewPost(db, r.post, req.user.id))) visible.push(r.post);
-  }
-  const items = [];
-  for (const p of visible) items.push(await postJson(db, p, req.user.id));
+  const candidates = rows.map((r) => r.post).filter(Boolean);
+  const checks = await canViewPosts(db, candidates, req.user.id);
+  const visible = candidates.filter((_, i) => checks[i]);
+  const items = await postJsons(db, visible, req.user.id);
   return paginated(res, items, total, page, limit);
 }
 router.get('/hashtags/:tag', asyncHandler(hashtagHandler));
