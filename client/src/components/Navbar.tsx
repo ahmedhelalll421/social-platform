@@ -8,9 +8,10 @@ import { onSocket } from '../lib/socket'
 import { useToast } from '../context/ToastContext'
 import { Avatar } from './ui'
 import {
-  IconBell, IconBookmark, IconChat, IconCompass, IconFilm, IconHome, IconLogout, IconMoon,
+  IconBell, IconBookmark, IconChat, IconCompass, IconFilm, IconHome, IconLive, IconLogout, IconMoon,
   IconPlus, IconSearch, IconSettings, IconShield, IconSun, IconUsers, IconWallet, Logo,
 } from './icons'
+import { useLives } from './LiveBits'
 
 const NAV = [
   { to: '/', label: 'Home', Icon: IconHome },
@@ -19,6 +20,7 @@ const NAV = [
   { to: '/messages', label: 'Messages', Icon: IconChat },
   { to: '/bookmarks', label: 'Bookmarks', Icon: IconBookmark },
   { to: '/reels', label: 'Reels', Icon: IconFilm },
+  { to: '/live', label: 'Live', Icon: IconLive },
   { to: '/groups', label: 'Groups', Icon: IconUsers },
   { to: '/earn', label: 'Earn', Icon: IconWallet },
 ]
@@ -43,6 +45,8 @@ export default function Navbar() {
   const location = useLocation()
   const onSavedTab = location.pathname === `/profile/${user?.username}` && new URLSearchParams(location.search).get('tab') === 'saved'
   const { toast } = useToast()
+  const { lives } = useLives(60_000)
+  const liveCount = lives.length
 
   useEffect(() => {
     if (!user) return
@@ -151,10 +155,16 @@ export default function Navbar() {
                 aria-label={hasUnreadMsg ? `${label}, ${msgUnread} unread` : label}
                 className={({ isActive }) => `${navItem({ isActive: to === '/bookmarks' ? onSavedTab : isActive })} ${hasUnreadMsg && !isActive ? '!font-bold !text-brand-600 dark:!text-brand-400' : ''}`}>
                 <span className="relative shrink-0">
-                  <Icon size={24} />
+                  <Icon size={24} className={to === '/live' && liveCount > 0 ? 'text-rose-500' : undefined} />
                   {hasUnreadMsg && <span className="absolute -right-1 -top-1 h-2.5 w-2.5 animate-pop-in rounded-full bg-brand-500 ring-2 ring-surface dark:ring-zinc-950" />}
+                  {to === '/live' && liveCount > 0 && <span className="absolute -right-1 -top-1 h-2.5 w-2.5 animate-live-dot rounded-full bg-rose-500 ring-2 ring-surface dark:ring-zinc-950" />}
                 </span>
                 <span className="text-xl">{label}</span>
+                {to === '/live' && liveCount > 0 && (
+                  <span className="ml-auto rounded-md bg-rose-500 px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-white">
+                    {liveCount} live
+                  </span>
+                )}
                 {to === '/notifications' && badge}
                 {hasUnreadMsg && (
                   <span className="badge-count ml-auto animate-pop-in">
@@ -220,6 +230,13 @@ export default function Navbar() {
           {/* Uniform circular icon buttons: same 40px hit area, 20px icon,
               subtle surface, brand-tinted active state. */}
           <div className="ml-auto flex items-center gap-0.5">
+            <NavLink to="/live" aria-label={liveCount > 0 ? `Live — ${liveCount} live now` : 'Live'} title="Live"
+              className={({ isActive }) => `${topBarBtn({ isActive })} relative`}>
+              <IconLive size={22} className={liveCount > 0 ? 'text-rose-500' : undefined} />
+              {liveCount > 0 && (
+                <span className="absolute right-1 top-1 h-2 w-2 animate-live-dot rounded-full bg-rose-500 ring-2 ring-surface dark:ring-zinc-950" />
+              )}
+            </NavLink>
             <NavLink to="/search" aria-label="Search" title="Search" className={topBarBtn}>
               <IconSearch size={22} />
             </NavLink>

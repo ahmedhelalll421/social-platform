@@ -6,7 +6,7 @@ import { useToast } from '../context/ToastContext'
 import { compressImage } from '../lib/image'
 import ComposerForm from '../components/ComposerForm'
 import { useMentionAutocomplete } from '../components/MentionAutocomplete'
-import { IconClapperboard, IconImage, IconMic, IconPenSquare, IconStory } from '../components/icons'
+import { IconClapperboard, IconImage, IconLive, IconMic, IconPenSquare, IconStory } from '../components/icons'
 
 /**
  * /create — post mode renders the Facebook-style ComposerForm (audience,
@@ -74,29 +74,30 @@ export default function Create() {
     } finally { setBusy(false) }
   }
 
-  const activeIndex = storyMode ? 2 : 0
+  const activeIndex = storyMode ? 3 : 0
   const tabClass = (active: boolean) =>
     `relative z-10 flex min-h-11 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-2 text-sm font-bold transition-colors duration-200 active:scale-[0.97] ${
       active ? 'text-white' : 'text-ink-2 hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-100'
     }`
   const createTabs = (
-    <nav aria-label="Create" className="relative mt-4 grid grid-cols-3 rounded-full bg-surface-2 p-1 ring-1 ring-inset ring-line dark:bg-zinc-800/80 dark:ring-zinc-700/60">
-      <span aria-hidden className="absolute inset-y-1 left-1 w-[calc((100%-0.5rem)/3)] rounded-full bg-gradient-to-b from-brand-500 to-brand-600 shadow-brand transition-transform duration-300 ease-out"
+    <nav aria-label="Create" className="relative mt-4 grid grid-cols-4 rounded-full bg-surface-2 p-1 ring-1 ring-inset ring-line dark:bg-zinc-800/80 dark:ring-zinc-700/60">
+      <span aria-hidden className="absolute inset-y-1 left-1 w-[calc((100%-0.5rem)/4)] rounded-full bg-gradient-to-b from-brand-500 to-brand-600 shadow-brand transition-transform duration-300 ease-out"
         style={{ transform: `translateX(${activeIndex * 100}%)` }} />
       <Link to="/create" aria-label="Post" aria-current={!storyMode ? 'page' : undefined} className={tabClass(!storyMode)}>
         <IconPenSquare size={18} className="shrink-0" />
         <span>Post</span>
-        <span className={`hidden text-[11px] font-semibold min-[420px]:inline ${!storyMode ? 'text-white/75' : 'text-ink-3 dark:text-zinc-500'}`}>Post</span>
       </Link>
       <Link to="/studio" aria-label="Reel studio" className={tabClass(false)}>
         <IconClapperboard size={19} className="shrink-0 text-rose-500" />
         <span>Reels</span>
-        <span className="hidden text-[11px] font-semibold text-ink-3 min-[420px]:inline dark:text-zinc-500">Studio</span>
+      </Link>
+      <Link to="/live/start" aria-label="Go live" className={tabClass(false)}>
+        <IconLive size={19} className="shrink-0 text-rose-500" />
+        <span>Live</span>
       </Link>
       <Link to="/create?story=1" aria-label="Story" aria-current={storyMode ? 'page' : undefined} className={tabClass(storyMode)}>
         <IconStory size={19} className="shrink-0" />
         <span>Story</span>
-        <span className={`hidden text-[11px] font-semibold min-[420px]:inline ${storyMode ? 'text-white/75' : 'text-ink-3 dark:text-zinc-500'}`}>Story</span>
       </Link>
     </nav>
   )

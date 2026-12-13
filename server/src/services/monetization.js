@@ -35,6 +35,23 @@ const SETTING_DEFS = {
   min_payout_piastres: { key: 'monetization_min_payout_piastres', type: 'int', def: 10000, min: 100, max: 100000000 },
   min_watch_seconds: { key: 'monetization_min_watch_seconds', type: 'int', def: 5, min: 0, max: 3600 },
   daily_qualified_cap: { key: 'monetization_daily_qualified_cap', type: 'int', def: 10000, min: 0, max: 100000000 },
+  // Ads + LIVE (13 Dec 2026). CPM default 5000 piasters = 50 EGP / 1000
+  // impressions; the context creator keeps ad_creator_share_pct of each
+  // charged impression, the platform keeps the rest.
+  ad_cpm_piastres: { key: 'monetization_ad_cpm_piastres', type: 'int', def: 5000, min: 0, max: 100000000 },
+  ad_creator_share_pct: { key: 'monetization_ad_creator_share_pct', type: 'int', def: 55, min: 0, max: 100 },
+  ad_frequency_per_day: { key: 'monetization_ad_frequency_per_day', type: 'int', def: 3, min: 0, max: 1000 },
+  live_max_viewers: { key: 'monetization_live_max_viewers', type: 'int', def: 50, min: 1, max: 100000 },
+};
+
+// camelCase aliases accepted on admin settings writes and mirrored on
+// reads, so the LIVE/Ads frontend can use either naming.
+const SETTING_ALIASES = {
+  adCpmPiasters: 'ad_cpm_piastres',
+  adCpmPiastres: 'ad_cpm_piastres',
+  adCreatorSharePct: 'ad_creator_share_pct',
+  adFrequencyPerDay: 'ad_frequency_per_day',
+  liveMaxViewers: 'live_max_viewers',
 };
 
 function parseSetting(def, raw) {
@@ -51,6 +68,7 @@ async function getSettings(db = prisma) {
   const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
   const out = {};
   for (const [field, def] of Object.entries(SETTING_DEFS)) out[field] = parseSetting(def, map[def.key]);
+  for (const [alias, field] of Object.entries(SETTING_ALIASES)) out[alias] = out[field];
   return out;
 }
 
@@ -66,6 +84,14 @@ function publicSettings(settings) {
 }
 
 async function updateSettings(db, patch, adminId) {
+  // Normalize camelCase aliases (adCpmPiasters, liveMaxViewers, ...) to
+  // the canonical snake_case fields before validating.
+  const normalized = { ...(patch || {}) };
+  for (const [alias, field] of Object.entries(SETTING_ALIASES)) {
+    if (alias in normalized && !(field in normalized)) normalized[field] = normalized[alias];
+    delete normalized[alias];
+  }
+  patch = normalized;
   const entries = [];
   for (const [field, def] of Object.entries(SETTING_DEFS)) {
     if (!(field in (patch || {}))) continue;
@@ -444,6 +470,7 @@ async function recordQualifiedView(db, { viewerId, postId, watchSeconds }) {
 module.exports = {
   MonetizationError,
   SETTING_DEFS,
+  SETTING_ALIASES,
   DEFAULT_PACKAGES,
   DEFAULT_GIFTS,
   getSettings,

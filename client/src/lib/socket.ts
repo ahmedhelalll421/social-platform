@@ -29,6 +29,28 @@ export type SocketEventMap = {
   'call:participant-joined': (payload: { callId: number; userId: number }) => void
   'call:participant-left': (payload: { callId: number; userId: number }) => void
   'call:error': (payload: { code: string; message: string }) => void
+  // LIVE (payloads normalized in lib/live.ts; kept loose here because
+  // the server contract is still settling — handlers must be defensive)
+  'live:viewer-count': (payload: { liveId?: number; count?: number; viewerCount?: number }) => void
+  'live:viewer-joined': (payload: { liveId?: number; userId: number; user?: unknown }) => void
+  'live:viewer-left': (payload: { liveId?: number; userId: number }) => void
+  'live:signal': (payload: { liveId?: number; fromUserId: number; data: unknown }) => void
+  'live:chat': (payload: { liveId?: number; message: unknown }) => void
+  'live:like': (payload: { liveId?: number; count?: number; likesCount?: number; userId?: number }) => void
+  'live:gift': (payload: { liveId?: number; gift: unknown; sender: unknown; coins?: number }) => void
+  'live:ended': (payload: { liveId?: number }) => void
+  'live:kicked': (payload: { liveId?: number; reason?: string }) => void
+  'live:full': (payload: { liveId?: number; cap?: number }) => void
+  'live:guest-request': (payload: { liveId?: number; user: unknown }) => void
+  'live:guest-accepted': (payload: { liveId?: number; userId?: number; user?: unknown }) => void
+  'live:guest-ended': (payload: { liveId?: number; userId?: number }) => void
+  'live:pinned': (payload: { liveId?: number; message: unknown; pinnedMessage?: string | null }) => void
+  'live:joined': (payload: { liveId?: number; role?: string; viewerCount?: number }) => void
+  'live:slow-mode': (payload: { liveId?: number; slowModeSec?: number; slowmodeSeconds?: number }) => void
+  'live:moderation': (payload: { liveId?: number; userId?: number; type?: string }) => void
+  'live:guest-rejected': (payload: { liveId?: number; userId?: number }) => void
+  'live:error': (payload: { code?: string; message?: string }) => void
+  disconnect: () => void
 }
 
 // socket.io-client is a large chunk of the main bundle, and the site is
@@ -109,6 +131,7 @@ export function connectSocket(): Socket | null {
       s.on('connect', () => {
         for (const postId of postCommentRooms.keys()) s.emit('post:join', { postId })
         for (const conversationId of conversationRooms.keys()) s.emit('conversation:join', { conversationId })
+        for (const liveId of liveRooms.keys()) s.emit('live:join', { liveId })
       })
       for (const p of activeHandlers) if (p.active) attach(s, p)
       for (const [event, payload] of pendingEmits) s.emit(event, payload)
@@ -200,6 +223,37 @@ export function sendCommentTyping(postId: number, typing: boolean) {
 }
 export function announceOnline() {
   emit('presence:online', undefined)
+}
+
+/** Join/leave a LIVE room. Refcounted + rejoined on reconnect, exactly
+ * like conversation rooms — a dropped socket must not silently eject
+ * the viewer/host from the room (signaling, chat, gifts all stop). */
+const liveRooms = new Map<number, number>()
+export function joinLiveRoom(liveId: number) {
+  const n = (liveRooms.get(liveId) ?? 0) + 1
+  liveRooms.set(liveId, n)
+  emit('live:join', { liveId }) // re-assert presence on every join/reconnect
+}
+export function leaveLiveRoom(liveId: number) {
+  const n = (liveRooms.get(liveId) ?? 0) - 1
+  if (n <= 0) {
+    liveRooms.delete(liveId)
+    emit('live:leave', { liveId })
+  } else {
+    liveRooms.set(liveId, n)
+  }
+}
+export function emitLiveSignal(liveId: number, toUserId: number, data: unknown) {
+  // Signaling is ephemeral: never queue a stale offer/candidate.
+  const s = getSocket()
+  if (s?.connected) s.emit('live:signal', { liveId, toUserId, data })
+}
+export function emitLiveLike(liveId: number, count = 1) {
+  const s = getSocket()
+  if (s?.connected) s.emit('live:like', { liveId, count })
+}
+export function isSocketConnected(): boolean {
+  return !!getSocket()?.connected
 }
 
 export function onSocket<K extends keyof SocketEventMap>(event: K, handler: SocketEventMap[K]): () => void {

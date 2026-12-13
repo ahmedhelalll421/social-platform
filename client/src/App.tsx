@@ -50,6 +50,10 @@ const ReelPage = lazy(() => import('./pages/ReelPage'))
 const PeopleSuggestions = lazy(() => import('./pages/PeopleSuggestions'))
 const Download = lazy(() => import('./pages/Download'))
 const Earn = lazy(() => import('./pages/Earn'))
+const Live = lazy(() => import('./pages/Live'))
+const GoLive = lazy(() => import('./pages/Live').then((m) => ({ default: m.GoLive })))
+const LiveRoom = lazy(() => import('./pages/LiveRoom'))
+const Ads = lazy(() => import('./pages/Ads'))
 
 function Protected({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth()
@@ -125,6 +129,10 @@ function Shell() {
           <Route path="/sound/:id" element={<Protected><SoundPage /></Protected>} />
           <Route path="/admin" element={<Protected><Admin /></Protected>} />
           <Route path="/earn" element={<Protected><Earn /></Protected>} />
+          <Route path="/live" element={<Protected><Live /></Protected>} />
+          <Route path="/live/start" element={<Protected><GoLive /></Protected>} />
+          <Route path="/live/:id" element={<Protected><LiveRoom /></Protected>} />
+          <Route path="/ads" element={<Protected><Ads /></Protected>} />
           <Route path="*" element={<div className="mx-auto max-w-2xl px-4 py-20 text-center animate-fade-in">
             <p className="text-gradient text-6xl font-extrabold tracking-tight">404</p>
             <h1 className="mt-3 text-2xl font-bold tracking-tight">Page not found</h1>

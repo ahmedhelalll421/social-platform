@@ -88,6 +88,10 @@ function initSocket(server) {
     },
   });
   ioInstance = io;
+  // REST routes (live chat/gifts/moderation, notifications) emit through
+  // the notifications service's io accessor; attach it at boot instead of
+  // waiting for the first socket connection.
+  try { require('./services/notifications').setSocketIo(io); } catch (_) { /* optional */ }
   attachRedisAdapter(io);
 
   io.use(async (socket, next) => {
@@ -144,4 +148,8 @@ function initSocket(server) {
   return io;
 }
 
-module.exports = { initSocket, disconnectSessionSockets };
+function getIo() {
+  return ioInstance;
+}
+
+module.exports = { initSocket, disconnectSessionSockets, getIo };

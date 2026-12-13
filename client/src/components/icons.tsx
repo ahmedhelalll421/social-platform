@@ -233,6 +233,25 @@ export const IconCrown = (p: P) => (
 )
 
 
+export const IconLive = (p: P) => (
+  <svg {...base(p)}><circle cx="12" cy="12" r="2.6" fill="currentColor" stroke="none" /><path d="M7.5 7.5a6.4 6.4 0 0 0 0 9M16.5 7.5a6.4 6.4 0 0 1 0 9M4.8 4.8a10.2 10.2 0 0 0 0 14.4M19.2 4.8a10.2 10.2 0 0 1 0 14.4" /></svg>
+)
+export const IconFlipCamera = (p: P) => (
+  <svg {...base(p)}><path d="M20.5 12a8.5 8.5 0 1 1-2.5-6" /><path d="M21 3.5v4h-4" /><path d="m9.5 9.5 5 5M14.5 9.5l-5 5" /></svg>
+)
+export const IconTrophy = (p: P) => (
+  <svg {...base(p)}><path d="M7 4h10v5a5 5 0 0 1-10 0z" /><path d="M7 5.5H4a3 3 0 0 0 3.2 4M17 5.5h3a3 3 0 0 1-3.2 4" /><path d="M12 14v3M8.5 20.5h7M10 17h4l.7 3.5H9.3z" /></svg>
+)
+export const IconMegaphone = (p: P) => (
+  <svg {...base(p)}><path d="m3.5 10.5 14-5v13l-14-5z" /><path d="M7 14.5V19a1.8 1.8 0 0 0 3.6 0v-3.2M20.5 9.5a4 4 0 0 1 0 5" /></svg>
+)
+export const IconChart = (p: P) => (
+  <svg {...base(p)}><path d="M4 20.5h16.5" /><path d="M7.5 20v-6M12 20V7M16.5 20v-9.5" /></svg>
+)
+export const IconClock = (p: P) => (
+  <svg {...base(p)}><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></svg>
+)
+
 export function Logo({ size = 40 }: { size?: number }) {
   return (
     <span

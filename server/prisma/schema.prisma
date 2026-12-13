@@ -61,6 +61,9 @@ model User {
   verification_trial_expired_notified_at DateTime?
   is_active      Boolean  @default(true)
   is_banned      Boolean  @default(false)
+  // LIVE ban (admin): cannot start a live stream until this passes.
+  live_banned_until DateTime?
+  live_ban_reason   String?
   role           String   @default("user")
   email_verified Boolean  @default(false)
   totp_secret    String?
@@ -139,6 +142,16 @@ model User {
   subscription_reviews     CreatorSubscription[] @relation("SubscriptionReviewer")
   payouts                  Payout[] @relation("PayoutUser")
   payout_reviews           Payout[] @relation("PayoutReviewer")
+  live_streams_hosted      LiveStream[] @relation("LiveHost")
+  live_participations      LiveParticipant[]
+  live_chat_messages       LiveChatMessage[]
+  live_moderations         LiveModeration[] @relation("LiveModeratedUser")
+  live_moderations_by      LiveModeration[] @relation("LiveModerator")
+  live_guest_requests      LiveGuestRequest[]
+  ad_campaigns             AdCampaign[] @relation("AdAdvertiser")
+  ad_campaigns_as_host     AdCampaign[] @relation("AdHost")
+  ad_events                AdEvent[] @relation("AdEventUser")
+  ad_events_as_creator     AdEvent[] @relation("AdEventCreator")
 
   @@map("users")
 }
@@ -414,6 +427,7 @@ model Post {
   shared_in_messages Message[] @relation("MessageSharedPost")
   gift_sends         GiftSend[]
   qualified_views    QualifiedView[]
+  live_replays       LiveStream[] @relation("LiveReplayPost")
 
   @@index([user_id, created_at])
   @@index([repost_of_id])
@@ -1230,6 +1244,8 @@ model GiftSend {
   gift_emoji                String?
   post_id                   Int?
   post                      Post?    @relation(fields: [post_id], references: [id], onDelete: SetNull)
+  live_id                   Int?
+  live                      LiveStream? @relation(fields: [live_id], references: [id], onDelete: SetNull)
   coins                     Int
   creator_earnings_piastres Int
   platform_cut_piastres     Int
@@ -1240,6 +1256,7 @@ model GiftSend {
   @@index([creator_id, created_at])
   @@index([sender_id, created_at])
   @@index([post_id])
+  @@index([live_id, created_at])
   @@map("gift_sends")
 }
 
@@ -1343,4 +1360,182 @@ model Payout {
   @@index([status, created_at])
   @@index([user_id, created_at])
   @@map("payouts")
+}
+
+// ---------------------------------------------------------------------------
+// TikTok-style LIVE + Ads (13 Dec 2026). Media is peer-to-peer WebRTC
+// (host -> viewers/guests, signaling over Socket.IO); the server stores
+// stream state, chat, moderation, guest requests and analytics counters.
+// Ads: paid campaigns are manual payments reviewed by an admin (like
+// topups); boost_live campaigns spend coins; house ads are free admin
+// promos. Impressions charge CPM/1000 piasters against the campaign
+// budget and credit the context creator a revenue share via the ledger
+// (kind 'ad_revenue'). Money: piasters Int (100 = 1 EGP), coins Int.
+// ---------------------------------------------------------------------------
+model LiveStream {
+  id                Int       @id @default(autoincrement())
+  host_id           Int
+  host              User      @relation("LiveHost", fields: [host_id], references: [id], onDelete: Cascade)
+  title             String
+  cover_url         String?
+  category          String?
+  tags              Json      @default("[]")
+  status            String    @default("live") // scheduled | live | ended | forced
+  scheduled_at      DateTime?
+  started_at        DateTime?
+  ended_at          DateTime?
+  peak_viewers      Int       @default(0)
+  total_joins       Int       @default(0)
+  likes_count       Int       @default(0)
+  gifts_coins       Int       @default(0)
+  earnings_piastres Int       @default(0)
+  followers_gained  Int       @default(0)
+  pinned_message    String?
+  slow_mode_sec     Int       @default(0)
+  save_replay       Boolean   @default(false)
+  replay_post_id    Int?
+  replay_post       Post?     @relation("LiveReplayPost", fields: [replay_post_id], references: [id], onDelete: SetNull)
+  created_at        DateTime  @default(now())
+  updated_at        DateTime  @updatedAt
+
+  participants   LiveParticipant[]
+  chat_messages  LiveChatMessage[]
+  moderations    LiveModeration[]
+  guest_requests LiveGuestRequest[]
+  gift_sends     GiftSend[]
+  ad_campaigns   AdCampaign[]
+
+  @@index([status, started_at])
+  @@index([host_id, created_at])
+  @@index([status, scheduled_at])
+  @@map("live_streams")
+}
+
+model LiveParticipant {
+  id         Int        @id @default(autoincrement())
+  live_id    Int
+  live       LiveStream @relation(fields: [live_id], references: [id], onDelete: Cascade)
+  user_id    Int
+  user       User       @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  role       String     @default("viewer") // viewer | guest
+  joined_at  DateTime   @default(now())
+  left_at    DateTime?
+  created_at DateTime   @default(now())
+  updated_at DateTime   @updatedAt
+
+  // One ACTIVE row per (live, user) is a partial unique index in the
+  // migration (WHERE left_at IS NULL); history rows accumulate.
+  @@index([live_id, left_at])
+  @@index([user_id, joined_at])
+  @@map("live_participants")
+}
+
+model LiveChatMessage {
+  id         Int        @id @default(autoincrement())
+  live_id    Int
+  live       LiveStream @relation(fields: [live_id], references: [id], onDelete: Cascade)
+  user_id    Int
+  user       User       @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  body       String
+  deleted_at DateTime?
+  created_at DateTime   @default(now())
+  updated_at DateTime   @updatedAt
+
+  @@index([live_id, created_at])
+  @@index([live_id, user_id, created_at])
+  @@map("live_chat_messages")
+}
+
+model LiveModeration {
+  id         Int        @id @default(autoincrement())
+  live_id    Int
+  live       LiveStream @relation(fields: [live_id], references: [id], onDelete: Cascade)
+  user_id    Int
+  user       User       @relation("LiveModeratedUser", fields: [user_id], references: [id], onDelete: Cascade)
+  type       String // mute | block | kick
+  expires_at DateTime?
+  by_id      Int?
+  by         User?      @relation("LiveModerator", fields: [by_id], references: [id], onDelete: SetNull)
+  created_at DateTime   @default(now())
+  updated_at DateTime   @updatedAt
+
+  @@index([live_id, user_id, type])
+  @@index([user_id, expires_at])
+  @@map("live_moderations")
+}
+
+model LiveGuestRequest {
+  id         Int        @id @default(autoincrement())
+  live_id    Int
+  live       LiveStream @relation(fields: [live_id], references: [id], onDelete: Cascade)
+  user_id    Int
+  user       User       @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  status     String     @default("pending") // pending | accepted | rejected | ended
+  created_at DateTime   @default(now())
+  updated_at DateTime   @updatedAt
+
+  // One PENDING request per (live, user): partial unique index in migration.
+  @@index([live_id, status, created_at])
+  @@index([user_id, created_at])
+  @@map("live_guest_requests")
+}
+
+model AdCampaign {
+  id                Int         @id @default(autoincrement())
+  advertiser_id     Int
+  advertiser        User        @relation("AdAdvertiser", fields: [advertiser_id], references: [id], onDelete: Cascade)
+  type              String      @default("paid") // house | paid | boost_live
+  title             String
+  body              String?
+  media_url         String?
+  media_type        String? // image | video
+  cta_label         String?
+  cta_url           String?
+  placement         String      @default("both") // reels | home | both
+  target_interests  Json        @default("[]")
+  budget_piastres   Int         @default(0)
+  spent_piastres    Int         @default(0)
+  cpm_piastres      Int         @default(5000)
+  status            String      @default("pending") // pending | active | paused | rejected | completed
+  starts_at         DateTime?
+  ends_at           DateTime?
+  live_id           Int?
+  live              LiveStream? @relation(fields: [live_id], references: [id], onDelete: SetNull)
+  host_id           Int?
+  host              User?       @relation("AdHost", fields: [host_id], references: [id], onDelete: SetNull)
+  payment_txn       String?
+  reviewed_by       Int?
+  reviewed_at       DateTime?
+  created_at        DateTime    @default(now())
+  updated_at        DateTime    @updatedAt
+
+  events AdEvent[]
+
+  @@index([status, placement, starts_at])
+  @@index([advertiser_id, created_at])
+  @@index([live_id, status])
+  @@map("ad_campaigns")
+}
+
+model AdEvent {
+  id                        Int        @id @default(autoincrement())
+  campaign_id               Int
+  campaign                  AdCampaign @relation(fields: [campaign_id], references: [id], onDelete: Cascade)
+  user_id                   Int
+  user                      User       @relation("AdEventUser", fields: [user_id], references: [id], onDelete: Cascade)
+  type                      String // impression | click
+  placement                 String?
+  context_creator_id        Int?
+  context_creator           User?      @relation("AdEventCreator", fields: [context_creator_id], references: [id], onDelete: SetNull)
+  charged_piastres          Int        @default(0)
+  creator_earning_piastres  Int        @default(0)
+  day                       String // UTC YYYY-MM-DD
+  created_at                DateTime   @default(now())
+  updated_at                DateTime   @updatedAt
+
+  // Dedupe: one charged impression and one click per user/campaign/day.
+  @@unique([campaign_id, user_id, type, day])
+  @@index([campaign_id, type, day])
+  @@index([user_id, day])
+  @@map("ad_events")
 }

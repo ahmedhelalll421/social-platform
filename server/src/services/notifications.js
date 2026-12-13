@@ -96,7 +96,9 @@ function pushUrlFor(entityType, entityId, type) {
   if (type === 'report_outcome') return '/notifications';
   if (type === 'login_approval' || type === 'login_denied') return '/settings#login-security';
   if (type && type.startsWith('verification_')) return '/settings#get-verified';
+  if (type === 'live_started') return entityId ? `/live/${entityId}` : '/live';
   switch (entityType) {
+    case 'live': return entityId ? `/live/${entityId}` : '/live';
     case 'post': case 'comment': return entityId ? `/post/${entityId}` : '/notifications';
     case 'conversation': return entityId ? `/messages?c=${entityId}` : '/messages';
     case 'user': return '/notifications';

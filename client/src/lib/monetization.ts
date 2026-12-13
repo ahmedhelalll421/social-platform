@@ -359,12 +359,136 @@ function normalizeAdmin(raw: Raw): MonetizationAdmin {
   }
 }
 
+/* ---- Leaderboard + creator/gifter levels (defensive shapes) ---- */
+
+export interface LeaderboardEntry {
+  user: User
+  coins: number | null
+  earningsPiastres: number | null
+  giftsCount: number | null
+  level: number | null
+  levelName: string | null
+}
+
+export interface Leaderboard {
+  creators: LeaderboardEntry[]
+  supporters: LeaderboardEntry[]
+}
+
+export interface LevelInfo {
+  level: number
+  name: string
+  points: number | null
+  progressPercent: number | null
+  nextLevelName: string | null
+  pointsToNext: number | null
+  nextThreshold: number | null
+}
+
+export interface MyLevels {
+  creator: LevelInfo | null
+  gifter: LevelInfo | null
+  creatorTiers: { level: number; name: string; threshold: number | null }[]
+  gifterTiers: { level: number; name: string; threshold: number | null }[]
+}
+
+const mNum = (...vals: unknown[]): number | null => {
+  for (const v of vals) {
+    if (typeof v === 'number' && Number.isFinite(v)) return v
+    if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v))) return Number(v)
+  }
+  return null
+}
+
+function normalizeLeaderboardEntry(raw: Raw): LeaderboardEntry {
+  const u = (raw?.user ?? raw?.creator ?? raw?.supporter ?? raw ?? {}) as Raw
+  const user: User = u.username || u.display_name || u.displayName
+    ? {
+        id: mNum(u.id, u.userId, u.user_id) ?? 0,
+        username: u.username ?? '',
+        display_name: u.display_name ?? u.displayName ?? u.name ?? u.username ?? null,
+        avatar_url: u.avatar_url ?? u.avatarUrl ?? null,
+        is_verified: u.is_verified ?? u.verified ?? false,
+      }
+    : supporterUser(normalizeSupporter(raw ?? {}))
+  return {
+    user,
+    coins: mNum(raw?.coins, raw?.totalCoins, raw?.total_coins, raw?.giftCoins, raw?.gift_coins),
+    earningsPiastres: mNum(raw?.earningsPiastres, raw?.earnings_piastres, raw?.totalPiastres, raw?.total_piastres, raw?.creatorEarningsPiastres),
+    giftsCount: mNum(raw?.giftsCount, raw?.gifts_count, raw?.gifts),
+    level: mNum(raw?.level, raw?.creatorLevel, raw?.gifterLevel, u.level),
+    levelName: raw?.levelName ?? raw?.level_name ?? u.levelName ?? null,
+  }
+}
+
+function normalizeLeaderboard(raw: Raw): Leaderboard {
+  const creators: Raw[] = raw?.creators ?? raw?.topCreators ?? raw?.top_creators ?? raw?.creatorLeaderboard ?? []
+  const supporters: Raw[] = raw?.supporters ?? raw?.gifters ?? raw?.topSupporters ?? raw?.top_supporters ?? raw?.topGifters ?? raw?.supporterLeaderboard ?? []
+  return {
+    creators: (Array.isArray(creators) ? creators : []).map(normalizeLeaderboardEntry).filter((e) => e.user.id > 0 || e.user.username),
+    supporters: (Array.isArray(supporters) ? supporters : []).map(normalizeLeaderboardEntry).filter((e) => e.user.id > 0 || e.user.username),
+  }
+}
+
+function normalizeLevelInfo(raw: Raw | null | undefined): LevelInfo | null {
+  if (!raw || typeof raw !== 'object') return null
+  const level = mNum(raw.level, raw.currentLevel, raw.current_level, raw.tier)
+  if (level === null && !raw.name && !raw.levelName && !raw.level_name) return null
+  const points = mNum(raw.points, raw.xp, raw.score, raw.totalCoins, raw.total_coins, raw.coins, raw.earningsPiastres, raw.earnings_piastres)
+  const nextThreshold = mNum(raw.nextThreshold, raw.next_threshold, raw.nextLevelPoints, raw.next_level_points, raw.nextAt)
+  const currentThreshold = mNum(raw.currentThreshold, raw.current_threshold, raw.threshold, raw.minPoints, raw.min_points) ?? 0
+  let progress = mNum(raw.progressPercent, raw.progress_percent, raw.progress)
+  if (progress !== null && progress <= 1) progress = progress * 100
+  if (progress === null && points !== null && nextThreshold !== null && nextThreshold > currentThreshold) {
+    progress = Math.min(100, Math.max(0, ((points - currentThreshold) / (nextThreshold - currentThreshold)) * 100))
+  }
+  return {
+    level: level ?? 1,
+    name: raw.name ?? raw.levelName ?? raw.level_name ?? raw.title ?? `Level ${level ?? 1}`,
+    points,
+    progressPercent: progress === null ? null : Math.round(progress),
+    nextLevelName: raw.nextLevelName ?? raw.next_level_name ?? raw.next?.name ?? null,
+    pointsToNext: mNum(raw.pointsToNext, raw.points_to_next, raw.remaining, raw.toNext)
+      ?? (points !== null && nextThreshold !== null ? Math.max(0, nextThreshold - points) : null),
+    nextThreshold,
+  }
+}
+
+function normalizeTiers(raw: unknown): MyLevels['creatorTiers'] {
+  if (!Array.isArray(raw)) return []
+  return raw.map((t: Raw, i: number) => ({
+    level: mNum(t?.level, t?.tier) ?? i + 1,
+    name: t?.name ?? t?.title ?? `Level ${mNum(t?.level) ?? i + 1}`,
+    threshold: mNum(t?.threshold, t?.minPoints, t?.min_points, t?.points, t?.coins, t?.minCoins),
+  }))
+}
+
+function normalizeLevels(raw: Raw): MyLevels {
+  const r = (raw?.levels && typeof raw.levels === 'object' && !Array.isArray(raw.levels) ? { ...raw, ...raw.levels } : raw) ?? {}
+  return {
+    creator: normalizeLevelInfo(r.creator ?? r.creatorLevel ?? r.creator_level ?? r.me?.creator),
+    gifter: normalizeLevelInfo(r.gifter ?? r.gifterLevel ?? r.gifter_level ?? r.supporter ?? r.me?.gifter),
+    creatorTiers: normalizeTiers(r.creatorTiers ?? r.creator_tiers ?? r.creatorLevels ?? r.tiers?.creator),
+    gifterTiers: normalizeTiers(r.gifterTiers ?? r.gifter_tiers ?? r.gifterLevels ?? r.tiers?.gifter),
+  }
+}
+
 export const monetizationApi = {
   home: () => request<Raw>('/api/monetization').then(normalizeHome),
   createTopup: (packageId: number, txnRef: string) =>
     request<Topup>('/api/monetization/topups', { method: 'POST', body: { package_id: packageId, txn_ref: txnRef } }),
-  sendGift: (body: { gift_id: number; creator_id: number; post_id?: number; idempotency_key: string }) =>
+  sendGift: (body: { gift_id: number; creator_id: number; post_id?: number; liveId?: number; idempotency_key: string }) =>
     request<{ ok?: boolean; coins?: number; wallet?: { coins: number } }>('/api/monetization/gifts/send', { method: 'POST', body }),
+  leaderboard: () => request<Raw>('/api/monetization/leaderboard').then(normalizeLeaderboard),
+  earningsChart: (days = 14) =>
+    request<Raw>(`/api/monetization/earnings/chart?days=${days}`).then((raw) => {
+      const rows: Raw[] = Array.isArray(raw) ? raw : raw?.chart ?? raw?.items ?? []
+      return rows.map((r) => ({
+        day: String(r.day ?? r.date ?? ''),
+        totalPiastres: mNum(r.total_piastres, r.totalPiastres) ?? 0,
+      })).filter((r) => r.day)
+    }),
+  levels: () => request<Raw>('/api/monetization/levels').then(normalizeLevels),
   creator: (creatorId: number) =>
     request<Raw>(`/api/monetization/creators/${creatorId}`).then((raw) => ({
       ...raw,

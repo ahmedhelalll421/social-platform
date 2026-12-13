@@ -21,11 +21,14 @@ function idempotencyKey(): string {
  * coin balance from GET /api/monetization when the sheet opens; a
  * successful send plays a big-emoji burst overlay.
  */
-export default function GiftButton({ creatorId, postId, creatorName, variant = 'pill' }: {
+export default function GiftButton({ creatorId, postId, liveId, creatorName, variant = 'pill', onSent }: {
   creatorId: number
   postId?: number
+  /** When set, the gift is sent into this LIVE room (live:gift fan-out). */
+  liveId?: number
   creatorName?: string
-  variant?: 'pill' | 'action' | 'rail'
+  variant?: 'pill' | 'action' | 'rail' | 'live'
+  onSent?: (gift: GiftItem) => void
 }) {
   const { user } = useAuth()
   const { toast } = useToast()
@@ -65,8 +68,10 @@ export default function GiftButton({ creatorId, postId, creatorName, variant = '
         gift_id: gift.id,
         creator_id: creatorId,
         ...(postId ? { post_id: postId } : {}),
+        ...(liveId ? { liveId } : {}),
         idempotency_key: idempotencyKey(),
       })
+      onSent?.(gift)
       const nextCoins = res.wallet?.coins ?? res.coins
       setCoins(typeof nextCoins === 'number' ? nextCoins : (c) => (c === null ? c : Math.max(0, c - gift.coins)))
       setOpen(false)
@@ -90,7 +95,13 @@ export default function GiftButton({ creatorId, postId, creatorName, variant = '
   }
 
   const trigger =
-    variant === 'rail' ? (
+    variant === 'live' ? (
+      <button type="button" onClick={(e) => { e.stopPropagation(); void openSheet() }}
+        aria-label="Send a gift" title="Send a gift"
+        className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-gradient-to-b from-amber-400 to-amber-500 px-3.5 text-sm font-extrabold text-white shadow-lg transition-all hover:from-amber-500 hover:to-amber-600 active:scale-95">
+        <IconGift size={17} strokeWidth={2.2} /> Gift
+      </button>
+    ) : variant === 'rail' ? (
       <button type="button" onClick={(e) => { e.stopPropagation(); void openSheet() }}
         aria-label="Send a gift" title="Send a gift"
         className="group flex flex-col items-center gap-1 text-white">
@@ -135,13 +146,14 @@ export default function GiftButton({ creatorId, postId, creatorName, variant = '
             <p className="py-8 text-center text-sm muted">No gifts are available right now.</p>
           ) : (
             <div className="mt-4 grid grid-cols-3 gap-2.5 sm:grid-cols-4">
-              {gifts.map((gift) => {
+              {gifts.map((gift, i) => {
                 const afford = coins === null || coins >= gift.coins
                 return (
                   <button key={gift.id} type="button" disabled={!afford || sendingId !== null}
                     onClick={() => void send(gift)}
-                    className="group flex flex-col items-center gap-1 rounded-2xl border border-line/90 bg-surface-2/50 px-2 py-3.5 text-center transition-all duration-150 enabled:hover:-translate-y-0.5 enabled:hover:border-amber-300 enabled:hover:bg-amber-50 enabled:hover:shadow-lift enabled:active:scale-95 disabled:cursor-not-allowed disabled:opacity-45 dark:border-zinc-800 dark:bg-white/[0.03] dark:enabled:hover:border-amber-500/40 dark:enabled:hover:bg-amber-500/10">
-                    <span className="text-4xl leading-none transition-transform duration-150 group-enabled:group-hover:scale-125" aria-hidden>{gift.emoji}</span>
+                    style={{ animationDelay: `${Math.min(i, 11) * 35}ms` }}
+                    className="group flex animate-pop-in flex-col items-center gap-1 rounded-2xl border border-line/90 bg-surface-2/50 px-2 py-3.5 text-center transition-all duration-150 enabled:hover:-translate-y-0.5 enabled:hover:border-amber-300 enabled:hover:bg-amber-50 enabled:hover:shadow-lift enabled:active:scale-95 disabled:cursor-not-allowed disabled:opacity-45 dark:border-zinc-800 dark:bg-white/[0.03] dark:enabled:hover:border-amber-500/40 dark:enabled:hover:bg-amber-500/10">
+                    <span className="text-4xl leading-none transition-transform duration-200 group-enabled:group-hover:-translate-y-1 group-enabled:group-hover:scale-125 group-enabled:group-hover:-rotate-6" aria-hidden>{gift.emoji}</span>
                     <span className="mt-1 w-full truncate text-[13px] font-bold tracking-tight">{gift.name}</span>
                     <span className="inline-flex items-center gap-1 text-xs font-semibold tabular-nums text-amber-600 dark:text-amber-400">
                       <IconCoin size={13} /> {sendingId === gift.id ? 'Sending…' : gift.coins.toLocaleString()}

@@ -7,6 +7,7 @@ import {
 } from '../lib/monetization'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
+import EarnExtras from '../components/EarnExtras'
 import { Avatar, ErrorState, Modal, NameWithBadge, Spinner, fmtCount, timeAgo } from '../components/ui'
 import {
   IconCheck, IconCoin, IconCrown, IconEdit, IconEye, IconGift, IconPlus, IconShield,
@@ -319,6 +320,14 @@ export default function Earn() {
                 {label}
               </a>
             ))}
+            <Link to="/live"
+              className="shrink-0 rounded-full bg-rose-500 px-3.5 py-1.5 text-[13px] font-bold ring-1 ring-inset ring-white/25 transition-all hover:bg-rose-600 active:scale-95">
+              Go live
+            </Link>
+            <Link to="/ads"
+              className="shrink-0 rounded-full bg-white/15 px-3.5 py-1.5 text-[13px] font-bold ring-1 ring-inset ring-white/25 backdrop-blur-sm transition-all hover:bg-white/25 active:scale-95">
+              Ads manager
+            </Link>
           </div>
         </div>
       </div>
@@ -481,6 +490,9 @@ export default function Earn() {
           </div>
         )}
       </Section>
+
+      {/* Levels, leaderboards, earnings chart, gift catalog, payouts */}
+      <EarnExtras data={data} />
 
       {/* Tiers manager */}
       <Section id="tiers" icon={<IconCrown size={20} />} title="My subscription tiers"

@@ -4,8 +4,9 @@ import { api } from '../lib/api'
 import type { Post } from '../lib/types'
 import { EmptyState, ErrorState, Spinner, normalizePage } from '../components/ui'
 import { ReelCard, ReelCommentsSheet, useReelSound } from '../components/ReelViewer'
+import { ReelAdSlide } from '../components/AdCard'
 import { flushWatchEvents, reelSessionId } from '../lib/watchEvents'
-import { IconClapperboard, IconSearch, IconTrending } from '../components/icons'
+import { IconClapperboard, IconLive, IconSearch, IconTrending } from '../components/icons'
 
 type Tab = 'foryou' | 'following' | 'trending'
 
@@ -47,6 +48,16 @@ export default function Reels() {
   useEffect(() => { load(tab, 1, false); setActiveIdx(0) }, [tab, load])
   useEffect(() => () => { void flushWatchEvents() }, [])
 
+  // Slides = reels with a sponsored slide after every 6th reel. The
+  // underlying post list/pagination is untouched; ad slides are pure
+  // presentation and fetch/report independently.
+  type Slide = { kind: 'reel'; post: Post } | { kind: 'ad'; afterPost: Post; slot: number }
+  const slides: Slide[] = []
+  posts.forEach((post, i) => {
+    slides.push({ kind: 'reel', post })
+    if (i % 6 === 5) slides.push({ kind: 'ad', afterPost: post, slot: (i - 5) / 6 })
+  })
+
   // IntersectionObserver: autoplay the visible reel
   useEffect(() => {
     const container = containerRef.current
@@ -56,13 +67,20 @@ export default function Reels() {
         if (entry.isIntersecting) {
           const idx = Number((entry.target as HTMLElement).dataset.index)
           setActiveIdx(idx)
-          if (idx >= posts.length - 2 && hasMore && !loading) load(tab, page + 1, true)
+          if (idx >= slides.length - 3 && hasMore && !loading) load(tab, page + 1, true)
         }
       }
     }, { root: container, threshold: 0.6 })
     container.querySelectorAll('[data-index]').forEach((el) => obs.observe(el))
     return () => obs.disconnect()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [posts, hasMore, loading, tab, page, load])
+
+  const skipToNext = useCallback((fromIdx: number) => {
+    const container = containerRef.current
+    const next = container?.querySelector<HTMLElement>(`[data-index="${fromIdx + 1}"]`)
+    next?.scrollIntoView({ behavior: 'smooth' })
+  }, [])
 
   const centerTabs: { id: Tab; label: string }[] = [
     { id: 'following', label: 'Following' },
@@ -75,10 +93,16 @@ export default function Reels() {
           Following | For You with underline, trending + search right. */}
       <div className="pointer-events-none absolute inset-x-0 top-0 z-30 bg-gradient-to-b from-black/60 via-black/25 to-transparent pb-6 pt-2">
         <div className="pointer-events-auto relative flex h-11 items-center justify-center px-3">
-          <Link to="/studio" aria-label="Reels studio"
-            className="absolute left-3 flex h-10 w-10 items-center justify-center rounded-full text-white drop-shadow-[0_1px_6px_rgb(0_0_0/0.7)] transition-transform hover:bg-white/15 active:scale-90">
-            <IconClapperboard size={24} />
-          </Link>
+          <span className="absolute left-3 flex items-center gap-1">
+            <Link to="/studio" aria-label="Reels studio"
+              className="flex h-10 w-10 items-center justify-center rounded-full text-white drop-shadow-[0_1px_6px_rgb(0_0_0/0.7)] transition-transform hover:bg-white/15 active:scale-90">
+              <IconClapperboard size={24} />
+            </Link>
+            <Link to="/live" aria-label="Live"
+              className="flex h-10 w-10 items-center justify-center rounded-full text-white drop-shadow-[0_1px_6px_rgb(0_0_0/0.7)] transition-transform hover:bg-white/15 active:scale-90">
+              <IconLive size={24} />
+            </Link>
+          </span>
           <nav className="flex items-center gap-6" aria-label="Reels feeds">
             {centerTabs.map((t) => (
               <button key={t.id} onClick={() => setTab(t.id)} aria-pressed={tab === t.id}
@@ -112,12 +136,18 @@ export default function Reels() {
             action={<Link to="/studio" className="btn-primary">Open reels studio</Link>} /></div>
         ) : (
           <div ref={containerRef} className="no-scrollbar h-full snap-y snap-mandatory overflow-y-auto overscroll-contain">
-            {posts.map((p, i) => (
-              <div key={p.id} data-index={i} className="h-full">
-                <ReelCard post={p} active={i === activeIdx} muted={muted}
-                  onToggleMute={toggleMute}
-                  onOpenComments={setCommentsFor}
-                  onHide={(id) => setPosts((prev) => prev.filter((x) => x.id !== id))} />
+            {slides.map((slide, i) => (
+              <div key={slide.kind === 'reel' ? `reel-${slide.post.id}` : `ad-${slide.slot}-${slide.afterPost.id}`}
+                data-index={i} className="h-full snap-start">
+                {slide.kind === 'reel' ? (
+                  <ReelCard post={slide.post} active={i === activeIdx} muted={muted}
+                    onToggleMute={toggleMute}
+                    onOpenComments={setCommentsFor}
+                    onHide={(id) => setPosts((prev) => prev.filter((x) => x.id !== id))} />
+                ) : (
+                  <ReelAdSlide contextCreatorId={slide.afterPost.user_id}
+                    active={i === activeIdx} onSkip={() => skipToNext(i)} />
+                )}
               </div>
             ))}
             {loading && <Spinner />}

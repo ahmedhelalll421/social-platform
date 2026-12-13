@@ -85,7 +85,7 @@ function giftSendJson(g, extra = {}) {
   return {
     id: g.id, sender_id: g.sender_id, creator_id: g.creator_id,
     gift_id: g.gift_id, gift_name: g.gift_name, gift_emoji: g.gift_emoji,
-    post_id: g.post_id, coins: g.coins,
+    post_id: g.post_id, live_id: g.live_id ?? null, liveId: g.live_id ?? null, coins: g.coins,
     creator_earnings_piastres: g.creator_earnings_piastres,
     creator_earnings_egp: egp(g.creator_earnings_piastres),
     platform_cut_piastres: g.platform_cut_piastres,
@@ -193,7 +193,7 @@ router.get('/', asyncHandler(async (req, res) => {
   const now = new Date();
   const [
     wallet, packages, gifts, program, elig, myTiers, mySubs, myTopups, myPayouts,
-    transactions, giftAgg, subAgg, viewAgg, activeSubs, recentGifts, supporters,
+    transactions, giftAgg, subAgg, viewAgg, adAgg, activeSubs, recentGifts, supporters,
     paymentInstructions,
   ] = await Promise.all([
     M.ensureWallet(db, me),
@@ -220,6 +220,10 @@ router.get('/', asyncHandler(async (req, res) => {
       where: { user_id: me, kind: 'view_reward' },
       _sum: { earnings_delta_piastres: true },
     }),
+    db.ledgerEntry.aggregate({
+      where: { user_id: me, kind: 'ad_revenue' },
+      _sum: { earnings_delta_piastres: true },
+    }),
     db.creatorSubscription.count({
       where: { creator_id: me, status: { in: ['active', 'cancelled'] }, expires_at: { gt: now } },
     }),
@@ -232,6 +236,7 @@ router.get('/', asyncHandler(async (req, res) => {
   const giftEarnings = giftAgg._sum.creator_earnings_piastres || 0;
   const subEarnings = subAgg._sum.creator_earnings_piastres || 0;
   const viewEarnings = viewAgg._sum.earnings_delta_piastres || 0;
+  const adEarnings = adAgg._sum.earnings_delta_piastres || 0;
   return res.json({
     settings: M.publicSettings(settings),
     payment_instructions: paymentInstructions,
@@ -256,8 +261,10 @@ router.get('/', asyncHandler(async (req, res) => {
       subscription_earnings_egp: egp(subEarnings),
       subscriptions_total: subAgg._count._all,
       active_subscribers: activeSubs,
-      total_earned_piastres: giftEarnings + subEarnings + viewEarnings,
-      total_earned_egp: egp(giftEarnings + subEarnings + viewEarnings),
+      ad_earnings_piastres: adEarnings,
+      ad_earnings_egp: egp(adEarnings),
+      total_earned_piastres: giftEarnings + subEarnings + viewEarnings + adEarnings,
+      total_earned_egp: egp(giftEarnings + subEarnings + viewEarnings + adEarnings),
     },
     transactions: transactions.map(ledgerJson),
     recent_gifts: recentGifts.map((g) => giftSendJson(g, { sender: giftSenders.get(g.sender_id) || null })),
@@ -317,9 +324,22 @@ router.post('/gifts/send', giftLimiter, asyncHandler(async (req, res) => {
   const db = getDb();
   await M.ensureDefaults(db);
   const giftId = parseId(req.body?.gift_id);
-  const creatorId = parseId(req.body?.creator_id);
+  const liveId = parseId(req.body?.live_id ?? req.body?.liveId);
+  let creatorId = parseId(req.body?.creator_id);
   const postId = req.body?.post_id ? parseId(req.body.post_id) : null;
   const idempotencyKey = cleanString(req.body?.idempotency_key, 200);
+  // Gifting during a live stream: creator_id may be omitted and is then
+  // the stream host; when given it must match the host.
+  let live = null;
+  if (liveId) {
+    live = await db.liveStream.findUnique({ where: { id: liveId } });
+    if (!live) return fail(res, 404, 'not_found', 'Live stream not found');
+    if (live.status !== 'live') return fail(res, 409, 'not_live', 'This live stream is not live');
+    if (creatorId && creatorId !== live.host_id) {
+      return fail(res, 400, 'validation_error', 'creator_id must be the live stream host');
+    }
+    creatorId = live.host_id;
+  }
   if (!giftId || !creatorId) return fail(res, 400, 'validation_error', 'gift_id and creator_id are required');
   if (!idempotencyKey) return fail(res, 400, 'validation_error', 'idempotency_key is required');
   if (creatorId === req.user.id) return fail(res, 400, 'self_gift', 'You cannot send a gift to yourself');
@@ -342,6 +362,11 @@ router.post('/gifts/send', giftLimiter, asyncHandler(async (req, res) => {
     return fail(res, 404, 'not_found', 'Creator not found');
   }
   if (await isBlocked(db, req.user.id, creatorId)) return fail(res, 403, 'blocked', 'You cannot send a gift to this user');
+  if (live) {
+    const { activeModerations } = require('../services/live');
+    const mods = await activeModerations(db, live.id, req.user.id, ['block', 'kick']);
+    if (mods.length) return fail(res, 403, 'live_blocked', 'You were removed from this live stream');
+  }
   if (postId) {
     const post = await db.post.findUnique({ where: { id: postId }, select: { id: true, user_id: true } });
     if (!post) return fail(res, 404, 'not_found', 'Post not found');
@@ -356,25 +381,35 @@ router.post('/gifts/send', giftLimiter, asyncHandler(async (req, res) => {
         userId: req.user.id, kind: 'gift_send', coinsDelta: -gift.coins,
         refType: 'gift', refId: gift.id,
         idempotencyKey: `gift:${idempotencyKey}:sender`,
-        meta: { creator_id: creatorId, gift_name: gift.name, post_id: postId },
+        meta: { creator_id: creatorId, gift_name: gift.name, post_id: postId, live_id: liveId },
       });
       if (debit.duplicate) throw new M.MonetizationError(409, 'DUPLICATE', 'This gift was already sent');
       await M.applyLedger(tx, {
         userId: creatorId, kind: 'gift_receive', earningsDelta: split.creator_earnings_piastres,
         refType: 'gift', refId: gift.id,
         idempotencyKey: `gift:${idempotencyKey}:creator`,
-        meta: { sender_id: req.user.id, gift_name: gift.name, coins: gift.coins, post_id: postId },
+        meta: { sender_id: req.user.id, gift_name: gift.name, coins: gift.coins, post_id: postId, live_id: liveId },
       });
       const send = await tx.giftSend.create({
         data: {
           sender_id: req.user.id, creator_id: creatorId, gift_id: gift.id,
           gift_name: gift.name, gift_emoji: gift.emoji, post_id: postId,
+          live_id: liveId,
           coins: gift.coins,
           creator_earnings_piastres: split.creator_earnings_piastres,
           platform_cut_piastres: split.platform_cut_piastres,
           idempotency_key: idempotencyKey,
         },
       });
+      if (liveId) {
+        await tx.liveStream.update({
+          where: { id: liveId },
+          data: {
+            gifts_coins: { increment: gift.coins },
+            earnings_piastres: { increment: split.creator_earnings_piastres },
+          },
+        });
+      }
       return { send, wallet: debit.wallet };
     });
   } catch (e) {
@@ -393,9 +428,32 @@ router.post('/gifts/send', giftLimiter, asyncHandler(async (req, res) => {
   }
   await M.notifyUser({
     recipientId: creatorId, actorId: req.user.id, type: 'monetization_gift',
-    entityType: postId ? 'post' : 'user', entityId: postId || req.user.id,
-    body: `sent you a ${gift.emoji} ${gift.name} gift (${gift.coins} coins)`,
+    entityType: liveId ? 'live' : postId ? 'post' : 'user',
+    entityId: liveId || postId || req.user.id,
+    body: `sent you a ${gift.emoji} ${gift.name} gift (${gift.coins} coins)${liveId ? ' during your live stream' : ''}`,
   });
+  if (liveId) {
+    // Live gift overlay for everyone in the room (host included).
+    try {
+      const { emitLiveGift } = require('../socketHandlers/live');
+      const sender = await db.user.findUnique({
+        where: { id: req.user.id },
+        select: { id: true, username: true, display_name: true, avatar_url: true, is_verified: true },
+      });
+      emitLiveGift(liveId, {
+        gift: giftSendJson(result.send),
+        sender,
+        sender_id: req.user.id,
+        gift_id: gift.id,
+        gift_name: gift.name,
+        gift_emoji: gift.emoji,
+        coins: gift.coins,
+        creator_earnings_piastres: split.creator_earnings_piastres,
+      });
+    } catch (e) {
+      console.error('[monetization] live gift emit failed:', e.message);
+    }
+  }
   return res.status(201).json({
     gift: giftSendJson(result.send),
     wallet: walletJson(result.wallet),
@@ -403,6 +461,195 @@ router.post('/gifts/send', giftLimiter, asyncHandler(async (req, res) => {
     creator_earnings_piastres: split.creator_earnings_piastres,
     platform_cut_piastres: split.platform_cut_piastres,
   });
+}));
+
+// ---------------------------------------------------------------- leaderboard / levels / chart
+const EARNING_KINDS = ['gift_receive', 'subscription', 'view_reward', 'ad_revenue'];
+
+router.get('/leaderboard', asyncHandler(async (req, res) => {
+  const db = getDb();
+  const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 10));
+  const [creatorRows, supporterRows] = await Promise.all([
+    db.ledgerEntry.groupBy({
+      by: ['user_id'],
+      where: { kind: { in: EARNING_KINDS }, earnings_delta_piastres: { gt: 0 } },
+      _sum: { earnings_delta_piastres: true },
+      orderBy: { _sum: { earnings_delta_piastres: 'desc' } },
+      take: limit,
+    }),
+    db.giftSend.groupBy({
+      by: ['sender_id'],
+      _sum: { coins: true },
+      _count: { _all: true },
+      orderBy: { _sum: { coins: 'desc' } },
+      take: limit,
+    }),
+  ]);
+  const users = await userSummaries(db, [
+    ...creatorRows.map((r) => r.user_id),
+    ...supporterRows.map((r) => r.sender_id),
+  ]);
+  const topCreators = creatorRows
+    .filter((r) => (r._sum.earnings_delta_piastres || 0) > 0)
+    .map((r, i) => ({
+      rank: i + 1,
+      user: users.get(r.user_id) || { id: r.user_id },
+      user_id: r.user_id,
+      earnings_piastres: r._sum.earnings_delta_piastres || 0,
+      earningsPiastres: r._sum.earnings_delta_piastres || 0,
+      earnings_egp: egp(r._sum.earnings_delta_piastres || 0),
+    }));
+  const topSupporters = supporterRows
+    .filter((r) => (r._sum.coins || 0) > 0)
+    .map((r, i) => ({
+      rank: i + 1,
+      user: users.get(r.sender_id) || { id: r.sender_id },
+      user_id: r.sender_id,
+      coins_gifted: r._sum.coins || 0,
+      coins: r._sum.coins || 0,
+      gifts_sent: r._count._all,
+      gifts_count: r._count._all,
+      giftsCount: r._count._all,
+    }));
+  return res.json({
+    top_creators: topCreators,
+    top_supporters: topSupporters,
+    creators: topCreators,
+    supporters: topSupporters,
+  });
+}));
+
+// Creator level needs BOTH the follower and the lifetime-earnings
+// threshold; gifter level is coins gifted. Real counts only.
+const CREATOR_LEVELS = [
+  { level: 1, name: 'Starter', followers: 0, earnings_piastres: 0 },
+  { level: 2, name: 'Rising', followers: 100, earnings_piastres: 10000 },
+  { level: 3, name: 'Creator', followers: 500, earnings_piastres: 50000 },
+  { level: 4, name: 'Pro', followers: 1000, earnings_piastres: 100000 },
+  { level: 5, name: 'Star', followers: 5000, earnings_piastres: 500000 },
+  { level: 6, name: 'Icon', followers: 10000, earnings_piastres: 1000000 },
+];
+const GIFTER_LEVELS = [
+  { level: 1, name: 'Supporter', coins: 0 },
+  { level: 2, name: 'Bronze', coins: 100 },
+  { level: 3, name: 'Silver', coins: 500 },
+  { level: 4, name: 'Gold', coins: 1000 },
+  { level: 5, name: 'Platinum', coins: 5000 },
+  { level: 6, name: 'Diamond', coins: 10000 },
+  { level: 7, name: 'Legend', coins: 50000 },
+];
+
+router.get('/levels', asyncHandler(async (req, res) => {
+  const db = getDb();
+  const me = req.user.id;
+  const [followers, earningsAgg, giftAgg] = await Promise.all([
+    db.follow.count({ where: { following_id: me } }),
+    db.ledgerEntry.aggregate({
+      where: { user_id: me, kind: { in: EARNING_KINDS }, earnings_delta_piastres: { gt: 0 } },
+      _sum: { earnings_delta_piastres: true },
+    }),
+    db.giftSend.aggregate({ where: { sender_id: me }, _sum: { coins: true }, _count: { _all: true } }),
+  ]);
+  const earnings = earningsAgg._sum.earnings_delta_piastres || 0;
+  const coinsGifted = giftAgg._sum.coins || 0;
+
+  let creatorIdx = 0;
+  CREATOR_LEVELS.forEach((l, i) => {
+    if (followers >= l.followers && earnings >= l.earnings_piastres) creatorIdx = i;
+  });
+  const creatorLevel = CREATOR_LEVELS[creatorIdx];
+  const creatorNext = CREATOR_LEVELS[creatorIdx + 1] || null;
+  const creatorProgress = creatorNext
+    ? Math.min(
+      creatorNext.followers ? followers / creatorNext.followers : 1,
+      creatorNext.earnings_piastres ? earnings / creatorNext.earnings_piastres : 1,
+      1
+    )
+    : 1;
+
+  let gifterIdx = 0;
+  GIFTER_LEVELS.forEach((l, i) => { if (coinsGifted >= l.coins) gifterIdx = i; });
+  const gifterLevel = GIFTER_LEVELS[gifterIdx];
+  const gifterNext = GIFTER_LEVELS[gifterIdx + 1] || null;
+
+  return res.json({
+    creator: {
+      level: creatorLevel.level,
+      name: creatorLevel.name,
+      followers,
+      earnings_piastres: earnings,
+      earnings_egp: egp(earnings),
+      next_level: creatorNext,
+      points: earnings,
+      progress: Number(creatorProgress.toFixed(4)),
+      progressPercent: Math.round(creatorProgress * 100),
+      nextLevelName: creatorNext ? creatorNext.name : null,
+      nextThreshold: creatorNext ? creatorNext.earnings_piastres : null,
+      followers_progress: creatorNext && creatorNext.followers
+        ? Number(Math.min(1, followers / creatorNext.followers).toFixed(4)) : 1,
+      earnings_progress: creatorNext && creatorNext.earnings_piastres
+        ? Number(Math.min(1, earnings / creatorNext.earnings_piastres).toFixed(4)) : 1,
+      levels: CREATOR_LEVELS,
+    },
+    gifter: {
+      level: gifterLevel.level,
+      name: gifterLevel.name,
+      coins_gifted: coinsGifted,
+      gifts_sent: giftAgg._count._all,
+      next_level: gifterNext,
+      points: coinsGifted,
+      coins: coinsGifted,
+      progress: gifterNext
+        ? Number(Math.min(1, coinsGifted / gifterNext.coins).toFixed(4)) : 1,
+      progressPercent: gifterNext
+        ? Math.round(Math.min(1, coinsGifted / gifterNext.coins) * 100) : 100,
+      nextLevelName: gifterNext ? gifterNext.name : null,
+      nextThreshold: gifterNext ? gifterNext.coins : null,
+      pointsToNext: gifterNext ? Math.max(0, gifterNext.coins - coinsGifted) : 0,
+      levels: GIFTER_LEVELS,
+    },
+    creator_tiers: CREATOR_LEVELS.map((l) => ({ ...l, threshold: l.earnings_piastres })),
+    gifter_tiers: GIFTER_LEVELS.map((l) => ({ ...l, threshold: l.coins })),
+  });
+}));
+
+router.get('/earnings/chart', asyncHandler(async (req, res) => {
+  const db = getDb();
+  const days = Math.min(90, Math.max(1, parseInt(req.query.days, 10) || 14));
+  const now = new Date();
+  const since = new Date(now.getTime() - (days - 1) * 24 * 60 * 60 * 1000);
+  since.setUTCHours(0, 0, 0, 0);
+  const rows = await db.ledgerEntry.findMany({
+    where: {
+      user_id: req.user.id,
+      kind: { in: EARNING_KINDS },
+      earnings_delta_piastres: { gt: 0 },
+      created_at: { gte: since },
+    },
+    select: { kind: true, earnings_delta_piastres: true, created_at: true },
+  });
+  const sourceOf = {
+    gift_receive: 'gifts', subscription: 'subscriptions',
+    view_reward: 'views', ad_revenue: 'ads',
+  };
+  const chart = [];
+  const byDay = new Map();
+  for (let i = days - 1; i >= 0; i -= 1) {
+    const day = M.utcDay(new Date(now.getTime() - i * 24 * 60 * 60 * 1000));
+    const row = {
+      day, gifts_piastres: 0, subscriptions_piastres: 0,
+      views_piastres: 0, ads_piastres: 0, total_piastres: 0,
+    };
+    chart.push(row);
+    byDay.set(day, row);
+  }
+  for (const r of rows) {
+    const row = byDay.get(M.utcDay(new Date(r.created_at)));
+    if (!row) continue;
+    row[`${sourceOf[r.kind]}_piastres`] += r.earnings_delta_piastres;
+    row.total_piastres += r.earnings_delta_piastres;
+  }
+  return res.json({ days, chart, items: chart });
 }));
 
 // ---------------------------------------------------------------- creator page
@@ -704,12 +951,16 @@ async function adminQueues(db) {
 
 router.get('/admin/pending-count', adminOnly, asyncHandler(async (req, res) => {
   const db = getDb();
-  const [topups, subscriptions, payouts] = await Promise.all([
+  const [topups, subscriptions, payouts, adCampaigns] = await Promise.all([
     db.coinTopup.count({ where: { status: 'pending' } }),
     db.creatorSubscription.count({ where: { status: 'pending' } }),
     db.payout.count({ where: { status: 'pending' } }),
+    db.adCampaign.count({ where: { status: 'pending' } }),
   ]);
-  return res.json({ topups, subscriptions, payouts, total: topups + subscriptions + payouts });
+  return res.json({
+    topups, subscriptions, payouts, ad_campaigns: adCampaigns,
+    total: topups + subscriptions + payouts + adCampaigns,
+  });
 }));
 
 router.get('/admin', adminOnly, asyncHandler(async (req, res) => {
@@ -724,7 +975,7 @@ router.get('/admin', adminOnly, asyncHandler(async (req, res) => {
     topupAgg, subAgg, giftAgg, viewAgg, payoutPaidAgg, payoutPendingAgg, walletAgg,
     activeSubs, enrolledCreators, qualifiedTotal,
     chartTopups, chartSubs, chartGifts, chartViews, chartPayouts, recentLedger,
-    poolUsedMicro,
+    poolUsedMicro, adAgg, chartAds, pendingAdCampaigns,
   ] = await Promise.all([
     M.getSettings(db),
     db.coinPackage.findMany({ orderBy: [{ sort: 'asc' }, { id: 'asc' }] }),
@@ -747,11 +998,24 @@ router.get('/admin', adminOnly, asyncHandler(async (req, res) => {
     db.payout.findMany({ where: { status: 'paid', reviewed_at: { gte: since14 } }, select: { amount_piastres: true, reviewed_at: true } }),
     db.ledgerEntry.findMany({ orderBy: [{ created_at: 'desc' }, { id: 'desc' }], take: 50 }),
     M.monthlyPoolUsedMicro(db, now),
+    db.adEvent.aggregate({
+      where: { type: 'impression' },
+      _sum: { charged_piastres: true, creator_earning_piastres: true },
+      _count: { _all: true },
+    }),
+    db.adEvent.findMany({
+      where: { type: 'impression', created_at: { gte: since14 } },
+      select: { charged_piastres: true, creator_earning_piastres: true, created_at: true },
+    }),
+    db.adCampaign.count({ where: { status: 'pending' } }),
   ]);
 
   const topupRevenue = topupAgg._sum.price_piastres || 0;
   const subRevenue = subAgg._sum.price_piastres || 0;
   const giftCut = giftAgg._sum.platform_cut_piastres || 0;
+  const adCharged = adAgg._sum.charged_piastres || 0;
+  const adCreatorEarnings = adAgg._sum.creator_earning_piastres || 0;
+  const adPlatformCut = adCharged - adCreatorEarnings;
 
   // Last-14-days chart buckets (UTC days, oldest first).
   const chart = [];
@@ -761,6 +1025,7 @@ router.get('/admin', adminOnly, asyncHandler(async (req, res) => {
     const row = {
       day, topups_piastres: 0, subscriptions_piastres: 0,
       gift_cut_piastres: 0, view_rewards_piastres: 0, payouts_paid_piastres: 0,
+      ads_platform_piastres: 0,
     };
     chart.push(row);
     byDay.set(day, row);
@@ -776,6 +1041,10 @@ router.get('/admin', adminOnly, asyncHandler(async (req, res) => {
   bucket(chartGifts, 'created_at', 'platform_cut_piastres', 'gift_cut_piastres');
   bucket(chartViews, 'created_at', 'earnings_delta_piastres', 'view_rewards_piastres');
   bucket(chartPayouts, 'reviewed_at', 'amount_piastres', 'payouts_paid_piastres');
+  for (const r of chartAds) {
+    const row = byDay.get(M.utcDay(new Date(r.created_at)));
+    if (row) row.ads_platform_piastres += (r.charged_piastres || 0) - (r.creator_earning_piastres || 0);
+  }
 
   const ledgerUsers = await userSummaries(db, recentLedger.map((e) => e.user_id));
   return res.json({
@@ -793,13 +1062,21 @@ router.get('/admin', adminOnly, asyncHandler(async (req, res) => {
       gift_platform_cut_egp: egp(giftCut),
       gifts_sent: giftAgg._count._all,
       gift_coins_sent: giftAgg._sum.coins || 0,
-      // Spec: revenue = topups + subscriptions + gift platform cut.
-      total_revenue_piastres: topupRevenue + subRevenue + giftCut,
-      total_revenue_egp: egp(topupRevenue + subRevenue + giftCut),
+      ad_charged_piastres: adCharged,
+      ad_creator_earnings_piastres: adCreatorEarnings,
+      ad_platform_cut_piastres: adPlatformCut,
+      ad_platform_cut_egp: egp(adPlatformCut),
+      ad_impressions: adAgg._count._all,
+      pending_ad_campaigns: pendingAdCampaigns,
+      // Revenue = topups + subscriptions + gift platform cut + ad
+      // platform share (charged impressions minus creator share).
+      total_revenue_piastres: topupRevenue + subRevenue + giftCut + adPlatformCut,
+      total_revenue_egp: egp(topupRevenue + subRevenue + giftCut + adPlatformCut),
       creator_earnings_piastres:
         (giftAgg._sum.creator_earnings_piastres || 0)
         + (subAgg._sum.creator_earnings_piastres || 0)
-        + (viewAgg._sum.earnings_delta_piastres || 0),
+        + (viewAgg._sum.earnings_delta_piastres || 0)
+        + adCreatorEarnings,
       view_rewards_piastres: viewAgg._sum.earnings_delta_piastres || 0,
       qualified_views_total: qualifiedTotal,
       view_pool_used_piastres: Math.floor(poolUsedMicro / 1000000),

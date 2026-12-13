@@ -12,9 +12,13 @@ const PeopleYouMayKnow = lazy(() => import('../components/Suggestions').then((m)
 const SuggestedGroupPostCard = lazy(() => import('../components/Suggestions').then((m) => ({ default: m.SuggestedGroupPostCard })))
 import { Avatar, EmptyState, ErrorState, Spinner, VerifiedBadge, normalizePage } from '../components/ui'
 import { onSocket } from '../lib/socket'
+import { LiveBadge, LiveStrip, useLives } from '../components/LiveBits'
+import type { LiveSession } from '../lib/live'
 import { IconHash, IconImage, IconPlus, IconSearch, IconSparkles, IconTrending } from '../components/icons'
 
-function StoryTray() {
+const AdCard = lazy(() => import('../components/AdCard'))
+
+function StoryTray({ liveByUser }: { liveByUser: Map<number, LiveSession> }) {
   const [groups, setGroups] = useState<{ user: Story['author']; stories: Story[] }[]>([])
   const [viewer, setViewer] = useState<{ group: number; index: number } | null>(null)
   const { toast } = useToast()
@@ -123,12 +127,21 @@ function StoryTray() {
           // Gradient ring while anything is unseen; muted gray once fully
           // seen (own story is always muted — the + button covers adding).
           const hasUnseen = !isOwn && g.stories.some((s) => s.author_has_unseen || !s.viewed)
+          // TikTok behavior: a live author's ring turns red/pulsing and
+          // tapping it opens the live room instead of the story.
+          const live = g.stories[0] ? liveByUser.get(g.stories[0].user_id) : undefined
           return (
-          <button key={gi} onClick={() => setViewer({ group: gi, index: 0 })} className="group flex w-[64px] shrink-0 flex-col items-center gap-1.5">
-            <span className={`${hasUnseen ? 'ring-story' : 'ring-story-seen'} rounded-full p-[2.5px] shadow-sm transition-transform duration-200 group-hover:scale-105 group-active:scale-95`}>
+          <button key={gi}
+            onClick={() => { if (live) navigate(`/live/${live.id}`); else setViewer({ group: gi, index: 0 }) }}
+            aria-label={live ? `Watch ${displayName(g.user)} live` : undefined}
+            className="group flex w-[64px] shrink-0 flex-col items-center gap-1.5">
+            <span className={`relative ${live ? 'animate-live-ring' : hasUnseen ? 'ring-story' : 'ring-story-seen'} rounded-full p-[2.5px] shadow-sm transition-transform duration-200 group-hover:scale-105 group-active:scale-95`}>
               <Avatar user={g.user} size={52} className="border-[3px] border-surface dark:border-zinc-950" />
+              {live && (
+                <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2"><LiveBadge /></span>
+              )}
             </span>
-            <span className={`w-full truncate text-center text-[11px] font-medium transition-colors group-hover:text-ink dark:group-hover:text-white ${hasUnseen ? 'text-ink-2 dark:text-zinc-300' : 'text-ink-3 dark:text-zinc-500'}`}>{isOwn ? 'Your story' : <span className="inline-flex max-w-full items-center justify-center gap-0.5"><span className="truncate">{displayName(g.user)}</span>{g.user?.is_verified ? <VerifiedBadge size={12} /> : null}</span>}</span>
+            <span className={`w-full truncate text-center text-[11px] font-medium transition-colors group-hover:text-ink dark:group-hover:text-white ${live ? 'mt-1 font-bold text-rose-600 dark:text-rose-400' : hasUnseen ? 'text-ink-2 dark:text-zinc-300' : 'text-ink-3 dark:text-zinc-500'}`}>{isOwn ? 'Your story' : <span className="inline-flex max-w-full items-center justify-center gap-0.5"><span className="truncate">{displayName(g.user)}</span>{g.user?.is_verified ? <VerifiedBadge size={12} /> : null}</span>}</span>
           </button>
           )
         })}
@@ -279,6 +292,8 @@ export default function Home() {
   ) : null
   const { toast } = useToast()
   const sentinel = useRef<HTMLDivElement>(null)
+  const { lives } = useLives()
+  const liveByUser = new Map(lives.map((l) => [l.host.id, l]))
 
   const load = useCallback(async (p: number, append: boolean) => {
     if (append) setLoadingMore(true); else setLoading(true)
@@ -327,7 +342,8 @@ export default function Home() {
             ))}
           </div>
         </header>
-        <StoryTray />
+        <LiveStrip lives={lives} />
+        <StoryTray liveByUser={liveByUser} />
         <ComposerTrigger onOpen={() => setComposerOpen(true)} />
         {composerOpen && (
           <Suspense fallback={null}>
@@ -373,6 +389,13 @@ export default function Home() {
                       ~6 posts — labeled, dismissible, not overwhelming. */}
                   {i === Math.min(2, posts.length - 1) && peopleBlock}
                   {i >= 5 && (i - 5) % 6 === 0 && groupPostBlock((i - 5) / 6)}
+                  {/* Sponsored card every 6 posts (renders nothing when
+                      the server has no ad for this slot). */}
+                  {i % 6 === 5 && (
+                    <Suspense fallback={null}>
+                      <AdCard contextCreatorId={p.user_id} />
+                    </Suspense>
+                  )}
                   {posts.length < 6 && i === posts.length - 1 && groupPostBlock(0)}
                 </div>
               ))}
