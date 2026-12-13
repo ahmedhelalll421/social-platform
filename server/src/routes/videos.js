@@ -86,7 +86,7 @@ async function viewerStates(db, viewerId, ids) {
 }
 
 async function visibleVideoPosts(db, viewerId, opts = {}) {
-  const [blocks, follows, hidden, reported] = await Promise.all([
+  const [blocks, follows, hidden, reported, subscriptions] = await Promise.all([
     db.block.findMany({
       where: { OR: [{ blocker_id: viewerId }, { blocked_id: viewerId }] },
       select: { blocker_id: true, blocked_id: true },
@@ -96,7 +96,16 @@ async function visibleVideoPosts(db, viewerId, opts = {}) {
     db.report.findMany({
       where: { reporter_id: viewerId, target_type: 'video' }, select: { target_id: true },
     }).catch(() => []),
+    db.creatorSubscription.findMany({
+      where: {
+        subscriber_id: viewerId,
+        status: { in: ['active', 'cancelled'] },
+        expires_at: { gt: new Date() },
+      },
+      select: { creator_id: true },
+    }).catch(() => []),
   ]);
+  const subscribedIds = new Set((subscriptions || []).map((r) => r.creator_id));
   const blockedIds = new Set(blocks.map((b) => (b.blocker_id === viewerId ? b.blocked_id : b.blocker_id)));
   const followingIds = new Set(follows.map((f) => f.following_id));
   const excluded = new Set([...hidden.map((h) => h.post_id), ...reported.map((r) => r.target_id)]);
@@ -122,6 +131,7 @@ async function visibleVideoPosts(db, viewerId, opts = {}) {
     if (excluded.has(p.id) || blockedIds.has(p.user_id)) return false;
     if (p.user_id === viewerId) return true;
     if (p.visibility === 'private') return false;
+    if (p.visibility === 'subscribers') return subscribedIds.has(p.user_id);
     if (p.visibility === 'followers' && !followingIds.has(p.user_id)) return false;
     if (p.author?.is_private && !followingIds.has(p.user_id)) return false;
     return true;
@@ -233,6 +243,15 @@ router.post('/watch-events', asyncHandler(async (req, res) => {
       await db.post.update({ where: { id: post.id }, data: { view_count: { increment: 1 } } }).catch(() => {});
     }
     recorded += 1;
+    // Creator view rewards: qualified-view accrual (unique viewer/post/day,
+    // min watch, pool caps enforced in the service). Best-effort — a reward
+    // failure must never break watch reporting.
+    try {
+      const { recordQualifiedView } = require('../services/monetization');
+      await recordQualifiedView(db, { viewerId: req.user.id, postId: post.id, watchSeconds: watch });
+    } catch (e) {
+      console.error('[videos] qualified view failed:', e.message);
+    }
   }
   return res.json({ recorded, session_id: sessionId });
 }));

@@ -51,21 +51,41 @@ async function memberGroupIds(userId) {
   return new Set([...memberships.map((m) => m.group_id), ...owned.map((g) => g.id)]);
 }
 
+/** true when viewer has an active paid subscription to creator
+ * (a cancelled subscription keeps access until it expires). */
+async function isSubscriber(viewerId, creatorId) {
+  if (!viewerId || !creatorId || viewerId === creatorId) return false;
+  const row = await prisma.creatorSubscription.findFirst({
+    where: {
+      subscriber_id: viewerId,
+      creator_id: creatorId,
+      status: { in: ['active', 'cancelled'] },
+      expires_at: { gt: new Date() },
+    },
+    select: { id: true },
+  }).catch(() => null);
+  return !!row;
+}
+
 /**
  * Profile Posts/Videos visibility:
  * - self and super_admin see ALL posts, including group posts;
  * - a viewer sharing a group with the author sees that author's posts
  *   from their shared groups;
  * - everyone else sees only regular (non-group) posts, respecting
- *   visibility (public, plus followers-only when following).
+ *   visibility (public, plus followers-only when following, plus
+ *   subscriber-only when the viewer has an active subscription).
  * viewer: req.user row or null. target: author row.
  */
 async function profilePostsWhere(viewer, target, isFollowing = false) {
   const base = { user_id: target.id, is_draft: false };
   const viewerId = viewer ? viewer.id : null;
   if (viewerId === target.id || (viewer && viewer.role === 'super_admin')) return base;
+  const visibilities = ['public'];
+  if (isFollowing) visibilities.push('followers');
+  if (viewerId && (await isSubscriber(viewerId, target.id))) visibilities.push('subscribers');
   const or = [
-    { group_id: null, visibility: { in: isFollowing ? ['public', 'followers'] : ['public'] } },
+    { group_id: null, visibility: { in: visibilities } },
   ];
   if (viewerId) {
     const [mine, theirs] = await Promise.all([memberGroupIds(viewerId), memberGroupIds(target.id)]);
@@ -83,7 +103,9 @@ async function profilePostsWhere(viewer, target, isFollowing = false) {
 async function userCounts(userId, viewer = null, target = null, isFollowing = false) {
   let postsWhere = { user_id: userId, is_draft: false };
   if (target) {
-    const canSee = !target.is_private || isFollowing || (viewer && (viewer.id === target.id || viewer.role === 'super_admin'));
+    const canSee = !target.is_private || isFollowing
+      || (viewer && (viewer.id === target.id || viewer.role === 'super_admin'))
+      || (viewer && (await isSubscriber(viewer.id, target.id)));
     postsWhere = canSee ? await profilePostsWhere(viewer, target, isFollowing) : null;
   }
   const [followers, following, posts] = await Promise.all([
@@ -118,4 +140,4 @@ async function follows(followerId, followingId) {
   return !!row;
 }
 
-module.exports = { publicUser, authorSummary, userCounts, isBlockedBetween, follows, profilePostsWhere, memberGroupIds };
+module.exports = { publicUser, authorSummary, userCounts, isBlockedBetween, follows, profilePostsWhere, memberGroupIds, isSubscriber };

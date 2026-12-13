@@ -132,12 +132,32 @@ async function follows(db, followerId, followingId) {
   return !!row;
 }
 
-// Contract visibility: public | followers | private.
+// Contract visibility: public | followers | private | subscribers.
 // Private accounts are followers-only, whatever the post visibility.
 async function canViewPost(db, post, viewerId) {
   if (!post) return false;
   if (post.is_draft && post.user_id !== viewerId) return false;
   if (post.moderation_hidden && post.user_id !== viewerId) return false;
+  // Subscriber-only posts: author or active paid subscription (cancelled
+  // keeps access until expiry). Checked before group privacy and the
+  // private-account gate so a paying subscriber is never locked out,
+  // and a switched group post never leaks to the whole group.
+  if (post.visibility === 'subscribers') {
+    if (post.user_id === viewerId) return true;
+    if (!viewerId) return false;
+    if (await isBlocked(db, viewerId, post.user_id)) return false;
+    const prisma = db && db.creatorSubscription ? db : getDb();
+    const sub = await prisma.creatorSubscription.findFirst({
+      where: {
+        subscriber_id: viewerId,
+        creator_id: post.user_id,
+        status: { in: ['active', 'cancelled'] },
+        expires_at: { gt: new Date() },
+      },
+      select: { id: true },
+    });
+    return !!sub;
+  }
   // Group posts are governed by the group's privacy: public groups are
   // open, private/hidden groups are members-only (search/explore use this
   // helper, so a private-group post can never surface globally).
@@ -168,8 +188,10 @@ async function canViewPost(db, post, viewerId) {
   }
   if (post.visibility === 'public') return true;
   if (post.visibility === 'private') return post.user_id === viewerId;
-  // followers
-  return post.user_id === viewerId || (await follows(db, viewerId, post.user_id));
+  if (post.visibility === 'followers') {
+    return post.user_id === viewerId || (await follows(db, viewerId, post.user_id));
+  }
+  return false;
 }
 
 /**
@@ -182,7 +204,7 @@ async function canViewPosts(db, posts, viewerId) {
   const prisma = db && db.post ? db : getDb();
   const authorIds = [...new Set(posts.map((x) => x && x.user_id).filter(Boolean))];
   const groupIds = [...new Set(posts.map((x) => x && x.group_id).filter(Boolean))];
-  const [authors, groups, memberships, followRows, blockRows] = await Promise.all([
+  const [authors, groups, memberships, followRows, blockRows, subRows] = await Promise.all([
     authorIds.length
       ? prisma.user.findMany({ where: { id: { in: authorIds } }, select: { id: true, is_private: true } })
       : Promise.resolve([]),
@@ -202,6 +224,17 @@ async function canViewPosts(db, posts, viewerId) {
       })
       : Promise.resolve([]),
     viewerId && authorIds.length
+      ? prisma.creatorSubscription.findMany({
+        where: {
+          subscriber_id: viewerId,
+          creator_id: { in: authorIds },
+          status: { in: ['active', 'cancelled'] },
+          expires_at: { gt: new Date() },
+        },
+        select: { creator_id: true },
+      }).catch(() => [])
+      : Promise.resolve([]),
+    viewerId && authorIds.length
       ? prisma.block.findMany({
         where: {
           OR: [
@@ -218,6 +251,7 @@ async function canViewPosts(db, posts, viewerId) {
   const memberOf = new Set(memberships.map((m) => m.group_id));
   const following = new Set(followRows.map((f) => f.following_id));
   const blockedWith = new Set(blockRows.map((b) => (b.blocker_id === viewerId ? b.blocked_id : b.blocker_id)));
+  const subscribedTo = new Set((subRows || []).map((r) => r.creator_id));
   return posts.map((post) => {
     if (!post) return false;
     if (post.is_draft && post.user_id !== viewerId) return false;
@@ -231,13 +265,17 @@ async function canViewPosts(db, posts, viewerId) {
       return memberOf.has(post.group_id);
     }
     if (viewerId && viewerId !== post.user_id && blockedWith.has(post.user_id)) return false;
+    if (post.visibility === 'subscribers') {
+      return post.user_id === viewerId || subscribedTo.has(post.user_id);
+    }
     if (post.user_id !== viewerId) {
       const author = authorById.get(post.user_id);
       if (author && author.is_private && !following.has(post.user_id)) return false;
     }
     if (post.visibility === 'public') return true;
     if (post.visibility === 'private') return post.user_id === viewerId;
-    return post.user_id === viewerId || following.has(post.user_id);
+    if (post.visibility === 'followers') return post.user_id === viewerId || following.has(post.user_id);
+    return false;
   });
 }
 

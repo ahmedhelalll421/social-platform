@@ -14,6 +14,7 @@ import {
 import ReportDialog from './ReportDialog'
 import CommentThread from './CommentThread'
 import ShareSheet from './ShareSheet'
+import GiftButton from './GiftButton'
 import { onSocket, joinPostComments, leavePostComments } from '../lib/socket'
 import ReelOverlays from './ReelOverlays'
 import { combinedFilter, coverPoster } from '../lib/reelEdit'
@@ -623,6 +624,9 @@ export function ReelCard({ post, active, muted, onToggleMute, onOpenComments, on
         <RailButton ariaLabel="Share" count={shareCount} onClick={() => setShowShare(true)}>
           <IconShare size={28} />
         </RailButton>
+        {!isOwn && (
+          <GiftButton creatorId={post.user_id} postId={post.id} creatorName={displayName(post.author)} variant="rail" />
+        )}
         {post.sound ? (
           <Link to={`/sound/${post.sound.id}`} aria-label="Sound page"
             className="mt-1 block animate-spin overflow-hidden rounded-full ring-2 ring-white/40" style={{ animationDuration: '6s' }}>

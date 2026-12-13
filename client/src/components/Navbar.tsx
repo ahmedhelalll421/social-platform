@@ -9,7 +9,7 @@ import { useToast } from '../context/ToastContext'
 import { Avatar } from './ui'
 import {
   IconBell, IconBookmark, IconChat, IconCompass, IconFilm, IconHome, IconLogout, IconMoon,
-  IconPlus, IconSearch, IconSettings, IconShield, IconSun, IconUsers, Logo,
+  IconPlus, IconSearch, IconSettings, IconShield, IconSun, IconUsers, IconWallet, Logo,
 } from './icons'
 
 const NAV = [
@@ -20,6 +20,7 @@ const NAV = [
   { to: '/bookmarks', label: 'Bookmarks', Icon: IconBookmark },
   { to: '/reels', label: 'Reels', Icon: IconFilm },
   { to: '/groups', label: 'Groups', Icon: IconUsers },
+  { to: '/earn', label: 'Earn', Icon: IconWallet },
 ]
 
 const MOBILE_TABS = [

@@ -12,8 +12,10 @@ import { usePhotoViewer } from '../components/PhotoViewer'
 import { useReelViewer, hasVideo } from '../components/ReelViewer'
 import { coverPoster } from '../lib/reelEdit'
 import { Avatar, EmptyState, ErrorState, Modal, NameWithBadge, Spinner, VerifiedBadge, fmtCount, normalizePage } from '../components/ui'
-import { IconBan, IconBookmark, IconBriefcase, IconChat, IconCheck, IconEdit, IconFlag, IconGift, IconGraduation, IconGrid, IconHeart, IconHome, IconImage, IconLink, IconLogout, IconMoreHorizontal, IconPauseCircle, IconPhone, IconPin, IconPlay, IconPlayCircle, IconSettings, IconShare, IconShield, IconTarget, IconUser, IconUserPlus, IconUsers, IconVideo, IconX } from '../components/icons'
+import { IconBan, IconBookmark, IconBriefcase, IconChat, IconCheck, IconCrown, IconEdit, IconFlag, IconGift, IconGraduation, IconGrid, IconHeart, IconHome, IconImage, IconLink, IconLogout, IconMoreHorizontal, IconPauseCircle, IconPhone, IconPin, IconPlay, IconPlayCircle, IconSettings, IconShare, IconShield, IconTarget, IconUser, IconUserPlus, IconUsers, IconVideo, IconX } from '../components/icons'
 import ReportDialog from '../components/ReportDialog'
+import GiftButton from '../components/GiftButton'
+import CreatorSupport from '../components/CreatorSupport'
 
 type Tab = 'posts' | 'videos' | 'saved' | 'liked'
 
@@ -68,6 +70,7 @@ export default function Profile() {
   const [adminOpen, setAdminOpen] = useState(false)
   const [adminConfirm, setAdminConfirm] = useState<{ label: string; run: () => Promise<User> } | null>(null)
   const [adminBusy, setAdminBusy] = useState(false)
+  const [isSubscriber, setIsSubscriber] = useState(false)
   const { toast } = useToast()
   const navigate = useNavigate()
   const { startCall } = useCall()
@@ -233,6 +236,7 @@ export default function Profile() {
                     className="hidden h-9 w-9 items-center justify-center rounded-full border border-zinc-300 text-ink transition-colors hover:bg-zinc-900/[0.04] active:scale-95 dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-white/[0.06] min-[430px]:inline-flex">
                     <IconVideo size={18} strokeWidth={1.9} />
                   </button>
+                  <GiftButton creatorId={profile.id} creatorName={displayName(profile)} variant="pill" />
                   <button onClick={message}
                     className="inline-flex h-9 items-center gap-1.5 rounded-full border border-zinc-300 px-3 text-sm font-bold text-ink transition-colors hover:bg-zinc-900/[0.04] active:scale-[0.97] dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-white/[0.06] sm:px-4">
                     <IconChat size={16} strokeWidth={2} /><span className="hidden min-[430px]:inline">Message</span>
@@ -278,7 +282,14 @@ export default function Profile() {
             <span className="truncate">{displayName(profile)}</span>
             {profile.is_verified && <span className="inline-flex shrink-0 translate-y-[1px]"><VerifiedBadge size={20} /></span>}
           </h1>
-          <p className="text-sm font-medium faint">@{profile.username}</p>
+          <p className="flex flex-wrap items-center gap-2 text-sm font-medium faint">
+            @{profile.username}
+            {isSubscriber && !isOwn && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-b from-amber-400 to-amber-500 px-2.5 py-0.5 text-[11px] font-bold text-white shadow-sm">
+                <IconCrown size={12} strokeWidth={2.2} /> Subscriber
+              </span>
+            )}
+          </p>
           {viewerIsAdmin && (!profile.is_active || profile.is_banned) && (
             <p className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-3 py-1 text-xs font-bold text-rose-700 ring-1 ring-inset ring-rose-100 dark:bg-rose-950/50 dark:text-rose-300 dark:ring-rose-900/60">
               <IconShield size={13} /> {profile.is_banned ? 'Banned' : 'Suspended'} — visible to admins only
@@ -301,6 +312,9 @@ export default function Profile() {
           </div>
         </div>
       </div>
+
+      <CreatorSupport creatorId={profile.id} creatorName={displayName(profile)}
+        onSubscribedChange={setIsSubscriber} />
 
       {/* Facebook-style Intro card */}
       {(profile.bio || profile.work || profile.education || profile.hometown || profile.location || profile.relationship || profile.website) && (

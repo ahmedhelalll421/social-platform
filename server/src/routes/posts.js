@@ -253,6 +253,22 @@ async function canView(post, viewerId) {
   if (post.is_draft) return viewerId === post.user_id;
   if (post.moderation_hidden && viewerId !== post.user_id) return false;
   if (viewerId === post.user_id) return true;
+  // Subscriber-only posts: author (above) or an active paid subscription
+  // (a cancelled one keeps access until it expires). Wins over group
+  // privacy if a group post is ever switched to this visibility.
+  if (post.visibility === 'subscribers') {
+    if (!viewerId) return false;
+    const sub = await prisma.creatorSubscription.findFirst({
+      where: {
+        subscriber_id: viewerId,
+        creator_id: post.user_id,
+        status: { in: ['active', 'cancelled'] },
+        expires_at: { gt: new Date() },
+      },
+      select: { id: true },
+    });
+    return !!sub;
+  }
   // Group posts are governed by the GROUP's privacy, not the post's own
   // visibility field (group posts are always stored visibility 'public'):
   // public groups are open to everyone, private/hidden groups to members.
@@ -316,6 +332,18 @@ function visibilityWhere(viewerId) {
     or.push({
       visibility: 'followers',
       author: { followers: { some: { follower_id: viewerId } } },
+    });
+    or.push({
+      visibility: 'subscribers',
+      author: {
+        subscriptions_received: {
+          some: {
+            subscriber_id: viewerId,
+            status: { in: ['active', 'cancelled'] },
+            expires_at: { gt: new Date() },
+          },
+        },
+      },
     });
   }
   const where = { is_draft: false, group_id: null, moderation_hidden: false, OR: or };
@@ -452,7 +480,7 @@ router.post(
   validateBody(
     z.object({
       caption: z.string().max(5000).optional().default(''),
-      visibility: z.enum(['public', 'followers', 'private']).default('public'),
+      visibility: z.enum(['public', 'followers', 'private', 'subscribers']).default('public'),
       location: z.string().max(200).optional(),
       is_draft: z.coerce.boolean().optional().default(false),
       sound_id: z.coerce.number().int().positive().optional(),
@@ -650,7 +678,7 @@ router.patch(
   validateBody(
     z.object({
       caption: z.string().max(5000).optional(),
-      visibility: z.enum(['public', 'followers', 'private']).optional(),
+      visibility: z.enum(['public', 'followers', 'private', 'subscribers']).optional(),
       location: z.string().max(200).nullable().optional(),
       is_draft: z.boolean().optional(),
     })

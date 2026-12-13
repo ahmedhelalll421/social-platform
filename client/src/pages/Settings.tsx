@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../lib/api'
 import { disablePush, enablePush, getPushStatus, type PushStatus } from '../lib/push'
 import type { LoginApproval, LoginAttempt, SessionInfo, TrustedDevice, UserSettings } from '../lib/types'
@@ -10,8 +10,8 @@ import GetVerified from '../components/GetVerified'
 import DevelopersSection from '../components/DevelopersSection'
 import { InstallAppSection } from '../components/InstallApp'
 import {
-  IconBell, IconDownload, IconEye, IconFileText, IconKey, IconLock,
-  IconSearch, IconSettings, IconShield, IconSparkles, IconTrash,
+  IconBell, IconChevronRight, IconDownload, IconEye, IconFileText, IconKey, IconLock,
+  IconSearch, IconSettings, IconShield, IconSparkles, IconTrash, IconWallet,
 } from '../components/icons'
 
 const PRIVACY_OPTIONS = [
@@ -159,6 +159,18 @@ export default function Settings() {
       <div id="get-verified" className="scroll-mt-20">
         <GetVerified />
       </div>)}
+
+      {show('earn wallet coins gifts money creator payout withdraw subscriptions') && (
+      <Link to="/earn" className="card flex items-center gap-3 p-5 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lift sm:p-6">
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-amber-500/10 text-amber-600 dark:bg-amber-500/15 dark:text-amber-300">
+          <IconWallet size={20} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="section-title block !text-[17px] leading-tight">Earn &amp; Wallet</span>
+          <span className="block text-xs muted">Coins, gifts, subscriptions, view rewards and payouts</span>
+        </span>
+        <IconChevronRight size={19} className="shrink-0 text-ink-3 dark:text-zinc-500" />
+      </Link>)}
 
       {show('developers api key app webhook') && <DevelopersSection />}
 

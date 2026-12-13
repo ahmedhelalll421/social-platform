@@ -4,7 +4,7 @@ const { z, validateBody, validateQuery, paginationSchema } = require('../middlew
 const { requireAuth, optionalAuth } = require('../middleware/auth');
 const { upload, checkImageMagic, enforceKindLimits, persistUploads, publicUrlFor } = require('../middleware/upload');
 const { writeAudit } = require('../middleware/audit');
-const { publicUser, authorSummary, userCounts, isBlockedBetween, follows, profilePostsWhere } = require('../utils/users');
+const { publicUser, authorSummary, userCounts, isBlockedBetween, follows, profilePostsWhere, isSubscriber } = require('../utils/users');
 const { notify } = require('../utils/notify');
 const { getSocketIo } = require('../services/notifications');
 
@@ -523,7 +523,8 @@ router.get('/:id/posts', optionalAuth, validateQuery(paginationSchema), async (r
     const isSelf = viewerId === target.id;
     const isSuperAdmin = !!(req.user && req.user.role === 'super_admin');
     const isFollowing = viewerId ? await follows(viewerId, target.id) : false;
-    if (target.is_private && !isSelf && !isFollowing && !isSuperAdmin) {
+    if (target.is_private && !isSelf && !isFollowing && !isSuperAdmin
+      && !(viewerId && (await isSubscriber(viewerId, target.id)))) {
       return res.json({ items: [], page: 1, limit: req.query.limit, total: 0, hasMore: false, private: true });
     }
     const { page, limit, offset } = parsePagination(req.query);

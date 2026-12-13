@@ -7,7 +7,7 @@ import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { NameWithBadge, Avatar } from './ui'
 import { useMentionAutocomplete } from './MentionAutocomplete'
-import { IconFilm, IconGlobe, IconImage, IconLock, IconPin, IconUsers } from './icons'
+import { IconCrown, IconFilm, IconGlobe, IconImage, IconLock, IconPin, IconUsers } from './icons'
 
 export const CAPTION_MAX = 5000
 const DRAFT_KEY = 'social_post_draft'
@@ -15,6 +15,7 @@ const DRAFT_KEY = 'social_post_draft'
 const AUDIENCE = [
   { value: 'public', label: 'Everyone', Icon: IconGlobe, hint: 'Anyone can see this post' },
   { value: 'followers', label: 'Followers', Icon: IconUsers, hint: 'Only people who follow you' },
+  { value: 'subscribers', label: 'Subscribers only', Icon: IconCrown, hint: 'Only your paying subscribers' },
   { value: 'private', label: 'Only me', Icon: IconLock, hint: 'Only you can see this post' },
 ] as const
 

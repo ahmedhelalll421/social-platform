@@ -17,6 +17,7 @@ import {
 const CommentThread = lazy(() => import('./CommentThread'))
 const ReportDialog = lazy(() => import('./ReportDialog'))
 const ShareSheet = lazy(() => import('./ShareSheet'))
+const GiftButton = lazy(() => import('./GiftButton'))
 
 const REACTIONS = ['like', 'love', 'haha', 'wow', 'sad', 'angry'] as const
 const REACTION_EMOJI: Record<string, string> = { like: '👍', love: '❤️', haha: '😂', wow: '😮', sad: '😢', angry: '😡' }
@@ -486,6 +487,11 @@ export default function PostCard({ post: initial, onDeleted, onReposted, trackVi
               <span className={iconWrap}><IconEye size={18} /></span>
               <span>{post.view_count ? fmtCount(post.view_count) : ''}</span>
             </span>
+            {user && user.id !== post.user_id && (
+              <Suspense fallback={null}>
+                <GiftButton creatorId={post.user_id} postId={post.id} creatorName={displayName(post.author)} variant="action" />
+              </Suspense>
+            )}
             <button onClick={toggleSave} aria-label="Bookmark" className={`${actionCls} hover:text-brand-600 dark:hover:text-brand-400 ${post.is_saved ? '!text-brand-600 dark:!text-brand-400' : ''}`}>
               <span className={`${iconWrap} group-hover:bg-brand-500/10 dark:group-hover:bg-brand-500/15`}>{post.is_saved ? <IconBookmarkFilled size={18} /> : <IconBookmark size={18} />}</span>
             </button>

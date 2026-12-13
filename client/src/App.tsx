@@ -49,6 +49,7 @@ const SoundPage = lazy(() => import('./pages/SoundPage'))
 const ReelPage = lazy(() => import('./pages/ReelPage'))
 const PeopleSuggestions = lazy(() => import('./pages/PeopleSuggestions'))
 const Download = lazy(() => import('./pages/Download'))
+const Earn = lazy(() => import('./pages/Earn'))
 
 function Protected({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth()
@@ -123,6 +124,7 @@ function Shell() {
           <Route path="/studio" element={<Protected><ReelStudio /></Protected>} />
           <Route path="/sound/:id" element={<Protected><SoundPage /></Protected>} />
           <Route path="/admin" element={<Protected><Admin /></Protected>} />
+          <Route path="/earn" element={<Protected><Earn /></Protected>} />
           <Route path="*" element={<div className="mx-auto max-w-2xl px-4 py-20 text-center animate-fade-in">
             <p className="text-gradient text-6xl font-extrabold tracking-tight">404</p>
             <h1 className="mt-3 text-2xl font-bold tracking-tight">Page not found</h1>

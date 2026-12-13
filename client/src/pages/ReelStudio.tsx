@@ -1466,6 +1466,7 @@ export default function ReelStudio() {
               <select value={visibility} onChange={(e) => setVisibility(e.target.value)} className="input w-auto">
                 <option value="public">Everyone</option>
                 <option value="followers">Followers</option>
+                <option value="subscribers">Subscribers only</option>
                 <option value="private">Only me</option>
               </select>
             </label>

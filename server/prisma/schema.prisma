@@ -124,6 +124,21 @@ model User {
   trusted_devices          TrustedDevice[]
   login_approvals          LoginApproval[]
   suggestion_dismissals    SuggestionDismissal[]
+  wallet                   Wallet?
+  ledger_entries           LedgerEntry[]
+  coin_topups              CoinTopup[] @relation("CoinTopupUser")
+  coin_topup_reviews       CoinTopup[] @relation("CoinTopupReviewer")
+  gifts_sent               GiftSend[] @relation("GiftSender")
+  gifts_received           GiftSend[] @relation("GiftCreator")
+  creator_program          CreatorProgram?
+  qualified_views_made     QualifiedView[] @relation("QualifiedViewViewer")
+  qualified_views_received QualifiedView[] @relation("QualifiedViewCreator")
+  creator_tiers            CreatorTier[]
+  subscriptions_made       CreatorSubscription[] @relation("SubscriptionSubscriber")
+  subscriptions_received   CreatorSubscription[] @relation("SubscriptionCreator")
+  subscription_reviews     CreatorSubscription[] @relation("SubscriptionReviewer")
+  payouts                  Payout[] @relation("PayoutUser")
+  payout_reviews           Payout[] @relation("PayoutReviewer")
 
   @@map("users")
 }
@@ -397,6 +412,8 @@ model Post {
   views      PostView[]
   reel_watch_events ReelWatchEvent[]
   shared_in_messages Message[] @relation("MessageSharedPost")
+  gift_sends         GiftSend[]
+  qualified_views    QualifiedView[]
 
   @@index([user_id, created_at])
   @@index([repost_of_id])
@@ -1104,4 +1121,226 @@ model SuggestionDismissal {
   @@unique([user_id, kind, target_id])
   @@index([user_id, kind])
   @@map("suggestion_dismissals")
+}
+
+// ---------------------------------------------------------------------------
+// Creator monetization (13 Dec 2026): coins/gifts, view rewards, paid
+// subscriptions, manual payouts. Money: coins are Int; EGP amounts are
+// piasters Int (100 = 1 EGP). No payment gateway — topups/subscriptions
+// are manual payments reviewed by an admin, like verification.
+// ---------------------------------------------------------------------------
+model Wallet {
+  id               Int      @id @default(autoincrement())
+  user_id          Int      @unique
+  user             User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  coins            Int      @default(0)
+  earnings_piastres Int     @default(0)
+  held_piastres    Int      @default(0)
+  created_at       DateTime @default(now())
+  updated_at       DateTime @updatedAt
+
+  @@map("wallets")
+}
+
+model LedgerEntry {
+  id                      Int      @id @default(autoincrement())
+  user_id                 Int
+  user                    User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  kind                    String
+  coins_delta             Int      @default(0)
+  earnings_delta_piastres Int      @default(0)
+  held_delta_piastres     Int      @default(0)
+  coins_after             Int
+  earnings_after          Int
+  held_after              Int      @default(0)
+  ref_type                String?
+  ref_id                  Int?
+  idempotency_key         String?  @unique
+  meta                    String?
+  created_at              DateTime @default(now())
+  updated_at              DateTime @updatedAt
+
+  @@index([user_id, created_at])
+  @@index([kind, created_at])
+  @@index([ref_type, ref_id])
+  @@map("ledger_entries")
+}
+
+model CoinPackage {
+  id             Int      @id @default(autoincrement())
+  name           String
+  coins          Int
+  price_piastres Int
+  active         Boolean  @default(true)
+  sort           Int      @default(0)
+  created_at     DateTime @default(now())
+  updated_at     DateTime @updatedAt
+  topups         CoinTopup[]
+
+  @@index([active, sort])
+  @@map("coin_packages")
+}
+
+model CoinTopup {
+  id              Int       @id @default(autoincrement())
+  user_id         Int
+  user            User      @relation("CoinTopupUser", fields: [user_id], references: [id], onDelete: Cascade)
+  package_id      Int?
+  package         CoinPackage? @relation(fields: [package_id], references: [id], onDelete: SetNull)
+  coins           Int
+  price_piastres  Int
+  txn_ref         String
+  status          String    @default("pending") // pending | approved | rejected
+  idempotency_key String?   @unique
+  reviewed_by     Int?
+  reviewer        User?     @relation("CoinTopupReviewer", fields: [reviewed_by], references: [id], onDelete: SetNull)
+  reviewed_at     DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@index([status, created_at])
+  @@index([user_id, created_at])
+  @@map("coin_topups")
+}
+
+model GiftCatalog {
+  id         Int      @id @default(autoincrement())
+  name       String
+  emoji      String
+  coins      Int
+  active     Boolean  @default(true)
+  sort       Int      @default(0)
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+  sends      GiftSend[]
+
+  @@index([active, sort])
+  @@map("gift_catalog")
+}
+
+model GiftSend {
+  id                        Int      @id @default(autoincrement())
+  sender_id                 Int
+  sender                    User     @relation("GiftSender", fields: [sender_id], references: [id], onDelete: Cascade)
+  creator_id                Int
+  creator                   User     @relation("GiftCreator", fields: [creator_id], references: [id], onDelete: Cascade)
+  gift_id                   Int?
+  gift                      GiftCatalog? @relation(fields: [gift_id], references: [id], onDelete: SetNull)
+  gift_name                 String?
+  gift_emoji                String?
+  post_id                   Int?
+  post                      Post?    @relation(fields: [post_id], references: [id], onDelete: SetNull)
+  coins                     Int
+  creator_earnings_piastres Int
+  platform_cut_piastres     Int
+  idempotency_key           String   @unique
+  created_at                DateTime @default(now())
+  updated_at                DateTime @updatedAt
+
+  @@index([creator_id, created_at])
+  @@index([sender_id, created_at])
+  @@index([post_id])
+  @@map("gift_sends")
+}
+
+model CreatorProgram {
+  id                     Int       @id @default(autoincrement())
+  user_id                Int       @unique
+  user                   User      @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  status                 String    @default("active") // active | suspended
+  qualified_views        Int       @default(0)
+  total_earned_piastres  Int       @default(0)
+  pending_micro_piastres Int       @default(0)
+  enrolled_at            DateTime  @default(now())
+  created_at             DateTime  @default(now())
+  updated_at             DateTime  @updatedAt
+
+  @@index([status])
+  @@map("creator_programs")
+}
+
+model QualifiedView {
+  id                    Int      @id @default(autoincrement())
+  viewer_id             Int
+  viewer                User     @relation("QualifiedViewViewer", fields: [viewer_id], references: [id], onDelete: Cascade)
+  creator_id            Int
+  creator               User     @relation("QualifiedViewCreator", fields: [creator_id], references: [id], onDelete: Cascade)
+  post_id               Int
+  post                  Post     @relation(fields: [post_id], references: [id], onDelete: Cascade)
+  day                   String
+  watch_seconds         Float    @default(0)
+  reward_micro_piastres Int      @default(0)
+  created_at            DateTime @default(now())
+  updated_at            DateTime @updatedAt
+
+  @@unique([viewer_id, post_id, day])
+  @@index([creator_id, day])
+  @@index([creator_id, created_at])
+  @@map("qualified_views")
+}
+
+model CreatorTier {
+  id             Int      @id @default(autoincrement())
+  creator_id     Int
+  creator        User     @relation(fields: [creator_id], references: [id], onDelete: Cascade)
+  name           String
+  price_piastres Int
+  perks          String?
+  active         Boolean  @default(true)
+  created_at     DateTime @default(now())
+  updated_at     DateTime @updatedAt
+  subscriptions  CreatorSubscription[]
+
+  @@index([creator_id, active])
+  @@map("creator_tiers")
+}
+
+model CreatorSubscription {
+  id                        Int       @id @default(autoincrement())
+  subscriber_id             Int
+  subscriber                User      @relation("SubscriptionSubscriber", fields: [subscriber_id], references: [id], onDelete: Cascade)
+  creator_id                Int
+  creator                   User      @relation("SubscriptionCreator", fields: [creator_id], references: [id], onDelete: Cascade)
+  tier_id                   Int?
+  tier                      CreatorTier? @relation(fields: [tier_id], references: [id], onDelete: SetNull)
+  tier_name                 String?
+  price_piastres            Int
+  creator_earnings_piastres Int
+  platform_cut_piastres     Int
+  txn_ref                   String
+  status                    String    @default("pending") // pending | active | expired | cancelled | rejected
+  starts_at                 DateTime?
+  expires_at                DateTime?
+  reviewed_by               Int?
+  reviewer                  User?     @relation("SubscriptionReviewer", fields: [reviewed_by], references: [id], onDelete: SetNull)
+  reviewed_at               DateTime?
+  created_at                DateTime  @default(now())
+  updated_at                DateTime  @updatedAt
+
+  @@index([subscriber_id, status])
+  @@index([creator_id, status])
+  @@index([status, expires_at])
+  @@index([status, created_at])
+  @@map("creator_subscriptions")
+}
+
+model Payout {
+  id              Int       @id @default(autoincrement())
+  user_id         Int
+  user            User      @relation("PayoutUser", fields: [user_id], references: [id], onDelete: Cascade)
+  amount_piastres Int
+  method          String // vodafone_cash | instapay
+  account_number  String
+  account_name    String
+  status          String    @default("pending") // pending | approved | paid | rejected
+  reviewed_by     Int?
+  reviewer        User?     @relation("PayoutReviewer", fields: [reviewed_by], references: [id], onDelete: SetNull)
+  reviewed_at     DateTime?
+  note            String?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@index([status, created_at])
+  @@index([user_id, created_at])
+  @@map("payouts")
 }

@@ -70,10 +70,24 @@ router.get('/:id/status', asyncHandler(async (req, res) => {
       select: { id: true },
     });
     const isFollower = !!followRow;
+    let isSubscriber = false;
+    if (post.visibility === 'subscribers') {
+      const sub = await prisma.creatorSubscription.findFirst({
+        where: {
+          subscriber_id: req.user.id,
+          creator_id: post.user_id,
+          status: { in: ['active', 'cancelled'] },
+          expires_at: { gt: new Date() },
+        },
+        select: { id: true },
+      }).catch(() => null);
+      isSubscriber = !!sub;
+    }
     const visible =
       !post.is_draft &&
       (post.visibility === 'public' ||
         (post.visibility === 'followers' && isFollower) ||
+        (post.visibility === 'subscribers' && isSubscriber) ||
         post.user_id === req.user.id);
     if (!visible) return fail(res, 404, 'not_found', 'Media not found');
   } else if (row.user_id !== req.user.id) {

@@ -222,6 +222,15 @@ export const IconGift = (p: P) => (
 export const IconTarget = (p: P) => (
   <svg {...base(p)}><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="5" /><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none" /></svg>
 )
+export const IconWallet = (p: P) => (
+  <svg {...base(p)}><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h12A2.5 2.5 0 0 1 20 7.5v9A2.5 2.5 0 0 1 17.5 19h-12A2.5 2.5 0 0 1 3 16.5v-9Z" /><path d="M3 7.5 16.5 5.6" /><path d="M16.5 12.5h.01" strokeWidth={2.6} /></svg>
+)
+export const IconCoin = (p: P) => (
+  <svg {...base(p)}><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="4.5" /></svg>
+)
+export const IconCrown = (p: P) => (
+  <svg {...base(p)}><path d="m3.5 18 1.6-9.5L10 13l2-6.5L14 13l4.9-4.5L20.5 18h-17Z" /><path d="M4.5 21h15" /></svg>
+)
 
 
 export function Logo({ size = 40 }: { size?: number }) {
