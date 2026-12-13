@@ -4,6 +4,7 @@ import type { SiteSettings } from '../lib/types'
 import { useSite } from '../context/SiteContext'
 import { useToast } from '../context/ToastContext'
 import { Spinner } from './ui'
+import GmailEmailPanel from './GmailEmailPanel'
 
 const toggleCls = 'relative h-6 w-11 shrink-0 cursor-pointer appearance-none rounded-full bg-zinc-300 transition-colors duration-200 checked:bg-brand-600 dark:bg-zinc-700 dark:checked:bg-brand-500 after:absolute after:left-0.5 after:top-0.5 after:h-5 after:w-5 after:rounded-full after:bg-white after:shadow after:transition-transform after:duration-200 checked:after:translate-x-5'
 
@@ -106,6 +107,7 @@ export default function SiteSettingsPanel() {
         {toggle('feed_algorithm_enabled', 'Home feed algorithm (For You)', 'Personalized ranking by interests and friends')}
         {toggle('reels_algorithm_enabled', 'Reels algorithm (For You)', 'Personalized ranking by watch time and interests')}
       </>)}
+      <GmailEmailPanel />
       <div className="sticky bottom-20 z-10 flex justify-end lg:bottom-4">
         <button onClick={save} disabled={busy} className="btn-primary px-6 !py-3 shadow-lift">
           {busy ? 'Saving…' : 'Save site settings'}

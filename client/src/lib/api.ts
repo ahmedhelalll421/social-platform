@@ -678,6 +678,23 @@ export const api = {
   adminSiteSettings: () => request<import('./types').SiteSettings>('/api/admin/site-settings'),
   updateSiteSettings: (body: Partial<import('./types').SiteSettings>) =>
     request<import('./types').SiteSettings>('/api/admin/site-settings', { method: 'PUT', body }),
+  gmailEmailStatus: () => request<GmailEmailStatus>('/api/admin/gmail-email'),
+  saveGmailEmail: (body: { client_id: string; client_secret: string; sender: string }) =>
+    request<GmailEmailStatus>('/api/admin/gmail-email', { method: 'PUT', body }),
+  connectGmailEmail: () => request<{ auth_url: string }>('/api/admin/gmail-email/connect', { method: 'POST' }),
+  testGmailEmail: () => request<{ ok: boolean; to: string }>('/api/admin/gmail-email/test', { method: 'POST' }),
+}
+
+export interface GmailEmailStatus {
+  configured: boolean
+  connected: boolean
+  client_id: string
+  client_secret_set: boolean
+  sender: string
+  connected_at: string | null
+  last_test: { ok: boolean; to?: string; error?: string; at?: string } | null
+  redirect_uri: string
+  scope: string
 }
 
 export function mediaUrl(url?: string | null): string | undefined {

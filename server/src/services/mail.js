@@ -1,10 +1,15 @@
 /**
- * Mail service — real SMTP via nodemailer when configured, dev-only
- * console stub otherwise.
+ * Mail service — Gmail API over HTTPS when configured, else real SMTP via
+ * nodemailer, else dev-only console stub.
  *
- * Env: SMTP_HOST, SMTP_PORT (default 587), SMTP_SECURE ('true' forces TLS,
- * otherwise TLS is used automatically on port 465), SMTP_USER, SMTP_PASS,
- * SMTP_FROM (defaults to SMTP_USER).
+ * Gmail API env (preferred; works on hosts that block SMTP ports):
+ * GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN, GMAIL_SENDER
+ * (the consenting Gmail address), optional GMAIL_FROM_NAME (default
+ * "Social"). See docs/GMAIL_API_SETUP.md. Scope is gmail.send only.
+ *
+ * SMTP env: SMTP_HOST, SMTP_PORT (default 587), SMTP_SECURE ('true' forces
+ * TLS, otherwise TLS is used automatically on port 465), SMTP_USER,
+ * SMTP_PASS, SMTP_FROM (defaults to SMTP_USER).
  *
  * Behaviour:
  *   - SMTP configured: mail is really sent. A transport failure is logged
@@ -17,20 +22,130 @@
  *     verification/reset URL is logged to the console so the flow can be
  *     completed without an SMTP server. Clearly labelled [mail:stub].
  *   - SMTP NOT configured and NODE_ENV == production: ERROR logged and
- *     {sent:false, error:'smtp-not-configured'} returned. Production must
+ *     {sent:false, error:'mail-not-configured'} returned. Production must
  *     never silently pretend mail was sent.
  * The raw token is only ever sent to the user's own email address (or the
  * server console in stub mode); only its SHA-256 hash is stored in the DB.
  */
 let transporter = null;
 
-function isMailConfigured() {
+function envGmailConfig() {
+  if (!(process.env.GMAIL_CLIENT_ID && process.env.GMAIL_CLIENT_SECRET
+    && process.env.GMAIL_REFRESH_TOKEN && process.env.GMAIL_SENDER)) return null;
+  return {
+    clientId: process.env.GMAIL_CLIENT_ID, clientSecret: process.env.GMAIL_CLIENT_SECRET,
+    refreshToken: process.env.GMAIL_REFRESH_TOKEN, sender: process.env.GMAIL_SENDER,
+  };
+}
+function isGmailConfigured() { return !!envGmailConfig(); }
+
+/** DB-stored admin config wins over env; env wins over SMTP. */
+async function resolveGmailConfig() {
+  try {
+    const { getGmailConfig } = require('./gmailConfig');
+    const cfg = await getGmailConfig();
+    if (cfg.connected) return cfg;
+  } catch { /* DB unavailable: fall through to env */ }
+  return envGmailConfig();
+}
+
+function isSmtpConfigured() {
   return !!(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
+}
+
+function isMailConfigured() {
+  return isGmailConfigured() || isSmtpConfigured();
+}
+
+// ---- Gmail API transport (HTTPS, gmail.send scope) -----------------------
+const GMAIL_TOKEN_URL = 'https://oauth2.googleapis.com/token';
+const GMAIL_SEND_URL = 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send';
+const GMAIL_TIMEOUT_MS = 15000;
+let gmailToken = null; // { accessToken, expiresAt }
+
+async function fetchWithTimeout(url, options) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), GMAIL_TIMEOUT_MS);
+  try {
+    return await globalThis.fetch(url, { ...options, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function getGmailAccessToken(cfg, forceRefresh = false) {
+  if (!forceRefresh && gmailToken && gmailToken.expiresAt > Date.now() + 60000) {
+    return gmailToken.accessToken;
+  }
+  const body = new URLSearchParams({
+    client_id: cfg.clientId, client_secret: cfg.clientSecret,
+    refresh_token: cfg.refreshToken, grant_type: 'refresh_token',
+  });
+  const res = await fetchWithTimeout(GMAIL_TOKEN_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString(),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.access_token) {
+    throw new Error(`gmail token refresh failed (${res.status}): ${data.error_description || data.error || 'unknown error'}`);
+  }
+  gmailToken = {
+    accessToken: data.access_token,
+    expiresAt: Date.now() + (Number(data.expires_in) || 3600) * 1000,
+  };
+  return gmailToken.accessToken;
+}
+
+function encodeHeaderWord(value) {
+  // RFC 2047 encoded-word so non-ASCII (e.g. Arabic names) survives headers.
+  return /^[ -~]*$/.test(value)
+    ? value
+    : `=?UTF-8?B?${Buffer.from(value, 'utf8').toString('base64')}?=`;
+}
+
+function buildRawMessage({ to, subject, text }, sender) {
+  const fromName = process.env.GMAIL_FROM_NAME || 'Social';
+  const headers = [
+    `From: ${encodeHeaderWord(fromName)} <${sender || process.env.GMAIL_SENDER}>`,
+    `To: ${to}`,
+    `Subject: ${encodeHeaderWord(subject)}`,
+    'MIME-Version: 1.0',
+    'Content-Type: text/plain; charset="UTF-8"',
+    'Content-Transfer-Encoding: base64',
+  ];
+  const body = Buffer.from(text, 'utf8').toString('base64').replace(/(.{76})/g, '$1\r\n');
+  const raw = `${headers.join('\r\n')}\r\n\r\n${body}`;
+  return Buffer.from(raw, 'utf8').toString('base64url');
+}
+
+async function gmailSendOnce(accessToken, raw) {
+  return fetchWithTimeout(GMAIL_SEND_URL, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ raw }),
+  });
+}
+
+async function sendViaGmail({ to, subject, text }, cfg) {
+  const config = cfg || envGmailConfig();
+  const raw = buildRawMessage({ to, subject, text }, config.sender);
+  let res = await gmailSendOnce(await getGmailAccessToken(config), raw);
+  if (res.status === 401) {
+    gmailToken = null;
+    res = await gmailSendOnce(await getGmailAccessToken(config, true), raw);
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const detail = (data.error && data.error.message) || 'unknown error';
+    throw new Error(`gmail send failed (${res.status}): ${detail}`);
+  }
+  return { stub: false, sent: true, messageId: data.id || null, transport: 'gmail' };
 }
 
 function getTransporter() {
   if (transporter) return transporter;
-  if (!isMailConfigured()) return null;
+  if (!isSmtpConfigured()) return null;
   // eslint-disable-next-line global-require
   const nodemailer = require('nodemailer');
   const port = parseInt(process.env.SMTP_PORT || '587', 10);
@@ -56,13 +171,22 @@ async function verifySmtpConnection() {
 }
 
 async function sendMailDirect({ to, subject, text }) {
+  const gmailCfg = await resolveGmailConfig();
+  if (gmailCfg) {
+    try {
+      return await sendViaGmail({ to, subject, text }, gmailCfg);
+    } catch (err) {
+      console.error(`[mail] ERROR: Gmail API failed to send email to ${to} (${subject}):`, err.message);
+      return { stub: false, sent: false, error: err.message };
+    }
+  }
   const tx = getTransporter();
   if (!tx) {
     if (process.env.NODE_ENV === 'production') {
-      console.error(`[mail] ERROR: SMTP is not configured in production — email to ${to} (${subject}) was NOT sent. Set SMTP_HOST/SMTP_USER/SMTP_PASS.`);
-      return { stub: false, sent: false, error: 'smtp-not-configured' };
+      console.error(`[mail] ERROR: no mail transport configured in production — email to ${to} (${subject}) was NOT sent. Set GMAIL_* (docs/GMAIL_API_SETUP.md) or SMTP_HOST/SMTP_USER/SMTP_PASS.`);
+      return { stub: false, sent: false, error: 'mail-not-configured' };
     }
-    console.log(`[mail:stub] DEV-ONLY stub — no SMTP configured, email NOT sent.\nTo: ${to}\nSubject: ${subject}\n${text}`);
+    console.log(`[mail:stub] DEV-ONLY stub — no mail transport configured, email NOT sent.\nTo: ${to}\nSubject: ${subject}\n${text}`);
     return { stub: true, sent: false };
   }
   const from = process.env.SMTP_FROM || process.env.SMTP_USER;
@@ -118,11 +242,11 @@ async function sendLoginDeniedEmail(user, details = {}) {
  * and retries leave the request path; signup/reset stay fast at scale),
  * inline otherwise. Returns {queued:true,...} or the direct result.
  * Honesty preserved: when SMTP is unconfigured in production we do NOT
- * queue a doomed job — the direct path reports smtp-not-configured.
+ * queue a doomed job — the direct path reports mail-not-configured.
  * Tests always take the direct path (mail stub log capture).
  */
 async function sendMail(payload) {
-  if (process.env.NODE_ENV !== 'test' && process.env.REDIS_URL && isMailConfigured()) {
+  if (process.env.NODE_ENV !== 'test' && process.env.REDIS_URL && (isMailConfigured() || await resolveGmailConfig())) {
     try {
       const { enqueueEmail } = require('./jobs');
       const r = await enqueueEmail(payload);
@@ -134,4 +258,13 @@ async function sendMail(payload) {
   return sendMailDirect(payload);
 }
 
-module.exports = { sendMail, sendMailDirect, sendVerificationCodeEmail, sendPasswordResetEmail, sendLoginApprovalEmail, sendLoginDeniedEmail, isMailConfigured, verifySmtpConnection };
+module.exports = {
+  sendMail, sendMailDirect, sendVerificationCodeEmail, sendPasswordResetEmail,
+  sendLoginApprovalEmail, sendLoginDeniedEmail, isMailConfigured,
+  isGmailConfigured, isSmtpConfigured, verifySmtpConnection,
+  _internals: {
+    buildRawMessage, sendViaGmail, getGmailAccessToken, resolveGmailConfig, envGmailConfig,
+    resetGmailTokenCache: () => { gmailToken = null; },
+    setSmtpTransporter: (tx) => { transporter = tx; },
+  },
+};

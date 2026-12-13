@@ -16,13 +16,46 @@ const { groupedReports, setTargetHidden, autoHideThreshold } = require('../servi
 const { TRIAL_DAYS, DAY_MS } = require('../services/verificationTrial');
 const { getAudience, getUserInsights, publicInsights } = require('../services/interests');
 const { getSiteSettings, updateSiteSettings } = require('../services/siteSettings');
+const gmailCfg = require('../services/gmailConfig');
+const { sendMailDirect } = require('../services/mail');
 
 const router = express.Router();
+
+function publicBaseUrl(req) {
+  return (process.env.CLIENT_ORIGIN || process.env.RENDER_EXTERNAL_URL
+    || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+}
+
+// GET /admin/gmail-oauth/callback — Google OAuth redirect (no bearer token;
+// signed state identifies the super_admin who started the connect flow).
+router.get('/gmail-oauth/callback', asyncHandler(async (req, res) => {
+  const base = publicBaseUrl(req);
+  const failRedirect = (msg) => res.redirect(`${base}/admin?tab=site&gmail=error&message=${encodeURIComponent(msg)}`);
+  const state = gmailCfg.verifyState(req.query.state);
+  if (!state) return failRedirect('Invalid or expired connect link. Start again from Site Settings.');
+  if (req.query.error) return failRedirect(`Google consent was not completed (${req.query.error}).`);
+  if (!req.query.code) return failRedirect('Google did not return an authorization code.');
+  const db = getDb();
+  const user = await db.user.findUnique({ where: { id: state.uid } }).catch(() => null);
+  if (!user || user.role !== 'super_admin' || user.deleted_at) return failRedirect('Only a super admin can connect Gmail.');
+  try {
+    const cfg = await gmailCfg.getGmailConfig();
+    if (!cfg.configured) return failRedirect('Save the Client ID, Client Secret and sender email first.');
+    const refreshToken = await gmailCfg.exchangeCode(cfg, String(req.query.code), base);
+    await gmailCfg.saveRefreshToken(refreshToken, user.id);
+    await audit(db, user.id, 'admin.gmail_email.connect', { sender: cfg.sender }, req.ip);
+    return res.redirect(`${base}/admin?tab=site&gmail=connected`);
+  } catch (e) {
+    return failRedirect(e.message || 'Gmail connect failed.');
+  }
+}));
+
 router.use(requireAuth);
 
 const readOnly = requireRole('support', 'moderator', 'admin', 'super_admin');
 const moderator = requireRole('moderator', 'admin', 'super_admin');
 const adminOnly = requireRole('admin', 'super_admin');
+const superAdminOnly = requireRole('super_admin');
 
 async function audit(db, userId, action, details, ip) {
   try {
@@ -748,6 +781,41 @@ router.put('/site-settings', adminOnly, asyncHandler(async (req, res) => {
     if (e.status === 400) return fail(res, 400, e.code || 'validation_error', e.message);
     throw e;
   }
+}));
+
+// ---- Email sending (Gmail) — super_admin only, secrets write-only ----
+router.get('/gmail-email', superAdminOnly, asyncHandler(async (req, res) => {
+  return res.json(await gmailCfg.gmailStatus(publicBaseUrl(req)));
+}));
+router.put('/gmail-email', superAdminOnly, asyncHandler(async (req, res) => {
+  const { client_id, client_secret, sender } = req.body || {};
+  if (sender !== undefined && sender && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(sender).trim())) {
+    return fail(res, 400, 'validation_error', 'Sender must be a valid email address');
+  }
+  await gmailCfg.saveGmailConfig(
+    { clientId: client_id, clientSecret: client_secret, sender }, req.user.id);
+  await audit(getDb(), req.user.id, 'admin.gmail_email.save',
+    { client_id_set: !!client_id, secret_updated: !!client_secret, sender: sender || undefined }, req.ip);
+  return res.json(await gmailCfg.gmailStatus(publicBaseUrl(req)));
+}));
+router.post('/gmail-email/connect', superAdminOnly, asyncHandler(async (req, res) => {
+  const cfg = await gmailCfg.getGmailConfig();
+  if (!cfg.configured) return fail(res, 400, 'not_configured', 'Save the Client ID, Client Secret and sender email first.');
+  await audit(getDb(), req.user.id, 'admin.gmail_email.connect_start', { sender: cfg.sender }, req.ip);
+  return res.json({ auth_url: gmailCfg.buildAuthUrl(cfg, publicBaseUrl(req), req.user.id) });
+}));
+router.post('/gmail-email/test', superAdminOnly, asyncHandler(async (req, res) => {
+  const cfg = await gmailCfg.getGmailConfig();
+  if (!cfg.connected) return fail(res, 400, 'not_connected', 'Connect Gmail first.');
+  const to = req.user.email;
+  const result = await sendMailDirect({
+    to, subject: 'Social email test',
+    text: 'This is a test email from your Social site. Gmail sending is working — verification codes will be delivered from this address.',
+  });
+  await gmailCfg.saveLastTest({ ok: !!result.sent, to, error: result.sent ? undefined : (result.error || 'send failed') }, req.user.id);
+  await audit(getDb(), req.user.id, 'admin.gmail_email.test', { ok: !!result.sent, to }, req.ip);
+  if (!result.sent) return fail(res, 502, 'send_failed', result.error || 'Test email failed');
+  return res.json({ ok: true, to });
 }));
 
 module.exports = router;
